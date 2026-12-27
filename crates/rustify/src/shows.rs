@@ -297,7 +297,11 @@ impl Desk {
             text(ui, sub(b, x + 23., 0., b.width() - x - 23., 32.), by, 13.5, Weight::Regular, MUTED)
         }
         for (n, (name, uri)) in s.topics.iter().enumerate() {
-            if chip(ui, ("topic", n), place(n + rating.is_some() as usize), name, 13.5, false) {
+            let b = place(n + rating.is_some() as usize);
+            if !b.expand(4.).intersects(&ui.clip) {
+                continue;
+            }
+            if chip(ui, ("topic", n), b, name, 13.5, false) {
                 self.open_genre(uri, name)
             }
         }

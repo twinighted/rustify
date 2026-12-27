@@ -1293,7 +1293,7 @@ impl Desk {
                 let spin = ui.ctx.time as f32 * 2.4;
                 let part = if total > 0 { done as f32 / total as f32 } else { 0. };
                 download_ring(&mut ui.painter(), at, R, 1.6, part, total, spin, false);
-                ui.ctx.request_repaint_after(Duration::from_millis(33))
+                ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 33 } else { 250 }))
             }
         }
         2. * R + 5.
@@ -3087,7 +3087,11 @@ impl Desk {
                         let x = start + lead + room.between(lines.map(|l| (i / l) as f32)) * pitch;
                         let y = room.between(lines.map(|l| (i % l) as f32)) * SONG;
                         let c = sub(area, x, y, pitch - gap, SONG);
-                        if from < SIDE + 1. && c.left() < SIDE {
+                        if from < SIDE + 1.
+                            && c.left() < SIDE
+                            && c.bottom() > ui.clip.top()
+                            && c.top() < ui.clip.bottom()
+                        {
                             let art = &rows.tracks[i].art;
                             self.below_side_art(ui, sub(c, 0., 4., 48., 48.), art, Corner::Radius(cover_radius(48.)))
                         }
@@ -3685,7 +3689,11 @@ impl Desk {
                 let area = ui.allocate(vec2(max + view.width(), view.height()));
                 for (n, c) in cards.iter().enumerate() {
                     let b = sub(area, a.left() - view.left() + n as f32 * (z + gap), SHADOW, z, z + 78.);
-                    if view.left() < SIDE + 1. && b.left() < SIDE {
+                    if view.left() < SIDE + 1.
+                        && b.left() < SIDE
+                        && b.bottom() > ui.clip.top()
+                        && b.top() < ui.clip.bottom()
+                    {
                         let foot = (b.height() - z, self.pick_color(c));
                         self.below_side(ui, sub(b, 0., 0., z, z), c, Some(foot))
                     }

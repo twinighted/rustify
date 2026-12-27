@@ -523,14 +523,16 @@ impl MiniLyricsCache{
         if self.requested&&!self.ready&&self.worker.is_none(){
             if let Some(path)=self.path.clone(){
                 let (tx,rx)=mpsc::channel();let work=path.clone();
+                // The answer wakes the window; it does not have to be asked for again and again.
+                let waker=ctx.waker();
                 std::thread::spawn(move||{
                     let page=local_files::lyrics(&work).map(|l|Arc::new(Page::Lyrics(l)));
                     let _=tx.send(page);
+                    if let Some(w)=waker { w.wake() }
                 });
                 self.worker=Some((path,rx));
             }
         }
-        if self.worker.is_some(){ctx.request_repaint_after(Duration::from_millis(80));}
         LyricsPanel{open:true,local:true,loading:self.requested&&self.path.is_some()&&!self.ready,
             can_load:self.path.is_some()&&(!self.requested||self.ready&&self.page.is_none()),page:self.page.clone()}
     }
@@ -606,11 +608,14 @@ impl MiniArtwork {
             if let Some(path)=self.path.clone() {
                 let (tx,rx)=mpsc::channel();
                 let work_path=path.clone();
-                std::thread::spawn(move || { let _=tx.send(decode_local_cover(&work_path)); });
+                let waker=ui.ctx.waker();
+                std::thread::spawn(move || {
+                    let _=tx.send(decode_local_cover(&work_path));
+                    if let Some(w)=waker { w.wake() }
+                });
                 self.worker=Some((path,rx));
             }
         }
-        if self.worker.is_some() { ui.ctx.request_repaint_after(Duration::from_millis(80)); }
         if let Some(image)=self.image {
             let target=(a.width()/a.height().max(1.)).max(0.01);
             let uv=if target>1. {let h=1./target;rect(0.,(1.-h)*0.5,1.,h)}
@@ -712,6 +717,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
     let page_id=Arc::as_ptr(page.unwrap()) as usize;
     let synced=l.sync_type!="UNSYNCED";
     let reduce=ui.ctx.theme.reduce_motion;
+    let focused=ui.ctx.input.focused;
     let mode=if reduce{LyricMode::Line}else{snapshot.lyric_mode};
     let now=snapshot.position_ms.saturating_add_signed(snapshot.lyric_offset);
     let rows=sung_rows(l,snapshot.duration_ms.max(1));
@@ -754,7 +760,9 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
             ui.spacing=0.;ui.space(lead);
             for (ri,entry) in rows.iter().enumerate(){
                 let on=synced&&active==Some(ri);
-                let lit=ui.ctx.animate_bool(id.with(("focus",ri)),on,motion::tune(Move::Lyrics, Tuning::new(0.42,0.86))).clamp(0.,1.);
+                // In the background the lines change at once; the motion of each one would keep the
+                // window drawing.
+                let lit=if focused{ui.ctx.animate_bool(id.with(("focus",ri)),on,motion::tune(Move::Lyrics, Tuning::new(0.42,0.86))).clamp(0.,1.)}else{ui.ctx.set(id.with(("focus",ri)),Spring::new(on as u8 as f32));on as u8 as f32};
                 let r=row(ui,heights[ri]);
                 if !ui.clip.intersects(&r){continue;}
                 let origin_x=if l.is_rtl{r.right()-4.}else{r.left()+4.};
@@ -810,7 +818,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
             }
             ui.space(tail);
         });
-        if synced&&snapshot.playing{
+        if synced&&snapshot.playing&&ui.ctx.input.focused{
             if let Some(ms)=wake{
                 verse::next_light(ui.ctx,ms.min(250),snapshot.light_gap);
             }
@@ -818,6 +826,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
         if synced&&ui.ctx.time>=resume&&(last!=Some(n)||resume>0.){
             let y=(lead+heights[..n].iter().sum::<f32>()+(heights[n]-b.height())*0.5).max(0.);
             if last.is_none(){set_scroll_offset(ui,"mini-lyric-lines",vec2(0.,y));ui.ctx.request_repaint();}
+            else if !focused{set_scroll_offset(ui,"mini-lyric-lines",vec2(0.,y));}
             else{scroll_to(ui,"mini-lyric-lines",vec2(0.,y));}
             ui.ctx.set(id.with("last"),n);ui.ctx.set(manual,0f64);
         }

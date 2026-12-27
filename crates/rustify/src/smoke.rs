@@ -26,6 +26,7 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
         proxy: None,
         css: css::CssWatcher::new(css::default_css_path()),
         display: None,
+        display_at: 0.,
         stored_zoom: 0,
         stored_reduce: false,
         stored_skin: Some(Skin::Glass),

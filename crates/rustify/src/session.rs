@@ -1,4 +1,5 @@
 use super::*;
+use crate::playback::{shown_progress, shown_second};
 fn extras_path() -> PathBuf {
     user_data::data_dir().join("interface.json")
 }
@@ -2023,8 +2024,10 @@ impl Desk {
             Quality::Reduced
         };
         ctx.theme.reduce_motion = self.extra.reduce;
-        for _ in 0..10 {
+        let mut taken = 0;
+        loop {
             let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
+            taken += 1;
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
                 Event::Account(plan, market) => {
@@ -2464,6 +2467,10 @@ impl Desk {
                 }
             }
         }
+        if taken >= 10 {
+            // What is left waits for the next frame, which has to come at once.
+            ctx.request_repaint()
+        }
         self.art.trim(ctx);
         self.sync_canvas(ctx);
         self.resolve(ctx);
@@ -2507,15 +2514,27 @@ impl Desk {
             || self.v.history_loading
             || self.audio.audio_loading;
         let delay = if !ctx.input.keys.is_empty() || ctx.input.released {
-            20
+            Duration::from_millis(20)
         } else if busy {
-            35
+            Duration::from_millis(if ctx.input.focused { 35 } else { 200 })
         } else if self.audio.is_playing() {
-            125
+            // A song goes on by itself. The window only has to come back when what it shows changes.
+            playing_delay(ctx, self.audio.position_ms, self.audio.duration_ms, self.v.expanded)
         } else {
-            420
+            // Nothing moves while it holds still. The window only looks in now and then, and every
+            // command, tray press or answer from the player wakes it at once.
+            Duration::from_millis(if ctx.input.focused { 1000 } else { 2000 })
         };
-        ctx.request_repaint_after(Duration::from_millis(delay))
+        // A sleep timer has to see its moment while it can still act on it.
+        let delay = match &self.v.sleep {
+            Some(SleepTimer::Minutes { until, .. }) => delay.min(until.saturating_duration_since(Instant::now())),
+            Some(SleepTimer::EndOfTrack { .. }) if self.audio.is_playing() => {
+                let left = self.audio.duration_ms.saturating_sub(self.audio.position_ms);
+                delay.min(Duration::from_millis(left.saturating_sub(850)))
+            }
+            _ => delay,
+        };
+        ctx.request_repaint_after(delay)
     }
     fn sync_canvas(&mut self, ctx: &mut Context) {
         let uri = self
@@ -2595,10 +2614,65 @@ impl Desk {
         self.v.whole_screen = w.fullscreen().is_some()
     }
 }
+/// How long the window can rest while a song plays: until the elapsed text or the edge of a
+/// progress bar shows something else. Both are worked out with what the window draws, so that a
+/// step that looks the same is skipped and none is missed.
+fn playing_delay(ctx: &Context, pos_ms: u64, duration_ms: u64, wide: bool) -> Duration {
+    let duration = duration_ms.max(1);
+    let pos = pos_ms.min(duration);
+    // The big player has a bar almost as wide as the window, every other one has a fixed width in
+    // points. If in doubt a little too wide only means resting longer, never a change shown late.
+    let width = if wide { ctx.screen.width() } else { ctx.screen.width().min(630.) };
+    let bar = (width.max(1.) * ctx.pixels_per_point) as f64;
+    // The bar shows the position in steps of 125 ms.
+    let quant = pos / 125 * 125;
+    let shown = shown_progress(quant, duration);
+    let (second, pixel) = (shown_second(shown, duration), (bar * shown as f64).floor() as i64);
+    let focused = ctx.input.focused;
+    let mut steps: u64 = 1;
+    while steps <= 8 {
+        let shown = shown_progress((quant + steps * 125).min(duration), duration);
+        // Without the focus nobody sees a pixel move, so whole seconds are enough.
+        if shown_second(shown, duration) != second || focused && (bar * shown as f64).floor() as i64 != pixel {
+            break;
+        }
+        steps += 1;
+    }
+    // The player sends its position every 50 ms at most; wake after the one past the boundary arrived.
+    Duration::from_millis(steps * 125 - (pos - quant) + 55)
+}
 
 #[cfg(test)]
 mod tests {
-    use super::{iso, merge_search_history, restore_for_account, same_folder, seek_target, RecentItem};
+    use super::{iso, merge_search_history, playing_delay, restore_for_account, same_folder, seek_target, RecentItem};
+    use rust_glass::{context::Context, geometry::rect};
+
+    #[test]
+    fn the_window_rests_until_the_bar_or_the_second_changes() {
+        let mut ctx = Context::new();
+        ctx.screen = rect(0., 0., 1000., 700.);
+        ctx.pixels_per_point = 1.;
+        ctx.input.focused = true;
+        // A 630 px bar, 200 s long: a 125 ms step moves its edge by less than a pixel.
+        let d = |ctx: &Context, pos| playing_delay(ctx, pos, 200_000, false).as_millis();
+        assert_eq!(d(&ctx, 10_000), 305);
+        assert_eq!(d(&ctx, 10_100), 205);
+        // The text is cut from the same numbers as the bar. At 52.875 s it still says 0:52 a step
+        // longer, so the next change is not the second that counts but the one after it.
+        assert_eq!(d(&ctx, 52_900), 280);
+        assert_eq!(d(&ctx, 10_800), 130);
+        // The big player has a bar almost as wide as the window, so its edge moves a step sooner.
+        assert_eq!(d(&ctx, 10_518), 412);
+        assert_eq!(playing_delay(&ctx, 10_518, 200_000, true).as_millis(), 162);
+        // A narrow window shows the bar in bigger steps, so the text comes first.
+        ctx.screen = rect(0., 0., 100., 700.);
+        assert_eq!(d(&ctx, 10_000), 1055);
+        // In the background only the second counts.
+        ctx.screen = rect(0., 0., 1000., 700.);
+        ctx.input.focused = false;
+        assert_eq!(d(&ctx, 10_100), 955);
+        assert_eq!(d(&ctx, 10_999), 56);
+    }
 
     #[test]
     fn folders_differ_by_case_only_where_the_system_says_so() {

@@ -120,6 +120,8 @@ struct Rustify {
     css: css::CssWatcher,
     /// See [`display_scale`]. `None` until there was a monitor to measure.
     display: Option<f32>,
+    /// When the monitor was last looked at.
+    display_at: f64,
     /// Saved interface settings used before the account session is ready.
     stored_zoom: i8,
     stored_reduce: bool,
@@ -139,6 +141,15 @@ fn signed_out() -> PathBuf {
     user_data::data_dir().join("signed-out")
 }
 impl Rustify {
+    /// Looks at the monitor twice a second at most, so that a move to another one still shows
+    /// within that while no frame has to ask the window system where it is.
+    fn display_changed(&mut self, now: f64) -> bool {
+        if self.display.is_some() && now - self.display_at < 0.5 {
+            return false;
+        }
+        self.display_at = now;
+        self.measure_display()
+    }
     /// Measures the monitor of the window. Returns whether that changes how large things are.
     fn measure_display(&mut self) -> bool {
         let Some(w) = &self.window else { return false };
@@ -272,6 +283,8 @@ impl Rustify {
                 Self::pair(&tx).await
             };
             let _ = tx.send(event);
+            // Nothing else draws while the sign-in screen waits for this.
+            tray::wake();
         }));
     }
     async fn pair(tx: &mpsc::Sender<Auth>) -> Auth {
@@ -289,6 +302,7 @@ impl Rustify {
             base: d.verification_uri,
             end,
         });
+        tray::wake();
         let mut wait = Duration::from_secs(d.interval.clamp(1, 60));
         loop {
             tokio::time::sleep(wait).await;
@@ -618,9 +632,8 @@ impl App for Rustify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
-        ctx.request_repaint_after(Duration::from_millis(400));
         ctx.text.set_locale(i18n::current().glyphs());
-        if self.measure_display() {
+        if self.display_changed(ctx.time) {
             ctx.request_repaint()
         }
         self.sync_tray_visibility();
@@ -825,7 +838,9 @@ fn run_app() -> Result<(), String> {
         instance::Start::Existing => return Ok(()),
     };
     let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
+        // One thread stays free for the sound and the window, also on a small CPU.
+        .worker_threads(std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).clamp(2, 4)))
+        .max_blocking_threads(8)
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
@@ -854,6 +869,7 @@ fn run_app() -> Result<(), String> {
         proxy: None,
         css: css::CssWatcher::new(css::default_css_path()),
         display: None,
+        display_at: 0.,
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
         stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),

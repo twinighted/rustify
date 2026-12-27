@@ -2,6 +2,7 @@ use super::*;
 use actions::{PlaylistPosition as Position, RootlistPosition as Root};
 use changes::Change;
 use rust_glass::{geometry::smoothstep, widgets::popup::{place, Bubble}};
+use std::rc::Rc;
 
 pub struct MenuExit {
     at: f64,
@@ -1431,28 +1432,42 @@ impl Desk {
         (w, h, pad)
     }
 
-    fn pick_items(&self, pick: &PickState) -> Vec<LibraryItem> {
-        let source: Vec<LibraryItem> = if pick.folder.is_some() {
-            pick.items.clone().unwrap_or_default()
+    /// The playlists a song can go into, or what one folder holds, as far as the query allows.
+    /// Kept for as long as nothing it is made from changes: the menu asks twice a frame, and the
+    /// library can hold hundreds.
+    fn pick_items(&self, ctx: &mut Context, pick: &PickState) -> Rc<Vec<LibraryItem>> {
+        let folder = pick.folder.as_ref().map(|f| {
+            (f.uri.clone(), pick.request, pick.loading, pick.items.as_ref().map(Vec::len))
+        });
+        let page = if folder.is_some() {
+            None
         } else {
-            self.library()
-                .iter()
-                .filter(|i| {
-                    matches!(
-                        i.kind,
-                        LibraryKind::LikedSongs | LibraryKind::Playlist | LibraryKind::Folder
-                    )
-                })
-                // Songs are liked one at a time.
-                .filter(|i| i.kind != LibraryKind::LikedSongs || pick.tracks.len() == 1)
-                .cloned()
-                .collect()
+            self.pages.get(&Route::library()).cloned().map(Same)
         };
-        let q = pick.query.trim().to_lowercase();
-        source
-            .into_iter()
-            .filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q))
-            .collect()
+        let key = (folder, page, pick.query.clone(), pick.tracks.len());
+        remember(ctx, Id::new("pick-items"), key, || {
+            let source: Vec<LibraryItem> = if pick.folder.is_some() {
+                pick.items.clone().unwrap_or_default()
+            } else {
+                self.library()
+                    .iter()
+                    .filter(|i| {
+                        matches!(
+                            i.kind,
+                            LibraryKind::LikedSongs | LibraryKind::Playlist | LibraryKind::Folder
+                        )
+                    })
+                    // Songs are liked one at a time.
+                    .filter(|i| i.kind != LibraryKind::LikedSongs || pick.tracks.len() == 1)
+                    .cloned()
+                    .collect()
+            };
+            let q = pick.query.trim().to_lowercase();
+            source
+                .into_iter()
+                .filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q))
+                .collect()
+        })
     }
 
     fn submenu_size(&self, ctx: &mut Context, sub: &Submenu) -> Vec2 {
@@ -1485,7 +1500,7 @@ impl Desk {
                 vec2(words + MENU_INDENT + 12. + 2. * MENU_PAD, tall + MENU_PAD * 2. + 2.)
             }
             Submenu::Pick(pick) => {
-                let items = self.pick_items(pick);
+                let items = self.pick_items(ctx, pick);
                 let rows = if pick.loading || items.is_empty() {
                     1
                 } else {
@@ -1861,13 +1876,20 @@ impl Desk {
                             for (n, entry) in entries.into_iter().enumerate() {
                                 if n > 0 && entry.divider {
                                     let sp = row(ui, DIVIDER_H);
-                                    ui.painter().fill(
-                                        rect(sp.left() + 10., sp.center().y, sp.width() - 20., 1.),
-                                        0.,
-                                        Color::white(0.09),
-                                    );
+                                    if sp.intersects(&ui.clip) {
+                                        ui.painter().fill(
+                                            rect(sp.left() + 10., sp.center().y, sp.width() - 20., 1.),
+                                            0.,
+                                            Color::white(0.09),
+                                        );
+                                    }
                                 }
                                 let b = row(ui, ROW_H);
+                                // Every line takes its room, but only those in view are drawn: a menu
+                                // of a thousand playlists then costs as much as a short one.
+                                if !ui.clip.expand(ROW_H).intersects(&b) {
+                                    continue;
+                                }
                                 if entry.heading {
                                     text(ui, sub(b, PLAIN_INDENT, 0., b.width() - 2. * PLAIN_INDENT, b.height()), &entry.label, 13., Weight::Semibold, MUTED);
                                     continue;
@@ -2373,7 +2395,9 @@ impl Desk {
                 for (n, e) in self.order_rows(what).into_iter().enumerate() {
                     if e.divider {
                         let sp = row(ui, DIVIDER_H);
-                        ui.painter().fill(rect(sp.left() + MENU_INDENT, sp.center().y, sp.width() - MENU_INDENT - 11., 1.), 0., Color::white(0.09));
+                        if sp.intersects(&ui.clip) {
+                            ui.painter().fill(rect(sp.left() + MENU_INDENT, sp.center().y, sp.width() - MENU_INDENT - 11., 1.), 0., Color::white(0.09));
+                        }
                     }
                     if mark_row(ui, n, &e.label, e.on) {
                         return Some(SubAction::Do(Do::Order(what.clone(), e.pick)));
@@ -2469,7 +2493,7 @@ impl Desk {
                         });
                     return None;
                 }
-                let items = self.pick_items(pick);
+                let items = self.pick_items(ui.ctx, pick);
                 if items.is_empty() {
                     ScrollArea::new()
                         .id("pick-list")
@@ -2568,6 +2592,10 @@ struct SubRow {
 }
 fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option<Icon>, danger: bool) -> SubRow {
     let b = row(ui, ROW_H);
+    // One more on each side, so that Tab finds the row it scrolls to.
+    if !ui.clip.expand(ROW_H).intersects(&b) {
+        return SubRow { clicked: false };
+    }
     let (r, h) = hit_line(ui, ("submenu-row", key), b, label);
     let down = press(ui, &r);
     let item = b.shrink(down * 1.5);
@@ -2597,7 +2625,7 @@ fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option
 /// An entry with a mark in front of it while it is on. `n` tells apart two with the same words.
 fn mark_row(ui: &mut Ui, n: usize, label: &str, on: bool) -> bool {
     let b = row(ui, ROW_H);
-    if !ui.clip.intersects(&b) {
+    if !ui.clip.expand(ROW_H).intersects(&b) {
         return false;
     }
     let (r, h) = hit(ui, ("mark-row", n), b, label);
@@ -2610,15 +2638,19 @@ fn mark_row(ui: &mut Ui, n: usize, label: &str, on: bool) -> bool {
 }
 fn submenu_label_row(ui: &mut Ui, label: &str) {
     let a = row(ui, 54.);
-    center(ui, a, label, 13.5, Weight::Regular, MUTED);
+    if a.intersects(&ui.clip) {
+        center(ui, a, label, 13.5, Weight::Regular, MUTED);
+    }
 }
 fn submenu_divider(ui: &mut Ui, label: &str, danger: bool) -> bool {
     let sp = row(ui, DIVIDER_H);
-    ui.painter().fill(
-        rect(sp.left() + 10., sp.center().y, sp.width() - 20., 1.),
-        0.,
-        Color::white(0.09),
-    );
+    if sp.intersects(&ui.clip) {
+        ui.painter().fill(
+            rect(sp.left() + 10., sp.center().y, sp.width() - 20., 1.),
+            0.,
+            Color::white(0.09),
+        );
+    }
     submenu_row(ui, label, label, None, danger).clicked
 }
 

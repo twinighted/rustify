@@ -3,18 +3,27 @@ use menus::Menu;
 use rust_glass::widgets::popup::{popup_cover, popup_progress, PopupFrom};
 use rustify_player::{UpcomingItem, UpcomingSource};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 /// Where the cover is in a line of the queue.
 pub fn queue_cover(b: Rect) -> Rect {
     sub(b, 4., 5., 38., 38.)
 }
+/// A line of the queue by where its song is in the list that came from the player. The line holds no
+/// copy of the song: the list is the same for as long as it did not change.
 struct QueueEntry {
     snapshot: usize,
-    key: String,
-    item: UpcomingItem,
+    key: Rc<str>,
 }
 impl Hash for QueueEntry {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.key.hash(state);
+    }
+}
+/// The list of coming songs, by which one it is rather than by what is in it.
+struct QueueList(Arc<Vec<UpcomingItem>>);
+impl PartialEq for QueueList {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 use worker::{FPS, VH, VW};
@@ -168,6 +177,8 @@ impl Movie {
         if self.frames.is_empty() {
             return;
         }
+        // The video moves only in the window that is in use.
+        let playing = playing && ui.ctx.input.focused;
         if playing {
             let dt = (ui.ctx.time - self.start) * FPS;
             ui.ctx.request_repaint_after(Duration::from_secs_f64(
@@ -202,6 +213,14 @@ fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> 
     // redraw the distant progress bar and its glass every frame.
     let ms = position_ms / 125 * 125;
     (ms as f32 / duration_ms.max(1) as f32).clamp(0., 1.)
+}
+/// What the progress bar shows for a position, as the window draws it.
+pub(crate) fn shown_progress(position_ms: u64, duration_ms: u64) -> f32 {
+    displayed_progress(position_ms, duration_ms, None)
+}
+/// The second that the elapsed text shows, as `format_ms` prints it.
+pub(crate) fn shown_second(shown: f32, duration_ms: u64) -> u64 {
+    (duration_ms.max(1) as f32 * shown) as u64 / 1000
 }
 pub fn active_line(l: &lyrics::Lyrics, ms: u64) -> Option<usize> {
     if l.sync_type == "UNSYNCED" {
@@ -1144,6 +1163,7 @@ impl Desk {
         id: &'static str,
         label: &str,
         entries: &mut Vec<QueueEntry>,
+        upcoming: &[UpcomingItem],
         clear: bool,
     ) {
         let flat = css::spotify();
@@ -1190,15 +1210,15 @@ impl Desk {
         // As in the lists of that version: the cover plays, and a click elsewhere only picks the line.
         let picks = css::apple();
         let before: Vec<usize> = entries.iter().map(|e| e.snapshot).collect();
-        let old_keys: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
+        let old_keys: Vec<Rc<str>> = entries.iter().map(|e| e.key.clone()).collect();
         // The names of artists in the lines, which lie below what drags a line.
-        let mut names: Vec<(String, Rect, ArtistRef)> = Vec::new();
+        let mut names: Vec<(Rc<str>, Rect, ArtistRef)> = Vec::new();
         let (changed, responses) = ui.reorder_with_responses(id, entries, |ui, entry| {
             let b = row(ui, if flat { sidebar::ROW_HEIGHT } else { 48. });
             if !b.intersects(&ui.clip) {
                 return;
             }
-            let t = &entry.item.track;
+            let t = &upcoming[entry.snapshot].track;
             let hovered = ui
                 .ctx
                 .input
@@ -1210,7 +1230,7 @@ impl Desk {
             if flat {
                 return self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
             }
-            let picked = picks && self.v.apple.line.as_ref().is_some_and(|l| l.0 == id && l.1 == entry.key);
+            let picked = picks && self.v.apple.line.as_ref().is_some_and(|l| l.0 == id && l.1.as_str() == &*entry.key);
             let by = ui.make_id((id, &entry.key, "by"));
             let from = self.v.right_targets.len();
             self.queue_row(ui, by, b, &recent_item_from_track(t), t.explicit, &format_ms(t.duration_ms), h, (picked, false));
@@ -1272,7 +1292,7 @@ impl Desk {
         // One that was dragged and put back is not clicked.
         let still = ui.ctx.input.pointer.is_none_or(|p| (p - ui.ctx.input.press_origin).length() <= 6.);
         for (entry, r) in entries.iter().zip(responses.iter()) {
-            let t = &entry.item.track;
+            let t = &upcoming[entry.snapshot].track;
             let clicked = r.clicked() && (still || !r.released);
             if r.rect.intersects(&ui.clip) {
                 self.v
@@ -1283,7 +1303,7 @@ impl Desk {
             // The keyboard and screen readers play at once.
             let on_cover = !r.released || ui.ctx.input.pointer.is_some_and(|p| queue_cover(r.rect).contains(p));
             if picks && clicked && !r.double_clicked && !on_cover {
-                self.v.apple.line = Some((id.into(), entry.key.clone(), entry.snapshot))
+                self.v.apple.line = Some((id.into(), entry.key.to_string(), entry.snapshot))
             } else if (clicked || picks && r.double_clicked) && !menu {
                 if self.remote_target().is_some() {
                     ui.ctx.toast(
@@ -1314,8 +1334,9 @@ impl Desk {
     fn queue_shown(&mut self, ctx: &mut Context) -> Arc<Vec<UpcomingItem>> {
         let real = self.audio.upcoming.clone();
         if let Some((moved, until)) = &self.v.queue_moved {
-            let order = |list: &[UpcomingItem]| list.iter().map(|i| i.track.uri.clone()).collect::<Vec<_>>();
-            if ctx.time < *until && moved.len() == real.len() && order(moved) != order(&real) {
+            let differs = moved.len() == real.len()
+                && moved.iter().zip(real.iter()).any(|(a, b)| a.track.uri != b.track.uri);
+            if ctx.time < *until && differs {
                 ctx.request_repaint();
                 return moved.clone();
             }
@@ -1326,24 +1347,26 @@ impl Desk {
     /// The coming songs by where they come from.
     pub fn queue_groups(&mut self, ui: &mut Ui) {
         let audio = self.audio.clone();
-        let mut counts: HashMap<String, usize> = HashMap::new();
         let upcoming = self.queue_shown(ui.ctx);
-        let mut entries = Vec::with_capacity(upcoming.len());
-        for (n, item) in upcoming.iter().enumerate() {
-            let count = counts.entry(item.track.uri.clone()).or_default();
-            let key = format!("{}#{}", item.track.uri, *count);
-            *count += 1;
-            entries.push(QueueEntry {
-                snapshot: n,
-                key,
-                item: item.clone(),
-            });
-        }
+        // One key for every song of the list, made again only when the list is another one.
+        let keys = remember(ui.ctx, Id::new("queue-keys"), QueueList(upcoming.clone()), || {
+            let mut counts: HashMap<&str, usize> = HashMap::new();
+            upcoming
+                .iter()
+                .map(|item| {
+                    let count = counts.entry(item.track.uri.as_str()).or_default();
+                    let key: Rc<str> = format!("{}#{}", item.track.uri, *count).into();
+                    *count += 1;
+                    key
+                })
+                .collect::<Vec<_>>()
+        });
         let mut user = Vec::new();
         let mut context = Vec::new();
         let mut autoplay = Vec::new();
-        for entry in entries {
-            match entry.item.source {
+        for (n, key) in keys.iter().enumerate() {
+            let entry = QueueEntry { snapshot: n, key: key.clone() };
+            match &upcoming[n].source {
                 UpcomingSource::UserQueue(_) => user.push(entry),
                 UpcomingSource::Context(_) => context.push(entry),
                 UpcomingSource::Autoplay(_) => autoplay.push(entry),
@@ -1352,7 +1375,7 @@ impl Desk {
         let flat = css::spotify();
         if !user.is_empty() {
             let label = if flat { tr("Next in queue") } else { tr("Added by you") };
-            self.queue_group(ui, "queue-user", label, &mut user, true);
+            self.queue_group(ui, "queue-user", label, &mut user, &upcoming, true);
         }
         if !context.is_empty() {
             let label = if !flat {
@@ -1362,11 +1385,11 @@ impl Desk {
             } else {
                 tf("Next from: {label}", &[("label", &audio.context_label)])
             };
-            self.queue_group(ui, "queue-context", &label, &mut context, false);
+            self.queue_group(ui, "queue-context", &label, &mut context, &upcoming, false);
         }
         if !autoplay.is_empty() {
             let label = if flat { tr("Next up") } else { tr("Similar songs") };
-            self.queue_group(ui, "queue-autoplay", label, &mut autoplay, false);
+            self.queue_group(ui, "queue-autoplay", label, &mut autoplay, &upcoming, false);
         }
     }
     pub fn play_next_up(&mut self, ctx: &mut Context, n: usize) {

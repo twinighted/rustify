@@ -839,7 +839,7 @@ pub fn download_button(ui: &mut Ui, key: impl Hash, a: Rect, state: DownloadButt
         _ => 0.,
     };
     if matches!(state, DownloadButton::Active { .. }) {
-        ui.ctx.request_repaint_after(Duration::from_millis(33));
+        ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 33 } else { 250 }));
     }
     let side = a.width().min(a.height());
     let scale = 1. - 0.08 * d;
@@ -1150,11 +1150,15 @@ pub fn bars(ui: &mut Ui, mid: Vec2, size: f32, playing: bool) {
     bars_in(ui, mid, size, playing, accent_color())
 }
 pub fn bars_in(ui: &mut Ui, mid: Vec2, size: f32, playing: bool, color: Color) {
-    let moving = playing && !ui.ctx.theme.reduce_motion;
+    // Only the window in use moves them, and only while they are in sight. In the background, or
+    // scrolled away, they stand still and wait for the frames that the time of the song needs.
+    let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.input.focused
+        && Rect::from_center_size(mid, Vec2::splat(size)).intersects(&ui.clip);
     if moving {
-        // However small they are, each step has the system put the whole window on the screen again. While
-        // another window is in use they make do with the frames that the time of the song needs anyway.
-        let ms = if ui.ctx.quality == Quality::Low || !ui.ctx.input.focused { 125 } else { 66 };
+        // However small they are, each step has the system put the whole window on the screen again.
+        // The steps that the progress bar takes are smooth enough for five tiny bars, and cost half
+        // the frames of a faster rate.
+        let ms = if ui.ctx.quality == Quality::Low { 250 } else { 125 };
         ui.ctx.request_repaint_after(Duration::from_millis(ms));
     }
     let time = (ui.ctx.time % 3600.) as f32;
@@ -1201,7 +1205,7 @@ pub fn state(ui: &mut Ui, i: Icon, title: &str, detail: &str, action: Option<(&s
 /// Placeholder in the shape of a page that is on its way.
 pub fn skeleton(ui: &mut Ui, head: f32, line: f32) {
     let k = if ui.ctx.theme.reduce_motion { 1. } else { 0.78 + 0.22 * ((ui.ctx.time * 3.4) as f32).sin() };
-    ui.ctx.request_repaint_after(Duration::from_millis(66));
+    ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 66 } else { 300 }));
     let c = Color::white(0.085 * k);
     if head > 0. {
         let a = row(ui, head);
@@ -1599,7 +1603,8 @@ pub fn spinner(ui: &mut Ui, mid: Vec2, alpha: f32) {
             Color::white(alpha * (1. - ((tick + 12 - i) % 12) as f32 * 0.073)),
         )
     }
-    ui.ctx.request_repaint_after(Duration::from_millis(75));
+    // A spinner that waits in the background turns slower, so it costs almost no frames there.
+    ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 75 } else { 300 }));
 }
 pub fn sized_spinner(ui: &mut Ui, mid: Vec2, alpha: f32, radius: f32) {
     let tick = (ui.ctx.time * 12.) as usize;
@@ -1614,7 +1619,7 @@ pub fn sized_spinner(ui: &mut Ui, mid: Vec2, alpha: f32, radius: f32) {
             Color::white(alpha * (1. - ((tick + 12 - i) % 12) as f32 * 0.073)),
         )
     }
-    ui.ctx.request_repaint_after(Duration::from_millis(75));
+    ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 75 } else { 300 }));
 }
 /// The colors behind the big player move this often, in seconds: every fourth frame of a fast screen.
 const HAZE_STEP: f64 = 0.03;
@@ -1660,7 +1665,7 @@ struct ImageEntry {
 }
 // Base RGBA surfaces, before GPU mipmaps, which add a third. Keep the memory
 // cache small; older covers reload quickly from the on-disk cover cache.
-const ART_BUDGET: usize = 64 * 1024 * 1024;
+const ART_BUDGET: usize = 48 * 1024 * 1024;
 const MAX_ART_IMAGES: usize = 96;
 const MAX_PENDING_ART: usize = 16;
 /// Covers are kept no larger than this until one is shown larger. A power of two, because older
@@ -2736,15 +2741,19 @@ fn a_title_breaks_between_words_and_only_where_they_fit() {
 fn the_bars_ask_for_fewer_frames_while_nobody_watches() {
     use rust_glass::input::Event;
     let mut ctx = Context::new();
-    let mut next = |time: f64, focused: bool, playing: bool| {
+    let mut next = |time: f64, focused: bool, playing: bool, at: Vec2| {
         ctx.begin_frame(vec2(100., 100.), 1., time, &[Event::Focus(focused)]);
-        region(&mut ctx, "page", rect(0., 0., 100., 100.), |ui| bars(ui, vec2(50., 50.), 15., playing));
+        region(&mut ctx, "page", rect(0., 0., 100., 100.), |ui| {
+            ui.clip = rect(0., 0., 100., 100.);
+            bars(ui, at, 15., playing)
+        });
         let at = ctx.repaint_deadline();
         ctx.end_frame();
         at.map(|at| ((at - time) * 1000.).round())
     };
-    assert_eq!(next(1., true, true), Some(66.));
-    assert_eq!(next(2., false, true), Some(125.), "no more often than the app draws while it plays");
-    assert_eq!(next(3., true, true), Some(66.), "back again");
-    assert_eq!(next(4., true, false), None, "paused");
+    assert_eq!(next(1., true, true, vec2(50., 50.)), Some(125.));
+    assert_eq!(next(2., false, true, vec2(50., 50.)), None, "still while another window is in use");
+    assert_eq!(next(3., true, true, vec2(50., 50.)), Some(125.), "back again");
+    assert_eq!(next(4., true, false, vec2(50., 50.)), None, "paused");
+    assert_eq!(next(5., true, true, vec2(300., 300.)), None, "scrolled out of sight");
 }

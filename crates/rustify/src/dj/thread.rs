@@ -306,8 +306,11 @@ fn shimmer(ui: &mut Ui, left: f32, mid: f32, s: &str, size: f32, time: f32, show
 
 /// The ring and what DJ does, first the one and after a while the other. They come in after `wait`.
 fn thinks(ui: &mut Ui, row: Rect, says: [&str; 2], size: f32, age: f32, wait: f32) {
-    let still = ui.ctx.theme.reduce_motion;
-    ui.ctx.request_repaint_after(Duration::from_millis(if still { 200 } else if ui.ctx.quality == Quality::Low { 33 } else { 1 }));
+    // The ring turns and the words shine only in the window that is in use.
+    let still = ui.ctx.theme.reduce_motion || !ui.ctx.input.focused;
+    if ui.ctx.input.focused {
+        ui.ctx.request_repaint_after(Duration::from_millis(if still { 200 } else if ui.ctx.quality == Quality::Low { 33 } else { 1 }));
+    }
     let shown = if still || wait <= 0. { 1. } else { smoothstep(wait * 0.7, wait + 0.25, age) };
     let mid = row.center().y;
     let opacity = ui.opacity;

@@ -203,9 +203,15 @@ impl Desk {
                         for (gi, group) in data.groups.iter().enumerate() {
                             ui.space(if gi == 0 { 4. } else { 10. });
                             let gh = row(ui, 24.);
-                            text(ui, gh, &group.name, 12.5, Weight::Bold, accent_color());
+                            if gh.intersects(&ui.clip) {
+                                text(ui, gh, &group.name, 12.5, Weight::Bold, accent_color());
+                            }
                             for (pi, person) in group.people.iter().enumerate() {
                                 let b = row(ui, 38.);
+                                // A long song can have hundreds of names: only the rows in view are drawn.
+                                if !b.intersects(&ui.clip.expand(38.)) {
+                                    continue;
+                                }
                                 let key = ("credit-row", gi, pi);
                                 let clickable = person.uri.as_deref().is_some_and(|u| performs(&m.track, u));
                                 let (r, h) = hit(ui, key, b, &person.name);
@@ -245,17 +251,19 @@ impl Desk {
                         if !data.sources.is_empty() {
                             ui.space(10.);
                             let s = row(ui, 24.);
-                            text(
-                                ui,
-                                s,
-                                &tf(
-                                    "Source: {sources}",
-                                    &[("sources", &data.sources.join(" · "))],
-                                ),
-                                12.5,
-                                Weight::Regular,
-                                FAINT,
-                            );
+                            if s.intersects(&ui.clip) {
+                                text(
+                                    ui,
+                                    s,
+                                    &tf(
+                                        "Source: {sources}",
+                                        &[("sources", &data.sources.join(" · "))],
+                                    ),
+                                    12.5,
+                                    Weight::Regular,
+                                    FAINT,
+                                );
+                            }
                         }
                     });
             });
@@ -314,9 +322,15 @@ impl Desk {
             Some(data) => {
                 for (n, group) in data.groups.iter().enumerate() {
                     let b = row(ui, 32.);
-                    text(ui, sub(b, SHEET_PAD, 0., wide, 22.), &group.name, 17., Weight::Bold, WHITE);
+                    if b.intersects(&ui.clip) {
+                        text(ui, sub(b, SHEET_PAD, 0., wide, 22.), &group.name, 17., Weight::Bold, WHITE);
+                    }
                     for (i, (name, roles, uri)) in by_name(&group.people).into_iter().enumerate() {
                         let b = row(ui, 44.);
+                        // A long song can have hundreds of names: only the rows in view are drawn.
+                        if !b.intersects(&ui.clip.expand(44.)) {
+                            continue;
+                        }
                         let place = sub(b, SHEET_PAD, 0., wide, 20.);
                         match uri.filter(|u| performs(&m.track, u)) {
                             Some(uri) => {
@@ -334,13 +348,15 @@ impl Desk {
                     let line = tf("Source: {sources}", &[("sources", &data.sources.join(" · "))]);
                     let l = ui.layout_text(&line, &TextStyle::new(13.).wrap(wide));
                     let b = row(ui, l.size.y);
-                    ui.painter().text(b.min + vec2(SHEET_PAD, 0.), &l, MUTED);
+                    if b.intersects(&ui.clip) {
+                        ui.painter().text(b.min + vec2(SHEET_PAD, 0.), &l, MUTED);
+                    }
                     ui.space(16.)
                 }
                 let label = tr("Report error");
                 let w = ui.ctx.measure(label, 13., Weight::Semibold).x + 28.;
                 let b = row(ui, 32.);
-                if chip(ui, "credits-report", sub(b, SHEET_PAD, 0., w.min(wide), 32.), label, 13., false) {
+                if b.intersects(&ui.clip) && chip(ui, "credits-report", sub(b, SHEET_PAD, 0., w.min(wide), 32.), label, 13., false) {
                     ui.ctx.host_commands.push(HostCommand::OpenUrl("https://support.spotify.com/artists/article/song-credits/".into()))
                 }
             }

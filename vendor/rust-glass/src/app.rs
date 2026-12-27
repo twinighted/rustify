@@ -454,6 +454,12 @@ struct Host<A: App> {
     asked: Option<Instant>,
     /// It has been on its way for so long that nobody can see the window.
     unseen: bool,
+    /// The surface said that other windows cover all of the window. It is polled as one that is
+    /// minimized, and no interface is built for the frames it would get.
+    covered: bool,
+    /// When the app was last polled while the window was out of sight. Frames that only ask
+    /// whether the window is back do not count, so a stream of them cannot hold the poll back.
+    poll_at: Instant,
     /// When the refresh rate of the display is read again.
     look_at: Instant,
     error: Option<String>,
@@ -493,6 +499,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         exposed: true,
         asked: None,
         unseen: false,
+        covered: false,
+        poll_at: start,
         look_at: start,
         error: None,
         asleep: false,
@@ -753,12 +761,15 @@ impl<A: App> Host<A> {
         };
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         self.asleep = true;
+        self.covered = false;
         self.ctx.forget_drawing();
         self.app.sleep(&mut self.ctx);
     }
 
     /// Gets a window that is there ready to draw again after [`Self::sleep`].
     fn wake(&mut self) -> bool {
+        // Whatever hid it, a window that has to draw is seen again or learns so from the surface.
+        self.covered = false;
         let Some(live) = self.live.as_mut().filter(|_| self.asleep) else { return false };
         self.asleep = false;
         if live.gpu.lost() {
@@ -779,6 +790,7 @@ impl<A: App> Host<A> {
             if let Some(l) = &self.live {
                 l.window.set_visible(false);
             }
+            self.covered = false;
             return;
         }
         let Some(Live { window, gpu, config, renderer, .. }) = self.live.take() else { return };
@@ -793,6 +805,7 @@ impl<A: App> Host<A> {
         self.ctx.set_accessibility(false);
         self.window_dark = None;
         self.was_animating = false;
+        self.covered = false;
         (self.asked, self.unseen) = (None, false);
     }
 
@@ -858,6 +871,26 @@ impl<A: App> Host<A> {
         self.last = now;
         self.wake_at = None;
         self.paced = Paced::No;
+
+        // A covered window builds no interface: the surface is asked whether it is seen again, and
+        // only then is the frame made. The player is polled meanwhile, as it is for a minimized window.
+        let mut probed = None;
+        if self.covered {
+            if using_split_base || live.renderer.is_none() {
+                self.covered = false;
+            } else {
+                use wgpu::CurrentSurfaceTexture as C;
+                match live.surface.get_current_texture() {
+                    C::Success(t) | C::Suboptimal(t) => {
+                        self.covered = false;
+                        self.exposed = true;
+                        probed = Some(t);
+                    }
+                    C::Occluded => return,
+                    _ => self.covered = false,
+                }
+            }
+        }
 
         if let Some(renderer) = &mut live.renderer { self.ctx.apply_stats(renderer.poll_stats()); }
         if live.gpu.lost() {
@@ -1041,32 +1074,36 @@ impl<A: App> Host<A> {
             if !handled_split {
             use wgpu::CurrentSurfaceTexture as C;
             let looked = enc.elapsed();
-            let frame = match live.surface.get_current_texture() {
-                C::Success(t) => t,
+            let frame = match probed.take().or_else(|| match live.surface.get_current_texture() {
+                C::Success(t) => Some(t),
                 C::Suboptimal(t) => {
                     // Use it now, reconfigure on the next frame.
                     live.config.width = 0;
-                    t
+                    Some(t)
                 }
                 C::Outdated | C::Lost => {
                     live.surface.configure(&live.gpu.device, &live.config);
                     renderer.forget();
                     self.exposed = true;
                     self.redraw = true;
-                    return;
+                    None
                 }
-                // Other windows cover all of it. The app goes on at the pace of a minimized one, and
-                // input, a wake or the window coming into view draw at once.
+                // Other windows cover all of it. It is polled as one that is minimized, and input,
+                // a wake or the window coming into view draw at once.
                 C::Occluded => {
-                    self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
-                    return;
+                    self.covered = true;
+                    self.asked = None;
+                    None
                 }
                 _ => {
                     renderer.forget();
                     self.exposed = true;
                     self.redraw = !live.window.is_minimized().unwrap_or(false);
-                    return;
+                    None
                 }
+            }) {
+                Some(f) => f,
+                None => return,
             };
             // Without the wait for the display.
             enc = Instant::now() - looked;
@@ -1527,8 +1564,18 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             WindowEvent::Resized(_)
             | WindowEvent::ScaleFactorChanged { .. }
-            | WindowEvent::Occluded(false)
             | WindowEvent::ThemeChanged(_) => self.exposed = true,
+            // Back in sight: drawn in full, and the surface is asked directly again.
+            WindowEvent::Occluded(false) => {
+                self.exposed = true;
+                self.covered = false
+            }
+            // Covered windows get no frames until it is seen again; the surface is asked then. A
+            // window drawn on the processor has no surface to ask and keeps its own pace.
+            WindowEvent::Occluded(true) => {
+                self.covered = self.live.as_ref().is_some_and(|l| l.renderer.is_some());
+                dirty = false
+            }
             _ => dirty = false,
         }
         self.redraw |= dirty;
@@ -1554,7 +1601,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
             None => self.parked.is_some(),
         };
-        if !hidden {
+        if !hidden && !self.covered {
             self.away = None;
             // Something else than this program may have shown the window.
             self.wake();
@@ -1564,8 +1611,8 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if let Some(dt) = self.app.minimized_interval()
             && hidden
         {
-            if now.duration_since(self.last) >= dt {
-                self.last = now;
+            if now.duration_since(self.poll_at) >= dt {
+                self.poll_at = now;
                 self.app.minimized_update();
             }
             let (since, rested) = *self.away.get_or_insert((now, false));
@@ -1578,7 +1625,27 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             self.was_animating = false;
             self.redraw = true;
-            el.set_control_flow(ControlFlow::WaitUntil(self.last + dt));
+            el.set_control_flow(ControlFlow::WaitUntil(self.poll_at + dt));
+            return;
+        }
+        // Covered by other windows: nothing is built or drawn. The player is polled, and the
+        // surface is asked once more whether the window is seen, without building its interface.
+        if self.covered && !self.redraw && self.live.is_some() {
+            let dt = self.app.minimized_interval().unwrap_or(COVERED_INTERVAL);
+            if now.duration_since(self.poll_at) >= dt {
+                self.poll_at = now;
+                self.app.minimized_update();
+                if let Some(l) = &self.live {
+                    l.window.request_redraw();
+                }
+            }
+            let (since, rested) = *self.away.get_or_insert((now, false));
+            if !rested && now.duration_since(since) >= REST_AFTER {
+                self.away = Some((since, true));
+                self.rest();
+            }
+            self.was_animating = false;
+            el.set_control_flow(ControlFlow::WaitUntil(self.poll_at + dt));
             return;
         }
         let Some(live) = &mut self.live else { return el.set_control_flow(ControlFlow::Wait) };

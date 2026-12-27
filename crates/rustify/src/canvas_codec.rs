@@ -374,9 +374,10 @@ pub fn decode(mp4: &[u8], vw: usize, vh: usize, fps: f64) -> Option<Vec<Arc<Vec<
     let mut frames: Vec<Arc<Vec<u8>>> = Vec::new();
     if let Some(step) = track.frame_step {
         use rust_h264::threading::ThreadedDecoder;
+        // One thread stays free for the sound and the window, also on a small CPU.
         let threads = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
+            .map(|n| n.get().saturating_sub(1).max(2))
+            .unwrap_or(3)
             .clamp(2, 8);
         let mut decoder = ThreadedDecoder::new(threads);
         for nal in config.sps_nals.iter().chain(config.pps_nals.iter()) {

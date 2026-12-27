@@ -630,7 +630,7 @@ impl TextEngine {
             let (f, now, keep) = (self.frame, self.time, self.retention);
             // A budget keeps text that changes all the time, such as a clock,
             // from filling memory while the time limit has not passed.
-            let keep = if self.layouts.len() > 20_000 { 0.0 } else { keep };
+            let keep = if self.layouts.len() > 8_000 { 0.0 } else { keep };
             self.layouts.retain(|_, v| f - v.1 < 240 || now - v.2 < keep);
         }
     }

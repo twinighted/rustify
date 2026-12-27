@@ -501,7 +501,7 @@ impl Desk {
             0.
         };
         let bar = ui.ctx.animate(Id::new("library-download-bar"), target, Tuning::SMOOTH).clamp(0., 1.);
-        ui.ctx.request_repaint_after(Duration::from_millis(33));
+        ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 33 } else { 250 }));
         let title = tr("Downloading");
         let count = if total > 0 {
             tf("{done} of {total}", &[("done", &done.to_string()), ("total", &total.to_string())])
@@ -581,7 +581,7 @@ impl Desk {
         } else {
             0.
         };
-        ui.ctx.request_repaint_after(Duration::from_millis(33));
+        ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 33 } else { 250 }));
         let spin = ui.ctx.time as f32 * 2.4;
         let ink = text_color();
         let opacity = ui.opacity;

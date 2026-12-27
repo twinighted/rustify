@@ -2998,7 +2998,10 @@ impl Engine {
             if changed {
                 self.publish();
             }
-            std::thread::sleep(Duration::from_millis(25));
+            // The sound is made in its own thread. What is shown here only has to be fresh enough for
+            // the words, the levels and the next song; a repeated span needs the shorter step.
+            let step = if self.state.ab_repeat == AbRepeat::Off && !self.state.mixing { 50 } else { 25 };
+            std::thread::sleep(Duration::from_millis(step));
         }
     }
 

@@ -28,3 +28,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
 # Sound is worked out while it plays. Without this, tests on a slow computer hear gaps.
 [profile.dev.package.rustify-audio]
 opt-level = 2
+
+# The interface draws on the processor as well as on the graphics card: let the compiler in line what
+# it can across the crates, and keep the binary small enough to stay in the instruction cache.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

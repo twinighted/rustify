@@ -1406,6 +1406,10 @@ impl Desk {
             ui.space(8.);
             for (n, p) in playlists.iter().enumerate() {
                 let b = row(ui, 56.);
+                // Long downloads hold many lists: only the rows in view are drawn.
+                if !b.intersects(&ui.clip.expand(56.)) {
+                    continue;
+                }
                 let (r, h) = hit(ui, ("dl-list", n, &p.uri), b, &p.title);
                 ui.painter().fill(b, 10., Color::white(0.055 * h));
                 let art = Rect::from_center_size(vec2(b.left() + 28., b.center().y), Vec2::splat(42.));
@@ -1720,7 +1724,7 @@ impl Desk {
                     let l = clamp(ui, &current, 12., Weight::Regular, a.width(), 1);
                     ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
                 }
-                ui.ctx.request_repaint_after(Duration::from_millis(33));
+                ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 33 } else { 250 }));
             }
         }
         if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ"]) {

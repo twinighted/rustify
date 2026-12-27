@@ -158,7 +158,8 @@ fn genres(ui: &mut Ui, a: Rect, tags: &[FeedTag]) -> Option<usize> {
 }
 /// Bars that move next to the cover on both sides, fainter the farther they are.
 fn waves(ui: &mut Ui, cover: Rect, playing: bool, shown: f32) {
-    let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.quality != Quality::Low;
+    // Only the window in use moves them; in the background they stand still.
+    let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.quality != Quality::Low && ui.ctx.input.focused;
     if moving {
         ui.ctx.request_repaint_after(Duration::from_millis(40))
     }
@@ -563,7 +564,9 @@ impl Desk {
         if p.audio.is_some() {
             ui.painter().fill(line, Corner::Capsule, Color::white(0.22));
             if let Some(share) = share {
-                ui.ctx.request_repaint_after(Duration::from_millis(100));
+                if ui.ctx.input.focused {
+                    ui.ctx.request_repaint_after(Duration::from_millis(100));
+                }
                 // As a part of the whole line, so that both ends keep its shape.
                 let clip = ui.clip;
                 ui.clip = clip.intersect(rect(line.left(), line.top(), line.width() * share, line.height()));

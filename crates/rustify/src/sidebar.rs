@@ -692,6 +692,10 @@ impl Desk {
         }
         for (n, p) in people.iter().enumerate() {
             let b = sub(a, PAD, 61. + 54. * n as f32, a.width() - 2. * PAD, 44.);
+            // A song can have pages of credits; only the rows in view are drawn.
+            if !b.intersects(&ui.clip) {
+                continue;
+            }
             let uri = p.uri.as_deref().filter(|u| credits::performs(song, u));
             let mut w = b.width();
             if let Some(Page::Artist(page)) = lead.filter(|l| matches!(l, Page::Artist(p) if Some(p.uri.as_str()) == uri)) {

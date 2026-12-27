@@ -96,7 +96,10 @@ pub struct Jobs {
 }
 impl Jobs {
     pub fn send(&self, event: Event) {
-        let _ = self.tx.send(event);
+        if self.tx.send(event).is_ok() {
+            // The window rests until something it shows changes; it does not poll for this.
+            crate::tray::wake()
+        }
     }
     /// Changes the display name of the signed-in listener.
     pub fn set_profile_name(&self, username: String, name: String) {

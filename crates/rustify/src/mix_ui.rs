@@ -342,8 +342,11 @@ impl Desk {
 
     fn drive_preview(&mut self, ctx: &mut Context, e: &mut Editor) {
         let playing = self.playing_transition(e).is_some();
+        // A preview that goes on in the background needs no fast frames.
+        let focused = ctx.input.focused;
+        let wait = |ms: u64| Duration::from_millis(if focused { ms } else { ms.max(250) });
         if self.local.mix_preview.is_some() || playing {
-            ctx.request_repaint_after(Duration::from_millis(25));
+            ctx.request_repaint_after(wait(25));
         }
         if let Some(pending) = &e.pending {
             if ctx.time >= pending.deadline {
@@ -352,7 +355,7 @@ impl Desk {
                     e.audition = Some(pending.request);
                 }
             } else {
-                ctx.request_repaint_after(Duration::from_millis(25));
+                ctx.request_repaint_after(wait(25));
             }
         }
         let Some(request) = e.audition.take() else {
@@ -377,7 +380,7 @@ impl Desk {
         });
         if waiting && self.mixer.retry.is_none() && ctx.time < e.opened + 2. {
             e.audition = Some(request);
-            ctx.request_repaint_after(Duration::from_millis(40));
+            ctx.request_repaint_after(wait(40));
             return;
         }
         if let Some(b) = self.planned(e.songs.each_ref(), e.draft.as_ref()) {
@@ -399,7 +402,7 @@ impl Desk {
                 return;
             }
             self.listen_pair(&e.songs, b);
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint_after(wait(50));
         }
     }
 

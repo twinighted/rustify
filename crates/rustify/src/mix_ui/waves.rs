@@ -931,7 +931,7 @@ impl Desk {
                     if pending.ring {
                         let frac = ((ui.ctx.time - pending.started) / (pending.deadline - pending.started).max(0.001)).clamp(0., 1.) as f32;
                         outline_progress(ui, btn.expand(1.), if flat { 13. } else { btn.height() }, frac, 2., Color::white(0.75));
-                        ui.ctx.request_repaint_after(Duration::from_millis(25));
+                        ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 25 } else { 250 }));
                     }
                 }
                 if r.clicked() {

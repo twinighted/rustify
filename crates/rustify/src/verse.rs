@@ -17,7 +17,7 @@ const PANEL_REST: f32 = 0.3;
 /// Lines are this much further apart where kana stand between them.
 const RUBY_LEADING: f32 = 1.5;
 
-/// The player tells its position 40 times a second, which light that moves over a letter shows.
+/// The player tells its position about 20 times a second, which light that moves over a letter shows.
 /// This goes on evenly in between.
 fn clock(ui: &mut Ui, pos: u64, playing: bool) -> u64 {
     let (id, time) = (ui.make_id("clock"), ui.ctx.time);
@@ -187,7 +187,10 @@ impl Desk {
         let found = self.readings(&song.uri, l);
         let show = [!self.extra.no_furigana, self.extra.lyric_latin];
         let synced = l.sync_type != "UNSYNCED";
-        let playing = self.audio.is_playing();
+        // Words light up only in the window that is in use. In the background the lines follow the
+        // song once a second.
+        let focused = ui.ctx.input.focused;
+        let playing = self.audio.is_playing() && focused;
         let width = a.width().min(1380.);
         // Something that slides in is a fraction of a point wider in one frame than in the next. The lines
         // must not be laid out anew for that.
@@ -293,9 +296,12 @@ impl Desk {
                 // The last lines light up where they are.
                 let end = lead + (0..laid.len()).map(height).sum::<f32>() + tail - b.height();
                 let y = if panel { y.min(end.max(0.)) } else { y };
-                if last.is_none() || grown {
+                if last.is_none() || grown || !focused {
+                    // In the background the lines come to their place at once, instead of rolling there.
                     restore_scroll_offset(ui, "lines", vec2(0., y));
-                    ui.ctx.request_repaint()
+                    if last.is_none() || grown {
+                        ui.ctx.request_repaint()
+                    }
                 } else {
                     scroll_to(ui, "lines", vec2(0., y))
                 }
@@ -312,7 +318,14 @@ impl Desk {
                 ui.space(lead);
                 for (n, (line, full)) in laid.iter().enumerate() {
                     let on = active == Some(n);
-                    let lit = ui.ctx.animate_bool(id.with(("focus", n)), on, motion::tune(Move::Lyrics, Tuning::new(0.42, 0.86))).clamp(0., 1.);
+                    // In the background the lines change at once; the motion of each one would keep
+                    // the window drawing.
+                    let lit = if focused {
+                        ui.ctx.animate_bool(id.with(("focus", n)), on, motion::tune(Move::Lyrics, Tuning::new(0.42, 0.86))).clamp(0., 1.)
+                    } else {
+                        ui.ctx.set(id.with(("focus", n)), Spring::new(on as u8 as f32));
+                        on as u8 as f32
+                    };
                     let r = row(ui, if line.line.is_some() { *full } else { full * lit });
                     if !ui.clip.intersects(&r) {
                         continue;
