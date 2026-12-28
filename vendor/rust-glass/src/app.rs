@@ -848,6 +848,10 @@ impl<A: App> Host<A> {
     }
 
     fn frame(&mut self) {
+        if self.ctx.frames_suspended() {
+            self.redraw = false;
+            return;
+        }
         let Some(live) = self.live.as_mut().filter(|_| !self.asleep) else { return };
         let PhysicalSize { width, height } = live.window.inner_size();
         if width == 0 || height == 0 || live.gpu.lost() && !self.restore() {
@@ -1398,7 +1402,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.redraw = true;
                 let awake = self.live.as_ref().is_some_and(|l| {
                     l.window.is_minimized() != Some(true) && l.window.is_visible() != Some(false)
-                }) && !self.covered;
+                }) && !self.covered && !self.ctx.frames_suspended();
                 self.app.woken(&mut self.ctx, awake);
                 self.run_commands(el);
                 return;
@@ -1611,10 +1615,13 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             return;
         }
         let now = Instant::now();
-        let hidden = match &self.live {
-            Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
-            None => self.parked.is_some(),
-        };
+        // While the screen is locked or off nothing is drawn and no timer of the app ticks.
+        let suspended = self.ctx.frames_suspended();
+        let hidden = suspended
+            || match &self.live {
+                Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
+                None => self.parked.is_some(),
+            };
         if !hidden && !self.covered {
             self.away = None;
             self.probe_at = None;
@@ -1692,7 +1699,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     until = Some(at);
                 }
             }
-            if let Some(dt) = self.app.minimized_interval() {
+            if !suspended && let Some(dt) = self.app.minimized_interval() {
                 let at = self.poll_at + dt;
                 if now >= at {
                     self.poll_at = now;

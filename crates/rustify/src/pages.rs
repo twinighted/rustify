@@ -3,8 +3,8 @@ use super::*;
 use changes::Change;
 use library::{readable, Rows};
 use menus::Menu;
-use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to, set_scroll_offset};
-use std::hash::Hash;
+use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to};
+use std::{hash::Hash, rc::Rc};
 
 /// Lines of a table get no longer than this on a very wide window.
 const PAGE: f32 = 2200.;
@@ -213,12 +213,11 @@ pub fn shelf_title(shelf: ArtistShelf, name: &str) -> String {
 }
 
 impl Desk {
-    pub fn page(&mut self, ui: &mut Ui, route: &Route, p: Option<&Page>) {
+    pub fn page(&mut self, ui: &mut Ui, route: &Route, arc: Option<&Arc<Page>>) {
+        let p = arc.map(Arc::as_ref);
         let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::User(_) | Page::Cards(_) | Page::Genre(_))));
         let draw = |ui: &mut Ui| match (route, p) {
             (Route::Settings, _) => self.settings(ui),
-            (Route::Themes, _) => self.themes_page(ui),
-            (Route::Theme(id), _) => self.theme_page(ui, id),
             (Route::Home(id), _) => self.home(ui, route, id, p),
             (_, None) => self.pending(ui, route),
             (Route::Recents(from), Some(Page::Recent(r))) => self.recents(ui, *from, r),
@@ -226,7 +225,7 @@ impl Desk {
                 Page::Library(_) => self.library_page(ui, route),
                 Page::Search(s) => self.results(ui, s),
                 Page::Browse(cards) => self.browse(ui, cards),
-                Page::List(_) | Page::Album(_) | Page::Artist(_) | Page::Track(_) | Page::Show(..) => self.collection(ui, p),
+                Page::List(_) | Page::Album(_) | Page::Artist(_) | Page::Track(_) | Page::Show(..) => self.collection(ui, p, arc),
                 Page::Episode(e) => self.episode(ui, e),
                 Page::User(u) => self.user(ui, route, u),
                 Page::Cards(c) => self.cards_page(ui, route, c),
@@ -292,7 +291,7 @@ impl Desk {
         &mut self,
         ui: &mut Ui,
         route: &Route,
-        p: Option<&Page>,
+        p: Option<&Arc<Page>>,
         area: Rect,
         insets: (f32, f32),
         fade: (f32, f32),
@@ -342,7 +341,7 @@ impl Desk {
         &mut self,
         ui: &mut Ui,
         route: &Route,
-        p: Option<&Page>,
+        p: Option<&Arc<Page>>,
         area: Rect,
         insets: (f32, f32),
         fade: (f32, f32),
@@ -368,9 +367,6 @@ impl Desk {
                     }
                 }
                 self.v.search_list = None;
-            }
-            if *route == Route::Themes && std::mem::take(&mut self.themes.from_top) {
-                set_scroll_offset(ui, "page", Vec2::ZERO)
             }
             let mut scroll = ScrollArea::new()
                 .id("page")
@@ -419,24 +415,23 @@ impl Desk {
 
     // ----- collections -----
 
-    fn collection(&mut self, ui: &mut Ui, p: &Page) {
+    fn collection(&mut self, ui: &mut Ui, p: &Page, arc: Option<&Arc<Page>>) {
         let mut liked_list = false;
-        let mut order: Option<Vec<usize>> = None;
+        let mut order: Option<Rc<Vec<usize>>> = None;
         let mut sort_setting: Option<PlaylistSortSetting> = None;
         if let Page::List(l) = p {
             liked_list = l.uri == LIKED || l.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
             let sort = self.playlist_sort_for(&l.uri, liked_list);
             sort_setting = Some(sort);
-            order = Some(playlist_sort_order(&l.tracks, sort));
             if liked_list {
                 self.want_moods(&l.tracks);
-                // Play and Shuffle take those that are shown.
-                order = order.map(|o| self.in_mood(&l.tracks, o))
             }
+            // Play and Shuffle take those that are shown.
+            order = Some(self.cached_order(arc, l, sort, liked_list));
         }
         let Some(h) = Head::of(p) else { return };
         ui.spacing = 0.;
-        self.head(ui, &h, order.as_deref());
+        self.head(ui, &h, order.as_deref().map(Vec::as_slice));
         ui.space(12.);
         // A playlist has its description in the head.
         let told = matches!(p, Page::List(_));
@@ -480,31 +475,21 @@ impl Desk {
                 let above = self.mix_beside(ui, &l.uri);
                 let picked = self.playlist_sort_control(ui, &l.uri, liked_list);
                 if Some(picked) != sort_setting {
-                    order = Some(playlist_sort_order(&l.tracks, picked));
-                    if liked_list {
-                        order = order.map(|o| self.in_mood(&l.tracks, o))
-                    }
+                    order = Some(self.cached_order(arc, l, picked, liked_list));
                 }
                 if liked_list {
                     self.mood_chips(ui)
                 }
                 self.mix_tools(ui, l, own, above);
                 let art = h.rows.art && ui.available_width() >= TIGHT;
-                if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
-                    self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
-                    if out < 1. {
-                        let old = playlist_sort_order(&l.tracks, sort);
-                        order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
-                    }
-                }
-                self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
+                self.rows(ui, Rows { art, order: order.as_deref().map(Vec::as_slice), ..h.rows });
             }
             _ => {
                 if matches!(p, Page::Album(a) if a.tracks.len() > 1) {
                     self.mix_album(ui, h.rows.uri);
                 }
                 let art = h.rows.art && ui.available_width() >= TIGHT;
-                self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
+                self.rows(ui, Rows { art, order: order.as_deref().map(Vec::as_slice), ..h.rows });
                 if let Page::Album(a) = p {
                     ui.space(16.);
                     para(ui, &a.copyright);
@@ -512,9 +497,26 @@ impl Desk {
             }
         }
     }
-    /// A list changes its order at once.
-    fn list_turns(&mut self, _ctx: &mut Context, _sort: PlaylistSortSetting) -> Option<(ListLook, f32, f32)> {
-        None
+    /// The row order of a playlist page, sorted again only when the page, its sort or its mood
+    /// chips changed. A page that is drawn again keeps what it had.
+    fn cached_order(&mut self, arc: Option<&Arc<Page>>, l: &PlaylistPage, sort: PlaylistSortSetting, liked: bool) -> Rc<Vec<usize>> {
+        let mood = if liked { self.v.moods.on.clone() } else { None };
+        let tags = if mood.is_some() { self.v.moods.tags.len() } else { 0 };
+        if let Some(arc) = arc {
+            if let Some(e) = self.v.playlist_orders.iter().find(|e| Arc::ptr_eq(&e.page, arc) && e.sort == sort && e.mood == mood && e.tags == tags) {
+                return e.order.clone();
+            }
+        }
+        let raw = playlist_sort_order(&l.tracks, sort);
+        let order = Rc::new(if liked { self.of_mood(&l.tracks, raw, mood.as_ref()) } else { raw });
+        if let Some(arc) = arc {
+            self.v.playlist_orders.retain(|e| !Arc::ptr_eq(&e.page, arc));
+            self.v.playlist_orders.push(PlaylistOrder { page: arc.clone(), sort, mood, tags, order: order.clone() });
+            if self.v.playlist_orders.len() > 4 {
+                self.v.playlist_orders.remove(0);
+            }
+        }
+        order
     }
     fn playlist_sort_control(&mut self, ui: &mut Ui, uri: &str, liked: bool) -> PlaylistSortSetting {
         let current = self.playlist_sort_for(uri, liked);
@@ -1094,10 +1096,6 @@ impl Desk {
         if old || !missing.is_empty() {
             self.jobs.moods(old, missing)
         }
-    }
-    /// Those songs of `order` that the pressed chip looks for, or all of them.
-    pub fn in_mood(&self, songs: &[Track], order: Vec<usize>) -> Vec<usize> {
-        self.of_mood(songs, order, self.v.moods.on.as_ref())
     }
     fn of_mood(&self, songs: &[Track], mut order: Vec<usize>, on: Option<&String>) -> Vec<usize> {
         let m = &self.v.moods;

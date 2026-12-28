@@ -192,14 +192,6 @@ impl Desk {
     /// The look of the version, and what the listener's own style changes about it. The first part
     /// takes back what a style no longer says, so the two belong together.
     pub fn apply_look(&mut self, ctx: &mut Context) {
-        let from = Some(css::active().sizes());
-        if self.v.look_from != from {
-            // The first one is there already.
-            if self.v.look_from.is_some() {
-                self.look = Look::of(Skin::Spotify)
-            }
-            self.v.look_from = from
-        }
         self.look.apply(ctx);
         css::apply_to_context(ctx, ACCENT);
     }
@@ -210,7 +202,6 @@ impl Desk {
         self.apply_look(ctx);
         let all = ctx.screen;
         ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
-        self.theme_picture(ctx);
         self.spotify_layout(ctx);
         self.overlays(ctx, show_news);
         #[cfg(feature = "lab")]
@@ -503,7 +494,7 @@ impl Desk {
             page_scroll = self.page_view(
                 ui,
                 &route,
-                p.as_deref(),
+                p.as_ref(),
                 body.translate(new_by),
                 insets,
                 fade,
@@ -565,7 +556,7 @@ impl Desk {
         ui.add_enabled(bright, |ui| {
             ui.opacity = opacity / if bright { 1. } else { OFF };
             self.v.rendering_old = true;
-            self.page_view(ui, &route, page.as_deref(), body, insets, fade);
+            self.page_view(ui, &route, page.as_ref(), body, insets, fade);
             self.v.rendering_old = false;
         });
     }

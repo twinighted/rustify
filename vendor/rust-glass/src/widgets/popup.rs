@@ -432,7 +432,8 @@ pub fn tooltip(ctx: &mut Context, id: Id, anchor: Rect, text: &str) {
     let since = ctx.time - s.t - 0.45;
     if since <= 0.0 {
         // Nothing moves until the wait is over.
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(0.001 - since));
+        // A tooltip appears after a short wait; one frame more is soon enough for it.
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((0.001 - since).max(1. / 120.)));
         return;
     }
     let t = (since / 0.16).min(1.0) as f32;

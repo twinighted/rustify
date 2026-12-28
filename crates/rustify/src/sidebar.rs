@@ -272,14 +272,15 @@ impl Desk {
         let w = ui.available_width() - 2. * ROW_PAD;
         ScrollArea::new().id("next").content_width(w).fade(4., 12.).show(ui, |ui| {
             ui.spacing = 0.;
-            if let Some(song) = self.audio.now_playing.clone() {
+            let audio = self.audio.clone();
+            if let Some(song) = audio.now_playing.as_ref() {
                 side_title(ui, tr("Now playing"), 42.);
                 let b = row(ui, ROW);
                 let (r, h) = hit(ui, "current", b, item_title(&song.uri, &song.title));
-                self.side_row(ui, b, &recent_item_from_track(&song), song.explicit, h, true);
+                self.side_row(ui, b, &recent_item_from_track(song), song.explicit, h, true);
                 self.v.right_targets.push((b, Menu::track(song.clone(), None)));
                 if r.secondary_clicked || r.clicked() && on_menu(ui, b) {
-                    self.popup(ui.ctx, Menu::track(song, None))
+                    self.popup(ui.ctx, Menu::track(song.clone(), None))
                 } else if r.clicked() {
                     self.toggle()
                 }
@@ -293,17 +294,39 @@ impl Desk {
             ui.space(12.)
         })
     }
-    /// What was played on this computer, or by the account as long as that is nothing.
-    pub fn played_items(&mut self) -> Vec<RecentItem> {
-        if !self.extra.played.is_empty() {
-            return self.extra.played.clone();
+    /// What was played on this computer, or by the account as long as that is nothing. The rows
+    /// are kept until the list or the page behind them changes, so a drawing frame copies nothing.
+    pub fn played_items(&mut self) -> std::rc::Rc<Vec<RecentItem>> {
+        let page = if self.extra.played.is_empty() {
+            let key = Route::Recents(0);
+            self.ensure(&key);
+            self.pages.get(&key).cloned()
+        } else {
+            None
+        };
+        let first = self.extra.played.first().map(|i| i.uri.clone());
+        let (len, page) = (self.extra.played.len(), page);
+        if let Some((f, n, p, rows)) = &self.v.played_rows {
+            let same_page = match (p, &page) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            };
+            if *n == len && same_page && *f == first {
+                return rows.clone();
+            }
         }
-        let key = Route::Recents(0);
-        self.ensure(&key);
-        match self.pages.get(&key).map(AsRef::as_ref) {
-            Some(Page::Recent(r)) => r.items.iter().filter(|i| i.kind == EntityKind::Track).cloned().collect(),
-            _ => Vec::new(),
-        }
+        let rows: Vec<RecentItem> = if len > 0 {
+            self.extra.played.clone()
+        } else {
+            match page.as_deref() {
+                Some(Page::Recent(r)) => r.items.iter().filter(|i| i.kind == EntityKind::Track).cloned().collect(),
+                _ => Vec::new(),
+            }
+        };
+        let rows = std::rc::Rc::new(rows);
+        self.v.played_rows = Some((first, len, page, rows.clone()));
+        rows
     }
     /// Plays one of those, or pauses it.
     pub fn play_played(&mut self, ctx: &mut Context, i: &RecentItem) {
@@ -392,10 +415,15 @@ impl Desk {
         let h = side_hover(ui, "side-hover", a);
         let y = head.center().y;
         let place = |x: f32| Rect::from_center_size(vec2(x, y), Vec2::splat(28.));
-        let label = if self.audio.context_label.is_empty() { tr("Now playing").to_string() } else { self.audio.context_label.clone() };
+        let audio = self.audio.clone();
+        let label: std::borrow::Cow<'_, str> = if audio.context_label.is_empty() {
+            std::borrow::Cow::Borrowed(tr("Now playing"))
+        } else {
+            std::borrow::Cow::Borrowed(audio.context_label.as_str())
+        };
         let x = lerp(0., 25.2, h);
         let w = head.width() - x - lerp(0., 66., h);
-        let link = Route::link(&self.audio.context_uri);
+        let link = Route::link(&audio.context_uri);
         let size = ui.ctx.measure(&label, TEXT, Weight::Bold).x.min(w);
         let line = sub(head, x, 0., w, HEAD);
         if link.is_some() {
@@ -426,7 +454,8 @@ impl Desk {
         ui.opacity = before
     }
     fn now_playing_view(&mut self, ui: &mut Ui) {
-        let Some(song) = self.audio.now_playing.clone() else {
+        let audio = self.audio.clone();
+        let Some(song) = audio.now_playing.as_ref() else {
             state(ui, Icon::Music, tr("Nothing playing"), tr("Details appear when a song plays"), None);
             return;
         };
@@ -453,7 +482,7 @@ impl Desk {
             let title = if song.title.is_empty() { tr("Untitled") } else { item_title(&song.uri, &song.title) };
             let line = sub(a, 0., 12., w - lerp(38., 70., if catalog { hover } else { 0. }), 32.);
             sliding_text(ui, "title", line, title, 21.6);
-            self.artist_line(ui, ui.make_id("by"), sub(a, 0., 43., w - 76., 18.), &song, SMALL);
+            self.artist_line(ui, ui.make_id("by"), sub(a, 0., 43., w - 76., 18.), song, SMALL);
             let place = |x: f32| Rect::from_center_size(vec2(a.right() - x, a.top() + 38.6), Vec2::splat(30.));
             if catalog && hover > 0.01 {
                 let before = ui.opacity;
@@ -463,14 +492,14 @@ impl Desk {
                 }
                 ui.opacity = before
             }
-            self.heart_spotify(ui, "like", place(11.), &song, 1.);
+            self.heart_spotify(ui, "like", place(11.), song, 1.);
             let artist = lead.as_ref().and_then(|r| self.pages.get(r).cloned());
             if let Some(Page::Artist(p)) = artist.as_deref() {
                 self.artist_card(ui, p);
                 ui.space(GAP)
             }
             if !song.artists.is_empty() {
-                self.credits_card(ui, &song, artist.as_deref());
+                self.credits_card(ui, song, artist.as_deref());
                 ui.space(GAP)
             }
             if let Some(next) = self.audio.upcoming.first().cloned() {

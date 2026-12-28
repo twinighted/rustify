@@ -67,7 +67,7 @@ pub(crate) fn show_toasts(ctx: &mut Context) {
     if moving || next_hide == f64::MAX {
         ctx.request_repaint();
     } else {
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(next_hide.max(0.001)));
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(next_hide.max(1. / 120.)));
     }
     let mut g = Glass::group(shapes, ctx.theme.thick).fuse(5.0);
     g.material.shadow_radius = 22.0;

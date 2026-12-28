@@ -299,12 +299,8 @@ fn fitted_text<'a>(ui: &mut Ui, s: &'a str, size: f32, weight: Weight, w: f32) -
 fn equalizer_bars(ui: &mut Ui, at: Vec2, color: Color, n: usize, playing: bool) {
     let bars = rect(at.x, at.y, 12., 13.);
     let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.input.focused && bars.intersects(&ui.clip);
-    if moving {
-        // The same steps as the progress bar and the playing bars of the logo.
-        let ms = if ui.ctx.quality == Quality::Low { 250 } else { 125 };
-        ui.ctx.request_repaint_after(Duration::from_millis(ms));
-    }
-    let time = (ui.ctx.time % 3600.) as f32;
+    // They take a step when the second of the song changes, with the progress bar of the song.
+    let time = (play_second() % 3600) as f32;
     let baseline = at.y + 6.5;
     let mut p = ui.painter();
     for (i, rest) in [0.62, 1., 0.46].into_iter().enumerate() {

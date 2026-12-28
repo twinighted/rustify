@@ -301,7 +301,14 @@ fn thinks(ui: &mut Ui, row: Rect, says: [&str; 2], size: f32, age: f32, wait: f3
     // The ring turns and the words shine only in the window that is in use.
     let still = ui.ctx.theme.reduce_motion || !ui.ctx.input.focused;
     if ui.ctx.input.focused {
-        ui.ctx.request_repaint_after(Duration::from_millis(if still { 200 } else if ui.ctx.quality == Quality::Low { 33 } else { 1 }));
+        // Full speed goes through the shared next frame, paced with everything else that moves.
+        if still {
+            ui.ctx.request_repaint_after(Duration::from_millis(200))
+        } else if ui.ctx.quality == Quality::Low {
+            ui.ctx.request_repaint_after(Duration::from_millis(33))
+        } else {
+            ui.ctx.request_repaint()
+        }
     }
     let shown = if still || wait <= 0. { 1. } else { smoothstep(wait * 0.7, wait + 0.25, age) };
     let mid = row.center().y;

@@ -1555,26 +1555,11 @@ impl Desk {
         } else {
             note(ui, tr("Rustify plays on its own"))
         }
-        if !searching { group(ui, tr("Appearance")); }
-        if settings_hit_any(&q, &["Appearance", "Themes", "skin", "Spotify", "interface", "Color themes"]) {
-            if searching {
-                settings_mark();
-            }
-            let size = control_width(ui);
-            let b = setting_row(ui, tr("Version of the interface and themes"), size);
-            if pill(ui, "themes", b, tr("Themes"), Some(Icon::Palette), false) {
-                self.visit(Route::Themes)
-            }
-        }
         if searching {
             self.found_appearance(ui);
-            self.color_settings(ui, &q);
         } else {
-            let size = control_width(ui);
-            let b = setting_row(ui, tr("Theme settings, zoom and performance"), size);
-            if pill(ui, "appearance", b, tr("Appearance"), Some(Icon::Sliders), false) {
-                self.adjust_theme()
-            }
+            group(ui, tr("Appearance"));
+            self.found_appearance(ui);
         }
         #[cfg(windows)]
         {
@@ -1878,82 +1863,6 @@ impl Desk {
         }
         Some(setting_row(ui, label, size))
     }
-    pub fn color_settings(&mut self, ui: &mut Ui, query: &str) {
-        let searching = !query.trim().is_empty();
-        let base = css::base_active();
-        let text = base.text.unwrap_or(WHITE);
-        let muted = base.muted.unwrap_or(MUTED);
-        let ink = base.ink.unwrap_or(INK);
-        let accent = base.accent.unwrap_or(ACCENT);
-        let icons = base.icon_color.unwrap_or(muted);
-        let background = base.bg_top.unwrap_or(Color::BLACK);
-        let panels = base.panel.or(base.surface_bg).unwrap_or(Color::hex(0x3c3650));
-        let buttons = base
-            .button_bg
-            .unwrap_or(Color::hex(0x2a2a2a));
-        let button_text = base.button_color.unwrap_or(text);
-        let active_buttons = base.button_active_bg.unwrap_or(Color::BLUE);
-        let active_button_text = base.button_active_color.unwrap_or(WHITE);
-        let play_button = base.play_bg.unwrap_or(Color::hex(0x1ed760));
-        let play_icon = base.play_color.unwrap_or(ink);
-        let names = [
-            "Accent", "Text", "Muted text", "Icons", "Background", "Panels and cards",
-            "Buttons", "Button text", "Active buttons", "Active button text",
-            "Play button", "Play icon",
-        ];
-        let all = !searching || settings_hit_any(query, &["Element colors", "colors", "color", "palette"]);
-        let any = all || names.iter().any(|name| settings_hit(query, tr(name)));
-        if searching && !any {
-            return;
-        }
-        let mut palette = self.extra.palette().copied().unwrap_or_default();
-        let mut changed = false;
-        let draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
-            macro_rules! row {
-                ($key:expr, $field:ident, $fallback:expr) => {
-                    if all || settings_hit(query, tr($key)) {
-                        *changed |= color_row(ui, $key, tr($key), &mut colors.$field, $fallback);
-                    }
-                };
-            }
-            row!("Accent", accent, accent);
-            row!("Text", text, text);
-            row!("Muted text", muted, muted);
-            row!("Icons", icons, icons);
-            row!("Background", background, background);
-            row!("Panels and cards", panels, panels);
-            row!("Buttons", buttons, buttons);
-            row!("Button text", button_text, button_text);
-            row!("Active buttons", active_buttons, active_buttons);
-            row!("Active button text", active_button_text, active_button_text);
-            row!("Play button", play_button, play_button);
-            row!("Play icon", play_icon, play_icon);
-            if !colors.is_empty() && action(ui, tr("Reset colors"), Icon::Undo, false) {
-                *colors = Default::default();
-                *changed = true;
-            }
-        };
-        if searching {
-            settings_mark();
-            group(ui, tr("Element colors"));
-            draw_rows(ui, &mut palette, all, &mut changed);
-        } else {
-            ui.space(10.);
-            Collapsing::new(tr("Element colors")).show(ui, |ui| {
-                para(
-                    ui,
-                    tr("Pick colors for interface elements. They apply to the whole app; reset a color to return to the current version's default."),
-                );
-                draw_rows(ui, &mut palette, true, &mut changed);
-            });
-        }
-        if changed {
-            self.extra.set_palette(palette);
-            css::set_colors(palette);
-            self.save();
-            ui.ctx.request_repaint();
-        }
-    }
     pub fn setting_switch(&self, ui: &mut Ui, label: &str, value: bool) -> bool {
         self.setting_with(ui, label, 52.).is_some_and(|a| toggle_in(ui, a, label, value))
     }
@@ -1969,7 +1878,7 @@ pub fn search_cross(ui: &mut Ui, a: Rect, t: f32, on: bool) -> bool {
     let color = theme.icon_color.unwrap_or(muted_color()).lerp(text_color(), h);
     let mut p = ui.painter();
     p.fill(a.shrink(down * 2.), Corner::Capsule, ground);
-    picture::rim(&mut p, a.shrink(down * 2. + 2.), Corner::Capsule);
+
     // Both are drawn on the grid of the icons, 24 wide.
     let scale = a.width() * 0.56 / 24.;
     let at = |x: f32, y: f32| a.center() + vec2(x - 12., y - 12.) * scale;
@@ -2045,38 +1954,6 @@ pub fn slider_in(ui: &mut Ui, b: Rect, key: &'static str, label: &str, now: f32,
     }
     // A drag is written down when it ends.
     (r.changed().then_some(Some(value.round())), r.released || r.changed() && !r.held)
-}
-
-/// A settings row with a hex label, color swatch and per-color reset.
-pub fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32>, fallback: Color) -> bool {
-    let words = (ui.ctx.measure(tr("Default"), 12., Weight::Medium).x + 12.).ceil().clamp(68., 120.);
-    let control = setting_row(ui, label, words + 100.);
-    let mut swatch = value.map(Color::hex).unwrap_or(fallback);
-    let before = *value;
-    let hex = value.map(|v| format!("#{v:06X}")).unwrap_or_else(|| tr("Default").to_string());
-    let l = clamp(ui, &hex, 12., Weight::Medium, words - 4., 1);
-    ui.painter().text(
-        vec2(control.left(), (control.center().y - l.size.y * 0.5).round()),
-        &l,
-        muted_color(),
-    );
-    let pick = rect(control.left() + words, control.top() + 2., 46., 30.);
-    let r = ui.in_rect(("color-pick", key), pick, |ui| ui.add(ColorPicker::new(&mut swatch)));
-    ui.ctx.access_label(r.id, label);
-    // Flat, a color like that of the line could not be seen.
-    ui.painter().stroke(r.rect, Corner::Capsule, 1., text_color().fade(0.2));
-    let changed = r.changed();
-    if changed {
-        *value = Some(swatch.to_hex() & 0xffffff);
-    }
-    if value.is_some() {
-        let reset = rect(control.right() - 28., control.top() + 3., 28., 28.);
-        if icon(ui, ("color-reset", key), reset, Icon::Undo, tr("Reset"), false) {
-            *value = None;
-            return true;
-        }
-    }
-    *value != before || changed
 }
 
 /// One of several choices. Returns how far it is pointed at, and how far it is chosen.

@@ -1,6 +1,6 @@
 use super::*;
 use rust_glass::{paint::Painter, widgets::press::PressEffect};
-use std::{borrow::Cow, hash::Hash, rc::Rc};
+use std::{borrow::Cow, cell::Cell, hash::Hash, rc::Rc};
 pub const WHITE: Color = Color::hex(0xffffff);
 pub const MUTED: Color = Color::hex(0xb3b3b3);
 pub const FAINT: Color = Color::hex(0x7c7c7c);
@@ -923,7 +923,6 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
     let mut p = ui.painter();
     if !bare {
         p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
-        picture::rim(&mut p, b, Corner::Capsule)
     }
     if !loading {
         let icon = a.width().min(a.height()) * if bare { 0.8 } else { 0.55 } * gel.scale;
@@ -1103,23 +1102,27 @@ pub fn right(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color)
     text(ui, rect(a.right() - w - 0.5, a.top(), w + 1., a.height()), s, size, weight, c)
 }
 
+thread_local! {
+    static PLAY_SECOND: Cell<u64> = const { Cell::new(0) };
+}
+/// The whole second of the song that plays, set once a frame. The playing bars step with it, so
+/// they need no timer of their own: the progress tick of the song draws them.
+pub fn set_play_second(second: u64) {
+    PLAY_SECOND.with(|s| s.set(second));
+}
+pub fn play_second() -> u64 {
+    PLAY_SECOND.with(|s| s.get())
+}
 /// The five bars of the logo mark the current track; they move while it plays.
 pub fn bars(ui: &mut Ui, mid: Vec2, size: f32, playing: bool) {
     bars_in(ui, mid, size, playing, accent_color())
 }
 pub fn bars_in(ui: &mut Ui, mid: Vec2, size: f32, playing: bool, color: Color) {
-    // Only the window in use moves them, and only while they are in sight. In the background, or
-    // scrolled away, they stand still and wait for the frames that the time of the song needs.
+    // Only the window in use moves them, and only while they are in sight. They take a step when
+    // the second of the song changes, which is when the progress bar draws its next frame.
     let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.input.focused
         && Rect::from_center_size(mid, Vec2::splat(size)).intersects(&ui.clip);
-    if moving {
-        // However small they are, each step has the system put the whole window on the screen again.
-        // The steps that the progress bar takes are smooth enough for five tiny bars, and cost half
-        // the frames of a faster rate.
-        let ms = if ui.ctx.quality == Quality::Low { 250 } else { 125 };
-        ui.ctx.request_repaint_after(Duration::from_millis(ms));
-    }
-    let time = (ui.ctx.time % 3600.) as f32;
+    let time = (play_second() % 3600) as f32;
     let mut p = ui.painter();
     for (i, rest) in [0.35, 0.73, 1., 0.62, 0.34].into_iter().enumerate() {
         let k = if moving { rest * (0.62 + 0.38 * (time * 5.2 + i as f32 * 1.7).sin()) } else { rest * 0.8 };
@@ -1310,7 +1313,6 @@ pub fn chip_on(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: boo
     let mut p = ui.painter();
     let rest = ground.map_or(rest, |c| c);
     p.gradient(gel.rect, corner, rest.lerp(text_color(), t), below.lerp(text_color(), t), vec2(0., 1.));
-    picture::rim(&mut p, gel.rect, corner);
     drop(p);
     let words = text_color().lerp(theme.button_active_color.unwrap_or_else(ink_color), t);
     button_words(ui, a.expand2(vec2(4., 0.)), &gel, s, None, size, Weight::Semibold, words);
@@ -1427,9 +1429,6 @@ pub fn choose(ui: &mut Ui, look: Choices, items: &[(Rect, &str)], size: f32, on:
             p.gradient(gel.rect, corner, rest.fade(op * free), below.fade(op * free), vec2(0., 1.));
             if let Some(line) = theme.button_border.filter(|c| c.a > 0. && !chips) {
                 p.stroke(gel.rect, corner, 1., line.fade(op * free))
-            }
-            if chips && free > 0.5 {
-                picture::rim(&mut p, gel.rect, corner)
             }
         }
     }
@@ -1951,15 +1950,7 @@ impl Desk {
         }
     }
 
-    /// A picture that is not a cover and fills `a`. What `below` draws is seen until it is there.
-    /// With `large` it is as sharp as its file, which takes a lot more memory.
-    pub fn photo(&mut self, ui: &mut Ui, a: Rect, corner: f32, url: &str, large: bool, below: impl FnOnce(&mut Ui)) {
-        let art = ImageSet { sources: vec![ImageSource { url: url.into(), width: None, height: None }] };
-        let most = COVER_PX as f32 / 1.3 / ui.ctx.pixels_per_point;
-        let side = if large { a.width() } else { a.width().min(most) };
-        self.photo_of(ui, a, corner, &art, side, ArtworkQuality::Default, below)
-    }
-    /// [`Self::photo`] of the file in `art` that fits a longer side of `side` points. It has neither the
+    /// The picture of the file in `art` that fits a longer side of `side` points. It has neither the
     /// shadow nor the frame of a cover, so it can be a part of a card with the same corners.
     #[allow(clippy::too_many_arguments)]
     pub fn photo_of(&mut self, ui: &mut Ui, a: Rect, corner: f32, art: &ImageSet, side: f32, quality: ArtworkQuality, below: impl FnOnce(&mut Ui)) {
@@ -2410,7 +2401,7 @@ fn a_title_breaks_between_words_and_only_where_they_fit() {
     ctx.end_frame();
 }
 #[test]
-fn the_bars_ask_for_fewer_frames_while_nobody_watches() {
+fn the_bars_step_with_the_progress_tick_and_ask_for_no_frame_of_their_own() {
     use rust_glass::input::Event;
     let mut ctx = Context::new();
     let mut next = |time: f64, focused: bool, playing: bool, at: Vec2| {
@@ -2423,9 +2414,12 @@ fn the_bars_ask_for_fewer_frames_while_nobody_watches() {
         ctx.end_frame();
         at.map(|at| ((at - time) * 1000.).round())
     };
-    assert_eq!(next(1., true, true, vec2(50., 50.)), Some(125.));
+    // The frame of the next whole second draws them; they add no timer of their own, in focus or not.
+    assert_eq!(next(1., true, true, vec2(50., 50.)), None);
     assert_eq!(next(2., false, true, vec2(50., 50.)), None, "still while another window is in use");
-    assert_eq!(next(3., true, true, vec2(50., 50.)), Some(125.), "back again");
-    assert_eq!(next(4., true, false, vec2(50., 50.)), None, "paused");
-    assert_eq!(next(5., true, true, vec2(300., 300.)), None, "scrolled out of sight");
+    assert_eq!(next(3., true, false, vec2(50., 50.)), None, "paused");
+    assert_eq!(next(4., true, true, vec2(300., 300.)), None, "scrolled out of sight");
+    // A new second of the song is what moves them.
+    crate::ui_kit::set_play_second(21);
+    assert_eq!(crate::ui_kit::play_second(), 21);
 }

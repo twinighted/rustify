@@ -1,5 +1,5 @@
 use super::*;
-use crate::playback::{shown_progress, shown_second};
+use crate::playback::shown_progress;
 fn extras_path() -> PathBuf {
     user_data::data_dir().join("interface.json")
 }
@@ -335,7 +335,6 @@ impl Desk {
             },
             None => Extras::default(),
         };
-        themes::convert(&mut extra);
         let discord_migrated = extra.migrate_discord_default();
         let search_history_migrated = !extra.search_history_v2;
         if search_history_migrated {
@@ -353,7 +352,6 @@ impl Desk {
         if let Some(moved) = prefs.move_volume() {
             extra.last_volume = extra.last_volume.map(moved)
         }
-        css::set_colors(extra.palette().copied().unwrap_or_default());
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();
@@ -456,11 +454,10 @@ impl Desk {
             likes: HashSet::new(),
             pending: None,
             art: Art::default(),
+            progress_text: (u64::MAX, u64::MAX, String::new(), String::new()),
             mixer: Default::default(),
             tray: None,
             friends: Default::default(),
-            themes: Default::default(),
-            picture: Default::default(),
             updater: Default::default(),
             news: if user_data::OWN_NAME.is_none() { updater::News::startup() } else { None },
             v: View::default(),
@@ -658,9 +655,6 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
-        if matches!(r, Route::Themes | Route::Theme(_)) {
-            return;
-        }
         if r == Route::Settings {
             self.jobs.cache(false);
             if self.extra.output.is_some() && self.v.outputs.is_none() {
@@ -796,10 +790,6 @@ impl Desk {
             self.v.library_plays.remove(&r);
             self.v.found[2] = None
         }
-        // The way back from there leads to the cards.
-        if matches!(r, Route::Theme(_)) {
-            self.themes.adjusting = false
-        }
         self.ensure(&r);
         self.route = r;
         if matches!(self.route, Route::Recents(_))
@@ -816,9 +806,6 @@ impl Desk {
     /// Switching from the sidebar moves the page vertically in the direction
     /// of the sidebar item (`1.0` from below, `-1.0` from above).
     pub fn navigate_side(&mut self, r: Route, index: usize) {
-        if r == Route::Themes {
-            self.themes.from_top |= std::mem::take(&mut self.themes.adjusting)
-        }
         if r == self.route {
             self.v.next_transition = None;
             self.go(r);
@@ -1470,7 +1457,7 @@ impl Desk {
         if self.remote_ab_active() {
             let now = Instant::now();
             if let Some(wait) = self.v.remote_ab.deadline(now) {
-                return Some(wait.min(Duration::from_millis(125)));
+                return Some(wait.min(Duration::from_millis(1000)));
             }
             // Only a playing remote device moves past an A-B point; a paused one needs no poll.
             let state = self.connect.snapshot();
@@ -1478,14 +1465,14 @@ impl Desk {
                 c.active_is_remote(&self.extra.connect_id) && c.player.is_active_playing()
             });
             if playing && !self.audio.is_playing() {
-                return Some(Duration::from_millis(125));
+                return Some(Duration::from_millis(1000));
             }
         }
         match &self.v.sleep {
             Some(SleepTimer::Minutes { until, .. }) => Some(until.saturating_duration_since(Instant::now())),
             Some(SleepTimer::EndOfTrack { .. }) if self.audio.is_playing() && self.audio.duration_ms > 0 => {
                 let left = self.audio.duration_ms.saturating_sub(self.audio.position_ms);
-                Some(Duration::from_millis(left.saturating_sub(850)).max(Duration::from_millis(1)))
+                Some(Duration::from_millis(left.saturating_sub(850)).max(Duration::from_millis(250)))
             }
             _ => None,
         }
@@ -1992,7 +1979,7 @@ impl Desk {
     }
     pub fn tick(&mut self, ctx: &mut Context) {
         self.art.away = false;
-        self.themes_tick(ctx);
+        set_play_second(self.audio.position_ms / 1000);
         #[cfg(windows)]
         setup::handoff(ctx, &mut self.setup_child);
         if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {
@@ -2594,29 +2581,16 @@ fn rest_delay(
 /// How long the window can rest while a song plays: until the elapsed text or the edge of a
 /// progress bar shows something else. Both are worked out with what the window draws, so that a
 /// step that looks the same is skipped and none is missed.
-fn playing_delay(ctx: &Context, pos_ms: u64, duration_ms: u64, wide: bool) -> Duration {
+fn playing_delay(_ctx: &Context, pos_ms: u64, duration_ms: u64, _wide: bool) -> Duration {
     let duration = duration_ms.max(1);
     let pos = pos_ms.min(duration);
-    // The big player has a bar almost as wide as the window, every other one has a fixed width in
-    // points. If in doubt a little too wide only means resting longer, never a change shown late.
-    let width = if wide { ctx.screen.width() } else { ctx.screen.width().min(630.) };
-    let bar = (width.max(1.) * ctx.pixels_per_point) as f64;
-    // The bar shows the position in steps of 125 ms.
-    let quant = pos / 125 * 125;
-    let shown = shown_progress(quant, duration);
-    let (second, pixel) = (shown_second(shown, duration), (bar * shown as f64).floor() as i64);
-    let focused = ctx.input.focused;
-    let mut steps: u64 = 1;
-    while steps <= 8 {
-        let shown = shown_progress((quant + steps * 125).min(duration), duration);
-        // Without the focus nobody sees a pixel move, so whole seconds are enough.
-        if shown_second(shown, duration) != second || focused && (bar * shown as f64).floor() as i64 != pixel {
-            break;
-        }
-        steps += 1;
-    }
-    // The player sends its position every 50 ms at most; wake after the one past the boundary arrived.
-    Duration::from_millis(steps * 125 - (pos - quant) + 55)
+    // The bar and the elapsed text show whole seconds. The player sends its position every 50 ms
+    // at most, so wake shortly after the second that comes next has begun.
+    let quant = pos / 1000 * 1000;
+    let next = (quant + 1000).min(duration);
+    let (shown, after) = (shown_progress(quant, duration), shown_progress(next, duration));
+    let span = if shown == after || pos >= duration { 1000 } else { next - quant };
+    Duration::from_millis(span - (pos - quant) + 55)
 }
 
 /// The name of the window: the song and artist while something plays, as Spotify shows it.
@@ -2657,25 +2631,16 @@ mod tests {
         ctx.screen = rect(0., 0., 1000., 700.);
         ctx.pixels_per_point = 1.;
         ctx.input.focused = true;
-        // A 630 px bar, 200 s long: a 125 ms step moves its edge by less than a pixel.
+        // The bar and the text both move once a second.
         let d = |ctx: &Context, pos| playing_delay(ctx, pos, 200_000, false).as_millis();
-        assert_eq!(d(&ctx, 10_000), 305);
-        assert_eq!(d(&ctx, 10_100), 205);
-        // The text is cut from the same numbers as the bar. At 52.875 s it still says 0:52 a step
-        // longer, so the next change is not the second that counts but the one after it.
-        assert_eq!(d(&ctx, 52_900), 280);
-        assert_eq!(d(&ctx, 10_800), 130);
-        // The big player has a bar almost as wide as the window, so its edge moves a step sooner.
-        assert_eq!(d(&ctx, 10_518), 412);
-        assert_eq!(playing_delay(&ctx, 10_518, 200_000, true).as_millis(), 162);
-        // A narrow window shows the bar in bigger steps, so the text comes first.
-        ctx.screen = rect(0., 0., 100., 700.);
         assert_eq!(d(&ctx, 10_000), 1055);
-        // In the background only the second counts.
-        ctx.screen = rect(0., 0., 1000., 700.);
-        ctx.input.focused = false;
         assert_eq!(d(&ctx, 10_100), 955);
+        assert_eq!(d(&ctx, 52_900), 155);
         assert_eq!(d(&ctx, 10_999), 56);
+        assert_eq!(playing_delay(&ctx, 10_518, 200_000, true).as_millis(), 537);
+        // Close to the end it wakes when the song ends, and once a second after that.
+        assert_eq!(d(&ctx, 199_500), 555);
+        assert_eq!(d(&ctx, 200_000), 1055);
     }
 
     #[test]

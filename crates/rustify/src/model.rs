@@ -12,9 +12,6 @@ pub enum Route {
     Item(String, u64),
     Recents(u64),
     Files,
-    Themes,
-    /// One theme, by the name of its file. Without a name it is the usual colors.
-    Theme(String),
     Settings,
     Profile,
     User(String),
@@ -43,7 +40,7 @@ impl Route {
     }
     /// Whether it needs nothing from Spotify, so that there is no page to load.
     pub fn is_local(&self) -> bool {
-        matches!(self, Self::Settings | Self::Themes | Self::Theme(_))
+        matches!(self, Self::Settings)
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -454,9 +451,6 @@ pub enum Skin {
     #[serde(alias = "Glass", alias = "Apple")]
     Spotify,
 }
-impl Skin {
-    pub const ALL: [(Self, &'static str); 1] = [(Self::Spotify, "Spotify")];
-}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CloseBehavior {
     #[default]
@@ -642,46 +636,47 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
         return order;
     }
     let desc = setting.desc;
-    order.sort_by(|&ia, &ib| {
-        let a = &tracks[ia];
-        let b = &tracks[ib];
-        let cmp = match setting.key {
-            PlaylistSort::Custom => std::cmp::Ordering::Equal,
-            PlaylistSort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
-            PlaylistSort::Artist => a
-                .artist_names
-                .to_lowercase()
-                .cmp(&b.artist_names.to_lowercase()),
-            PlaylistSort::Album => {
-                let an = a.album.as_ref().map_or("", |x| x.name.as_str());
-                let bn = b.album.as_ref().map_or("", |x| x.name.as_str());
-                an.to_lowercase().cmp(&bn.to_lowercase())
-            }
-            PlaylistSort::Added => {
-                return match (a.added_at.is_empty(), b.added_at.is_empty()) {
-                    (true, true) => std::cmp::Ordering::Equal,
-                    (true, false) => std::cmp::Ordering::Greater,
-                    (false, true) => std::cmp::Ordering::Less,
-                    _ if desc => b.added_at.cmp(&a.added_at),
-                    _ => a.added_at.cmp(&b.added_at),
-                };
-            }
-            PlaylistSort::Duration => a.duration_ms.cmp(&b.duration_ms),
-            // Songs without a number come last either way.
-            PlaylistSort::Plays => {
-                return match (a.playcount, b.playcount) {
-                    (Some(a), Some(b)) if desc => b.cmp(&a),
-                    (Some(a), Some(b)) => a.cmp(&b),
-                    (a, b) => b.is_some().cmp(&a.is_some()),
-                };
-            }
-        };
-        if desc {
-            cmp.reverse()
-        } else {
-            cmp
+    match setting.key {
+        PlaylistSort::Title | PlaylistSort::Artist | PlaylistSort::Album => {
+            // The lowered names are made once, not on every comparison.
+            let keys: Vec<String> = tracks
+                .iter()
+                .map(|t| match setting.key {
+                    PlaylistSort::Title => t.title.to_lowercase(),
+                    PlaylistSort::Artist => t.artist_names.to_lowercase(),
+                    _ => t.album.as_ref().map_or(String::new(), |a| a.name.to_lowercase()),
+                })
+                .collect();
+            order.sort_by(|&ia, &ib| {
+                let cmp = keys[ia].cmp(&keys[ib]);
+                if desc { cmp.reverse() } else { cmp }
+            });
         }
-    });
+        PlaylistSort::Added => order.sort_by(|&ia, &ib| {
+            let (a, b) = (&tracks[ia], &tracks[ib]);
+            match (a.added_at.is_empty(), b.added_at.is_empty()) {
+                (true, true) => std::cmp::Ordering::Equal,
+                (true, false) => std::cmp::Ordering::Greater,
+                (false, true) => std::cmp::Ordering::Less,
+                _ if desc => b.added_at.cmp(&a.added_at),
+                _ => a.added_at.cmp(&b.added_at),
+            }
+        }),
+        PlaylistSort::Duration => order.sort_by(|&ia, &ib| {
+            let cmp = tracks[ia].duration_ms.cmp(&tracks[ib].duration_ms);
+            if desc { cmp.reverse() } else { cmp }
+        }),
+        // Songs without a number come last either way.
+        PlaylistSort::Plays => order.sort_by(|&ia, &ib| {
+            let (a, b) = (tracks[ia].playcount, tracks[ib].playcount);
+            match (a, b) {
+                (Some(a), Some(b)) if desc => b.cmp(&a),
+                (Some(a), Some(b)) => a.cmp(&b),
+                (a, b) => b.is_some().cmp(&a.is_some()),
+            }
+        }),
+        PlaylistSort::Custom => {}
+    }
     order
 }
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -739,24 +734,6 @@ pub struct Extras {
     pub no_connect: bool,
     /// The shuffle button only shuffles.
     pub no_smart_shuffle: bool,
-    /// What the listener changed about the shape of the themes, by the names in [`css::SIZES`].
-    #[serde(default)]
-    pub shapes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>,
-    /// The color theme chosen for each theme, by the name of the theme.
-    #[serde(default)]
-    pub theme_colors: std::collections::BTreeMap<String, String>,
-    /// The color theme chosen before every theme kept its own. [`themes::convert`] moves it.
-    #[serde(default, skip_serializing)]
-    pub theme: Option<String>,
-    /// What the listener changed about each theme, by the names in [`appearance::settings_of`]. Ask
-    /// [`Extras::theme_switch`] and the like, which know what is usual.
-    pub theme_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
-    /// Element color overrides of each theme, by the name of the theme.
-    #[serde(default)]
-    pub palettes: std::collections::BTreeMap<String, crate::css::ThemeColors>,
-    /// Element color overrides before every theme kept its own. [`themes::convert`] moves them.
-    #[serde(default, skip_serializing)]
-    pub colors: crate::css::ThemeColors,
     pub skip_dj_speech: bool,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
@@ -894,8 +871,20 @@ impl Extras {
     }
 }
 pub type Pages = HashMap<Route, Arc<Page>>;
+/// The sorted row order of a playlist page, kept until the page, the sort or the mood chips change.
+pub struct PlaylistOrder {
+    pub page: Arc<Page>,
+    pub sort: PlaylistSortSetting,
+    pub mood: Option<String>,
+    pub tags: usize,
+    pub order: std::rc::Rc<Vec<usize>>,
+}
 #[derive(Default)]
 pub struct View {
+    /// Sorted row orders of playlist pages. Kept as long as the page and its sort stay the same.
+    pub playlist_orders: Vec<PlaylistOrder>,
+    /// Rows of the played tab, kept until the list or its page changes.
+    pub played_rows: Option<(Option<String>, usize, Option<Arc<Page>>, std::rc::Rc<Vec<RecentItem>>)>,
     pub card_seq: u64,
     pub eq: equalizer::Editor,
     pub plan: String,
@@ -1078,8 +1067,6 @@ pub struct View {
     pub player_rests: u8,
     /// It gets there without a motion, once.
     pub player_at_once: bool,
-    /// What `Desk::look` was made from.
-    pub look_from: Option<[Option<f32>; crate::css::SIZES.len()]>,
     pub media_tried: bool,
     /// The keys that other windows were asked for last, or `None` while they are off.
     pub hotkeys_for: Option<hotkeys::Keys>,
@@ -1375,8 +1362,7 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
         Route::Search(_) | Route::Genre(_) => Some(1),
         Route::Recents(_) => Some(2),
         Route::Files => Some(3),
-        Route::Themes | Route::Theme(_) => Some(4),
-        Route::Library(_) => Some(5),
+        Route::Library(_) => Some(4),
         _ => None,
     }
 }

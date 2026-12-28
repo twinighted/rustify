@@ -421,7 +421,7 @@ impl ScrollArea {
         } else if recent {
             // The bars rest until they start to fade.
             let left = 0.9 - (ui.ctx.time - s.last_move);
-            ui.ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.001)));
+            ui.ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(1. / 120.)));
         }
         let dark = ui.surface.darkness();
         let base = Color::black(0.38).lerp(Color::white(0.30), dark);

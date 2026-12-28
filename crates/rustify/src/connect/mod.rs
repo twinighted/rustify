@@ -1240,8 +1240,9 @@ impl Link {
         let (wire_tx, wire_rx) = tokio::sync::mpsc::unbounded_channel::<Request>();
         let worker = self.client.clone();
         tokio::spawn(work(wire_rx, worker, view.clone()));
-        let mut tick = tokio::time::interval(Duration::from_millis(250));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // A playing device is asked four times a second so Spotify's state stays in step. A
+        // paused one with no song of its own has nothing to say and is asked once a second.
+        let mut tick_at = tokio::time::Instant::now() + Duration::from_millis(250);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_check = Instant::now();
@@ -1262,11 +1263,13 @@ impl Link {
                     let _ = wire_tx.send(req);
                     continue;
                 }
-                _ = tick.tick() => {
+                _ = tokio::time::sleep_until(tick_at) => {
                     if ping.is_some_and(|p| p.elapsed() > Duration::from_secs(10)) {
                         return Err("Dealer heartbeat timed out");
                     }
                     let snapshot = player.snapshot();
+                    tick_at = tokio::time::Instant::now()
+                        + if snapshot.is_playing() { Duration::from_millis(250) } else { Duration::from_secs(1) };
                     if let Some(report) = tracker.observe(&snapshot, Instant::now(), timestamp()) {
                         self.client.sender.report(report);
                     }

@@ -873,26 +873,6 @@ impl Updater {
         true
     }
 
-    /// Shows an update offer in the lab without asking GitHub.
-    #[cfg(feature = "lab")]
-    pub fn preview_offer(&mut self, version: &str, size: u64) {
-        self.offer = Some(UpdateRelease {
-            version: version.into(),
-            asset: format!("Rustify-{version}-windows-x86_64.exe"),
-            url: String::new(),
-            size,
-            sha256: String::new(),
-        });
-        self.opened = 0.;
-        self.closing_at = None;
-        self.failed = None;
-        self.ready = None;
-        self.status = tf(
-            "Update available: Rustify {version}",
-            &[("version", version)],
-        );
-    }
-
     pub fn visible(&self) -> bool {
         self.offer.is_some() && self.closing_at.is_none()
     }
@@ -1396,15 +1376,6 @@ impl News {
             pending: Some(dir),
             ..Self::default()
         })
-    }
-
-    /// Shows the release notes in the lab without touching the version marker.
-    #[cfg(feature = "lab")]
-    pub fn preview() -> Self {
-        Self {
-            opened: Some(0.),
-            ..Self::default()
-        }
     }
 
     pub fn visible(&self) -> bool {

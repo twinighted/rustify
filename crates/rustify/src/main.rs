@@ -37,10 +37,10 @@ mod native;
 mod offline;
 mod pace;
 mod pages;
-mod picture;
 mod playback;
 mod proxy;
 mod session;
+mod session_lock;
 mod shows;
 #[cfg(windows)]
 mod setup;
@@ -51,7 +51,6 @@ mod sparks;
 #[cfg(test)]
 mod smoke;
 mod spotify;
-mod themes;
 mod song_tempo;
 mod transpose;
 mod tray;
@@ -533,21 +532,18 @@ impl App for Rustify {
             d.drop_pictures()
         }
     }
-    fn rest(&mut self, ctx: &mut Context) {
+    fn rest(&mut self, _ctx: &mut Context) {
         if let Some(d) = &mut self.desk {
-            d.art.rest(ctx);
-            d.picture.rest(ctx);
+            d.art.rest(_ctx);
         }
         // What was let go of while hidden goes back to the system now, not only at sleep.
         memory::give_back()
     }
-    fn sleep(&mut self, ctx: &mut Context) {
+    fn sleep(&mut self, _ctx: &mut Context) {
         self.glow = None;
         if let Some(d) = &mut self.desk {
             d.v.app_icons = None;
             d.art.sleep();
-            d.picture.rest(ctx);
-            d.themes.sleep();
         }
         memory::give_back()
     }
@@ -580,6 +576,11 @@ impl App for Rustify {
         tray::set_visible(false);
     }
     fn woken(&mut self, ctx: &mut Context, awake: bool) {
+        // A locked session or a screen that is off stops every frame and timer. Waking up from it
+        // is a wake of a window in sight, so the hidden-window update is not run then.
+        let away = session_lock::away();
+        ctx.suspend_frames(away);
+        let awake = awake || !away;
         self.pump_tray(ctx);
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
@@ -603,6 +604,7 @@ impl App for Rustify {
 
     fn setup(&mut self, ctx: &mut Context) {
         tray::set_waker(ctx.waker());
+        session_lock::start(ctx.waker());
         ctx.theme.dark = true;
         ctx.theme.accent = ACCENT;
         ctx.theme.body_size = 15.;
@@ -685,8 +687,6 @@ impl App for Rustify {
             } else if local_files::is_audio_file(p) {
                 d.add_file(p);
                 d.go_local()
-            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("css")) {
-                d.add_theme(ctx, p)
             } else {
                 ctx.toast(Some(Icon::Warning), tr("This file type can’t be played"))
             }
@@ -744,15 +744,10 @@ fn run_app() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
-    let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
+    let stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
-    if let Some(e) = &mut stored {
-        themes::convert(e);
-        css::set_colors(e.palette().copied().unwrap_or_default());
-        themes::start(e)
-    }
     let app = Rustify {
         #[cfg(windows)]
         start_minimized: startup == autostart::Mode::Minimized,
@@ -868,12 +863,12 @@ struct Desk {
     likes: HashSet<String>,
     pending: Option<changes::Undo>,
     art: Art,
+    /// The elapsed and total time last put into words for the player bar, and the numbers they came from.
+    progress_text: (u64, u64, String, String),
     mixer: mixer::Mixer,
     /// What the tray shows, so that a frame without a change asks the tray for nothing.
     tray: Option<(bool, Option<(String, String)>, Option<bool>)>,
     friends: friends::FriendsState,
-    themes: themes::Themes,
-    picture: picture::Picture,
     updater: updater::Updater,
     news: Option<updater::News>,
     v: View,

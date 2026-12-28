@@ -1,13 +1,12 @@
 ---
 name: rustify
-description: Map of the Rustify code, how to build and test it, and the rules its UI, text, settings and pull requests follow. Use before changing or reviewing anything in this repository. For a theme or a color theme read themes/AGENTS.md first.
+description: Map of the Rustify code, how to build and test it, and the rules its UI, text, settings and pull requests follow. Use before changing or reviewing anything in this repository.
 ---
 
 # Rustify
 
 A desktop app for Spotify on Windows, Linux and macOS, written in Rust with a UI library of its own.
-Somebody who asked for a theme needs [themes/AGENTS.md](../../../themes/AGENTS.md) first. A theme is written
-in Rust, so what is here goes for it too. A color theme is one CSS file and needs nothing from here.
+The interface has one theme, True Black: black and white, with the Spotify layout.
 
 ## Where things are
 
@@ -20,7 +19,6 @@ in Rust, so what is here goes for it too. A color theme is one CSS file and need
 | `crates/rustify-proto` | Definitions of Spotify's messages |
 | `crates/rustify-cli` | Command line client, also for live checks |
 | `vendor/rust-glass` | UI library: windows, drawing, widgets, text. Change it for a missing part or a bug, not for the look of one page |
-| `themes` | Color themes of the gallery, and the guides for themes |
 
 In `crates/rustify/src`:
 
@@ -30,7 +28,7 @@ In `crates/rustify/src`:
 - `spotify.rs` lays out the window in the style of Spotify, `sidebar.rs` draws the library, and `shell.rs`,
   `library.rs`, `pages.rs`, `playback.rs`, `stage.rs` and `menus.rs` draw the shared parts of the pages, the
   player and the menus. All share the widgets of `ui_kit.rs`.
-- `css.rs` and `themes.rs` are colors and themes, `appearance.rs` is the tab with the settings of each theme,
+- `css.rs` holds the colors of True Black, `appearance.rs` the zoom, covers and performance settings, and
   `lab` is the test bench for the UI.
 
 The app keeps its files in `%LOCALAPPDATA%\rustify`, `~/.local/share/rustify` or
@@ -58,13 +56,12 @@ cargo build --release --locked -p rustify
 ## Rules
 
 - **Spotify design.** The app has one design, in the style of Spotify. A change to the UI has to look right
-  in a small window and with a color theme. Take colors from `accent_color()`, `text_color()` and
+  in a small window. Take colors from `accent_color()`, `text_color()` and
   `muted_color()`, and widgets from `ui_kit.rs`.
 - **Text.** The interface is in English. Text goes through `tr("...")` with the English text as the
   key, `tf` with values, or `tn` with singular and plural forms. What follows `|` in a key tells two
   meanings apart and is not shown. Fredoka One is the only bundled font, in `assets/fonts`.
-- **Settings.** A new field of `Extras` needs a default that keeps the behavior of older settings files. What only
-  concerns the look of one theme is no field but a line in the `SETTINGS` of that theme, see `appearance.rs`.
+- **Settings.** A new field of `Extras` needs a default that keeps the behavior of older settings files.
 - **Motion.** Use `animate` and `animate_bool`, with an ID that stays the same. The app draws only when
   something changes: ask for the next frame with `request_repaint` or `request_repaint_after`, and stop
   asking when nothing moves.

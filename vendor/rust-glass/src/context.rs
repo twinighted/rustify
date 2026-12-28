@@ -304,6 +304,7 @@ pub struct Context {
     states: HashMap<(Id, TypeId), Stored>,
     retention: f64,
     hidden: u32,
+    suspended: bool,
     repaint_at: Option<f64>,
     waker: Option<Waker>,
     layers: Vec<Layer>,
@@ -394,6 +395,7 @@ impl Context {
             states: HashMap::new(),
             retention: 300.0,
             hidden: 0,
+            suspended: false,
             repaint_at: None,
             waker: None,
             layers: Vec::new(),
@@ -606,6 +608,15 @@ impl Context {
     /// Returns `true` if another frame was asked for.
     pub fn wants_repaint(&self) -> bool {
         self.repaint
+    }
+    /// Holds every frame and timer while the screen is locked or off. The host only wakes on
+    /// events until [`Self::suspend_frames`] is called with `false` again.
+    pub fn suspend_frames(&mut self, on: bool) {
+        self.suspended = on;
+    }
+    /// Whether frames and timers are held since the screen was locked or turned off.
+    pub fn frames_suspended(&self) -> bool {
+        self.suspended
     }
     /// Asks for a frame once `delay` has passed, such as the next blink of a
     /// caret or the next reading of a meter. The window sleeps until then.

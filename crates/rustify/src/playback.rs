@@ -67,18 +67,13 @@ fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> 
     if let Some(seek) = seek {
         return seek.clamp(0., 1.);
     }
-    // Match the normal 8 Hz playback tick, so the distant progress bar redraws
-    // no more often than its position changes.
-    let ms = position_ms / 125 * 125;
+    // The bar and the elapsed text move in whole seconds, so one frame a second shows both.
+    let ms = position_ms / 1000 * 1000;
     (ms as f32 / duration_ms.max(1) as f32).clamp(0., 1.)
 }
 /// What the progress bar shows for a position, as the window draws it.
 pub(crate) fn shown_progress(position_ms: u64, duration_ms: u64) -> f32 {
     displayed_progress(position_ms, duration_ms, None)
-}
-/// The second that the elapsed text shows, as `format_ms` prints it.
-pub(crate) fn shown_second(shown: f32, duration_ms: u64) -> u64 {
-    (duration_ms.max(1) as f32 * shown) as u64 / 1000
 }
 /// Small tempo and key beside the current track, as on Spotify's player bar.
 const BPM_SIZE: f32 = 11.;
@@ -255,6 +250,10 @@ impl Desk {
     pub fn progress(&mut self, ui: &mut Ui, a: Rect) {
         let duration = self.audio.duration_ms.max(1);
         let mut pos = displayed_progress(self.audio.position_ms, duration, self.v.seek);
+        let elapsed = (duration as f32 * pos) as u64;
+        if self.progress_text.0 != elapsed || self.progress_text.1 != duration {
+            self.progress_text = (elapsed, duration, format_ms(elapsed), format_ms(duration));
+        }
         let pad = if duration >= 3600000 { 62. } else { 46. };
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
         let r = ui.in_rect("seek", b, |ui| {
@@ -280,7 +279,7 @@ impl Desk {
         center(
             ui,
             sub(a, 0., 0., pad, 32.),
-            &format_ms((duration as f32 * pos) as u64),
+            &self.progress_text.2,
             12.,
             Weight::Medium,
             MUTED,
@@ -288,7 +287,7 @@ impl Desk {
         center(
             ui,
             sub(a, a.width() - pad, 0., pad, 32.),
-            &format_ms(duration),
+            &self.progress_text.3,
             12.,
             Weight::Medium,
             MUTED,
@@ -1088,9 +1087,10 @@ mod tests {
     use super::*;
     #[test]
     fn progress_updates_once_per_playback_tick() {
-        assert_eq!(displayed_progress(124, 1000, None), 0.);
-        assert_eq!(displayed_progress(125, 1000, None), 0.125);
-        assert_eq!(displayed_progress(999, 1000, None), 0.875);
+        assert_eq!(displayed_progress(999, 10_000, None), 0.);
+        assert_eq!(displayed_progress(1000, 10_000, None), 0.1);
+        assert_eq!(displayed_progress(1999, 10_000, None), 0.1);
+        assert_eq!(displayed_progress(2500, 10_000, None), 0.2);
         assert_eq!(displayed_progress(999, 1000, Some(0.42)), 0.42);
     }
     #[test]

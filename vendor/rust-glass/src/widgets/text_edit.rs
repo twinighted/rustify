@@ -498,7 +498,7 @@ impl Widget for TextEdit<'_> {
                 // Wake up for the next blink only.
                 let phase = (now - e.blink) % 1.06;
                 let next = if phase < 0.56 { 0.56 - phase } else { 1.06 - phase };
-                ui.ctx.request_repaint_after(std::time::Duration::from_secs_f64(next.max(0.001)));
+                ui.ctx.request_repaint_after(std::time::Duration::from_secs_f64(next.max(1. / 120.)));
             }
             let c = origin + vec2(cx, cy);
             ui.ctx.ime_area = Some(Rect { min: c, max: c + vec2(1.0, ch) });
