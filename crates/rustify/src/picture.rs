@@ -27,7 +27,15 @@ pub fn is_name(s: &str) -> bool {
 }
 fn read(path: &Path) -> Option<Pixels> {
     std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() <= MOST_BYTES)?;
-    let image = image::load_from_memory(&std::fs::read(path).ok()?).ok()?;
+    // A small file can still say it holds a huge picture. The limits keep the decode inside the
+    // memory of a large photo, instead of letting it take as much as its header asks for.
+    let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
     let image = if image.width().max(image.height()) > MOST { image.resize(MOST, MOST, image::imageops::FilterType::Triangle) } else { image };
     let image = image.into_rgba8();
     Some((image.width(), image.height(), image.into_raw()))
@@ -53,13 +61,19 @@ impl Desk {
             p.coming = name.map(|name| {
                 let (tx, rx) = mpsc::channel();
                 let path = themes::folder().join(name);
-                std::thread::spawn(move || tx.send(read(&path)));
+                std::thread::spawn(move || {
+                    // The window is not polled while the picture is read. When it is ready,
+                    // this wake makes the next frame take it, unless nobody wants it any more.
+                    if tx.send(read(&path)).is_ok() {
+                        crate::tray::wake()
+                    }
+                });
                 rx
             });
         }
         if let Some(rx) = &p.coming {
             match rx.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(16)),
+                Err(mpsc::TryRecvError::Empty) => {}
                 Ok(Some((w, h, pixels))) => {
                     p.here = Some((ctx.add_image(w, h, pixels), w as f32 / h as f32, ctx.time));
                     p.coming = None
@@ -82,6 +96,18 @@ impl Desk {
         let mut p = ctx.background();
         p.image(s, 0., id, cover(aspect, s), Color::white(t));
         p.fill(s, 0., Color::black(veil * t))
+    }
+}
+
+impl Picture {
+    /// Lets go of the picture while the window is hidden or covered; the next frame loads it
+    /// again. A full-window picture is tens of megabytes, too much to keep out of sight.
+    pub fn rest(&mut self, ctx: &mut Context) {
+        if let Some((id, ..)) = self.here.take() {
+            ctx.remove_image(id)
+        }
+        self.name = None;
+        self.coming = None;
     }
 }
 

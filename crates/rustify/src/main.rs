@@ -536,13 +536,15 @@ impl App for Rustify {
     fn rest(&mut self, ctx: &mut Context) {
         if let Some(d) = &mut self.desk {
             d.art.rest(ctx);
+            d.picture.rest(ctx);
         }
     }
-    fn sleep(&mut self, _ctx: &mut Context) {
+    fn sleep(&mut self, ctx: &mut Context) {
         self.glow = None;
         if let Some(d) = &mut self.desk {
             d.v.app_icons = None;
             d.art.sleep();
+            d.picture.rest(ctx);
         }
         memory::give_back()
     }
@@ -840,6 +842,8 @@ struct Desk {
     media: Option<media::Media>,
     /// What the window title last said, so it only changes when the song does.
     window_title: String,
+    /// The song and artist the title was made from, so the same text is not made every frame.
+    window_song: Option<(String, String, String)>,
     hotkeys: Option<hotkeys::Hotkeys>,
     pace: pace::Pace,
     jobs: Jobs,

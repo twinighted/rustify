@@ -438,6 +438,7 @@ impl Desk {
             ),
             media: None,
             window_title: String::new(),
+            window_song: None,
             hotkeys: None,
             pace: Default::default(),
             jobs,
@@ -2344,6 +2345,11 @@ impl Desk {
                     for track in tracks {
                         self.v.remote_tracks.insert(track.uri.clone(), track);
                     }
+                    // Remembering what could not be read keeps the 0.8 s retry from asking for
+                    // it again and again, but the list must not grow for as long as Connect runs.
+                    if self.v.connect_skipped.len() > 800 {
+                        self.v.connect_skipped.clear();
+                    }
                     for uri in requested {
                         if !self.v.remote_tracks.contains_key(&uri) {
                             self.v.connect_skipped.insert(uri);
@@ -2511,6 +2517,16 @@ impl Desk {
     }
     /// The name of the window: the song and artist while something plays, as Spotify shows it.
     pub fn sync_window_title(&mut self, win: &Window) {
+        let song = self.audio.now_playing.as_ref().map(|t| (t.uri.as_str(), t.title.as_str(), t.artist_names.as_str()));
+        let same = match (&self.window_song, song) {
+            (None, None) => true,
+            (Some((uri, title, artists)), Some((u, t, a))) => uri == u && title == t && artists == a,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.window_song = song.map(|(u, t, a)| (u.to_owned(), t.to_owned(), a.to_owned()));
         let title = window_title(self.audio.now_playing.as_ref());
         if self.window_title != title {
             win.set_title(&title);

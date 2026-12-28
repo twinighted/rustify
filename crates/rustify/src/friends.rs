@@ -65,10 +65,11 @@ impl Desk {
             }
         }
     }
-    /// While the panel is open in the focused window, the list is read again every 20 seconds.
-    /// A refusal is not asked again by itself, and other errors back off.
+    /// While the panel is open in the focused window and a song plays, the list is read again
+    /// every 20 seconds. A paused window has no timer of its own: the list is read when the panel
+    /// opens and when a song starts. A refusal is not asked again by itself, and other errors back off.
     pub fn friends_tick(&mut self, ctx: &mut Context) {
-        if self.v.pane != Pane::Friends || self.friends.in_flight || !self.friends.focused {
+        if self.v.pane != Pane::Friends || self.friends.in_flight || !self.friends.focused || !self.audio.is_playing() {
             return;
         }
         let wait = match self.friends.error {
@@ -199,7 +200,8 @@ impl Desk {
         let color = if f.playing { green } else { muted_color() };
         let mut x = text_x;
         if f.playing {
-            equalizer_bars(ui, vec2(x, line_y + 10.), green, n);
+            let playing = self.audio.is_playing();
+            equalizer_bars(ui, vec2(x, line_y + 10.), green, n, playing);
             x += 18.;
         }
         let title = if f.track_name.is_empty() && !f.track_uri.is_empty() {
@@ -285,13 +287,17 @@ fn fitted_text(ui: &mut Ui, s: &str, size: f32, weight: Weight, w: f32) -> Strin
 
 /// Three green bars beside someone listening now, moving like the bars that mark
 /// the playing song elsewhere in Rustify (ui_kit bars): same pace, same repaint rate.
-/// They stand on one baseline. Still when motion is reduced or the window saves energy.
-/// Only drawn rows ask for the next frame, so a closed panel or a list with nobody
-/// listening draws nothing more.
-fn equalizer_bars(ui: &mut Ui, at: Vec2, color: Color, n: usize) {
-    let moving = !ui.ctx.theme.reduce_motion && ui.ctx.quality != Quality::Low;
+/// They stand on one baseline. Still when nothing plays here, when motion is reduced,
+/// in a window without the focus, or when the rows are out of sight, so a paused or
+/// hidden window never wakes for them. Only drawn rows ask for the next frame, so a
+/// closed panel or a list with nobody listening draws nothing more.
+fn equalizer_bars(ui: &mut Ui, at: Vec2, color: Color, n: usize, playing: bool) {
+    let bars = rect(at.x, at.y, 12., 13.);
+    let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.input.focused && bars.intersects(&ui.clip);
     if moving {
-        ui.ctx.request_repaint_after(Duration::from_millis(66));
+        // The same steps as the progress bar and the playing bars of the logo.
+        let ms = if ui.ctx.quality == Quality::Low { 250 } else { 125 };
+        ui.ctx.request_repaint_after(Duration::from_millis(ms));
     }
     let time = (ui.ctx.time % 3600.) as f32;
     let baseline = at.y + 6.5;
