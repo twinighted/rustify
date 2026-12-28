@@ -28,7 +28,7 @@ fi
 home=$(mktemp -d "${TMPDIR:-/tmp}/rustify-lab.XXXX")
 settings="$home/Library/Application Support/rustify"
 mkdir -p "$settings" "$home/cache/audio"
-echo '{"no_connect":true,"discord_migrated":true,"discord":false,"search_history_v2":true,"close_behavior":"Quit","language":"English","skin":"'"${SKIN:-Glass}"'"}' > "$settings/interface.json"
+echo '{"no_connect":true,"discord_migrated":true,"discord":false,"search_history_v2":true,"close_behavior":"Quit","skin":"'"${SKIN:-Glass}"'"}' > "$settings/interface.json"
 # Without it every start would open with the release notes.
 sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml > "$settings/last-version"
 for album in water ferry oda harbor mikro quiet arcade towers hills rain lime ember; do

@@ -20,10 +20,6 @@ pub fn settings_hit_any(query: &str, labels: &[&str]) -> bool {
         for text in [*label, tr(label)] {
             haystack.push_str(text);
             haystack.push(' ');
-            for key in crate::i18n::keys_for(text) {
-                haystack.push_str(key);
-                haystack.push(' ');
-            }
         }
     }
     let haystack = haystack.to_lowercase();
@@ -98,8 +94,8 @@ pub fn item_line(i: &LibraryItem) -> String {
     let kind = tr(raw_kind);
     let count = i.count.filter(|_| i.kind == LikedSongs && i.subtitle.is_empty()).map(|n| i18n::tn("{count} song", "{count} songs", n as u64));
     let more = count.as_deref().unwrap_or(&i.subtitle);
-    // Spotify repeats the kind for artists, in English whichever language Rustify speaks.
-    let more = if more == kind || more == raw_kind || !readable(more) { "" } else { i18n::label(more) };
+    // Spotify repeats the kind for artists.
+    let more = if more == kind || more == raw_kind || !readable(more) { "" } else { more };
     [kind, more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ")
 }
 /// Owners who never chose a name come as a generated id, which tells a reader nothing.
@@ -465,7 +461,7 @@ impl Desk {
                 None => tr("Nothing").to_string(),
                 Some(k) => {
                     let kind = tr(KINDS[k]);
-                    let kind = if i18n::current() == Language::English { kind.to_lowercase() } else { kind.to_string() };
+                    let kind = kind.to_lowercase();
                     tf("No {kind}", &[("kind", &kind)])
                 }
             };
@@ -1266,33 +1262,6 @@ impl Desk {
             }
         };
         ui.space(4.);
-        if let Some(b) = self.setting(ui, tr("Language")) {
-            let current = self.extra.language.unwrap_or_else(i18n::current);
-            let mut selected = current.index();
-            let names: Vec<&str> = Language::ALL.iter().map(|l| l.native_name()).collect();
-            let picked = ui.in_rect("language", b, |ui| {
-                ComboBox::new(&mut selected, &names)
-                    .width(b.width())
-                    .max_height(220.)
-                    .show(ui)
-            });
-            if picked {
-                let next = Language::from_index(selected);
-                if next != current {
-                    self.extra.language = Some(next);
-                    i18n::set(next);
-                    self.v.lang_at = ui.ctx.time.max(0.001);
-                    self.save();
-                    crate::tray::refresh_language();
-                    // Spotify's own titles are in the old language.
-                    self.pages.retain(|r, _| matches!(r, Route::Profile | Route::Library(_)));
-                    self.loading.clear();
-                    self.errors.clear();
-                    self.reload(Route::library());
-                    ui.ctx.request_repaint();
-                }
-            }
-        }
         if !searching {
             ui.space(8.);
             let a = row(ui, 94.);

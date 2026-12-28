@@ -1,5 +1,4 @@
 use super::*;
-pub use crate::i18n::Language;
 pub use rustify_core::spclient::AudioQuality;
 pub use rustify_core::VolumeLevel;
 
@@ -731,8 +730,6 @@ pub struct Extras {
     pub quality_split: bool,
     /// Change it with [`Desk::set_artwork`].
     pub artwork: ArtworkQuality,
-    #[serde(default)]
-    pub language: Option<Language>,
     pub no_keys: bool,
     /// Keys the listener gave to actions, in the window and in others.
     pub shortcuts: shortcuts::Shortcuts,
@@ -1118,8 +1115,6 @@ pub struct View {
     pub search_filter: usize,
     /// The filter that was shown before, and when it was left.
     pub filter_swap: Option<(usize, f64)>,
-    /// When the current UI language was picked, for the fade/slide swap.
-    pub lang_at: f64,
     /// Scroll position of each search page and filter. The state of a scroll
     /// area is forgotten when it is not drawn for a while.
     pub search_scroll: HashMap<(Route, usize), Place>,
@@ -1335,12 +1330,11 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (y + i64::from(m <= 2), m, d)
 }
 
-fn ago_key(lang: Language, n: i64, unit: &str) -> String {
-    match i18n::plural(lang, n.unsigned_abs()) {
-        i18n::Plural::One => format!("{{count}} {unit} ago"),
-        i18n::Plural::Few => format!("{{count}} {unit}s few ago"),
-        i18n::Plural::Many if matches!(lang, Language::Russian | Language::Polish) => format!("{{count}} {unit}s many ago"),
-        i18n::Plural::Many => format!("{{count}} {unit}s ago"),
+fn ago_key(n: i64, unit: &str) -> String {
+    if n == 1 {
+        format!("{{count}} {unit} ago")
+    } else {
+        format!("{{count}} {unit}s ago")
     }
 }
 
@@ -1357,7 +1351,6 @@ pub fn format_added_at(iso: &str) -> String {
     if diff < 60 {
         return tr("Just now").into();
     }
-    let lang = i18n::current();
     let (n, unit) = if diff < 3_600 {
         (diff / 60, "minute")
     } else if diff < 86_400 {
@@ -1368,15 +1361,12 @@ pub fn format_added_at(iso: &str) -> String {
         (diff / (7 * 86_400), "week")
     } else {
         let (y, m, d) = civil_from_days(ts.div_euclid(86_400));
-        if lang == Language::English {
-            const MONTHS: [&str; 12] = [
-                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            ];
-            return format!("{} {}, {}", MONTHS[(m - 1) as usize], d, y);
-        }
-        return i18n::format_date(Some(&y.to_string()), m as usize, d as usize);
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        return format!("{} {}, {}", MONTHS[(m - 1) as usize], d, y);
     };
-    tf(&ago_key(lang, n, unit), &[("count", &n.to_string())])
+    tf(&ago_key(n, unit), &[("count", &n.to_string())])
 }
 
 pub fn sidebar_index(route: &Route) -> Option<usize> {
@@ -1595,13 +1585,17 @@ mod tests {
         assert_eq!(extras.hidden_recent[0], "1", "the oldest goes");
     }
     #[test]
+    fn old_language_setting_is_ignored() {
+        let extras: Extras = serde_json::from_str(r#"{"language":"Russian","skin":"Spotify"}"#).unwrap();
+        assert_eq!(extras.skin, Some(Skin::Spotify));
+    }
+    #[test]
     fn frame_rate_limit_defaults_to_adaptive() {
         let extras: Extras = serde_json::from_str("{}").unwrap();
         assert_eq!(extras.fps_limit, FpsLimit::Adaptive);
         assert_eq!(extras.close_behavior, CloseBehavior::MinimizeToTray);
         assert_eq!(extras.audio_quality, AudioQuality::Auto);
         assert_eq!(extras.artwork, ArtworkQuality::Default);
-        assert_eq!(extras.language, None);
         assert_eq!(
             FpsLimit::Fps60.interval(),
             Some(std::time::Duration::from_micros(16_666))

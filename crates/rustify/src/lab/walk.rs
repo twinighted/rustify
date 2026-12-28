@@ -20,7 +20,6 @@ impl App for Demo {
         zoom(self.0.extra.zoom).min(self.2)
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
-        ctx.text.set_locale(i18n::current().glyphs());
         self.0.pump_hotkeys(ctx);
         self.0.tick(ctx);
         self.0.shell(ctx, self.1);
@@ -342,34 +341,6 @@ async fn every_page() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn every_language() {
-    let mut w = Walk::playing(NORMAL).await;
-    for language in i18n::Language::ALL {
-        i18n::set(language);
-        w.desk().extra.language = Some(language);
-        let tag = format!("70-{:02}-{language:?}", language.index());
-        for (name, route) in [("home", Route::home()), ("playlist", list("m_road")), ("album", Route::item("spotify:album:water")), ("settings", Route::Settings)] {
-            w.go(route).await;
-            w.save(&format!("{tag}-{name}"));
-        }
-        // The list opens at the language that is on.
-        let name = language.native_name();
-        w.click(name);
-        w.wait().await;
-        w.save(&format!("{tag}-picker"));
-        let nodes = w.host.ctx.access_nodes();
-        let items: Vec<_> = nodes.iter().filter(|n| n.role == Role::MenuItem).collect();
-        let (first, last) = (items.first().unwrap().rect.top(), items.last().unwrap().rect.bottom());
-        let on = items.iter().find(|n| n.label == name).unwrap_or_else(|| panic!("no {name} in the list")).rect;
-        let button = nodes.iter().find(|n| n.role == Role::ComboBox && n.label == name).unwrap().rect;
-        assert!((on.center().y - button.center().y).abs() < 260., "{name} is out of sight: {on:?}, {first} to {last}, {button:?}");
-        w.tap(Key::Escape);
-        w.wait().await;
-    }
-    i18n::set(i18n::Language::English);
-}
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn every_size() {
     let titles: HashSet<String> = fixture::all_tracks().into_iter().map(|t| t.title).collect();
     for (size, tag, rows) in [(SMALL, "small", 2), ((1000, 640), "medium", 4), (NORMAL, "normal", 9), (WIDE, "wide", 13), ((2560, 1400), "huge", 21)] {
@@ -413,37 +384,32 @@ async fn every_size() {
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn mix_stands_with_the_buttons() {
     use crate::i18n;
-    for language in [i18n::Language::English, i18n::Language::Russian] {
-        for (size, tag) in [(NORMAL, "sp"), (SMALL, "sp-small")] {
-            let mut w = Walk::new(size).await;
-            i18n::set(language);
-            for (name, route) in [("liked", Route::item(LIKED)), ("own", list("m_road")), ("other", list("m_rain")), ("show", Route::item("spotify:show:pod_city"))] {
-                w.go(route).await;
-                w.wait().await;
-                w.save(&format!("mix-row-{tag}-{name}-{language:?}"));
-                let page = |w: &Walk, labels: [&str; 2]| w.host.ctx.access_nodes().iter().filter(|n| labels.contains(&n.label.as_str()) && n.rect.left() > 60.).map(|n| n.rect).collect::<Vec<_>>();
-                if name != "show" {
-                    let mix = page(&w, [i18n::tr("Mix"); 2]);
-                    assert_eq!(mix.len(), 1, "{tag} {name}: {mix:?}");
-                    let dots = page(&w, [i18n::tr("More options"); 2]);
-                    let beside = dots.iter().any(|d| (d.center().y - mix[0].center().y).abs() < 1. && d.right() <= mix[0].left());
-                    assert!(size != NORMAL || beside, "{tag} {name}: {mix:?} and {dots:?}");
-                }
-                let combos: Vec<Rect> = w.host.ctx.access_nodes().iter().filter(|n| matches!(n.role, rust_glass::accessibility::Role::ComboBox)).map(|n| n.rect).collect();
-                let arrows = page(&w, [i18n::tr("Descending"), i18n::tr("Ascending")]);
+    for (size, tag) in [(NORMAL, "sp"), (SMALL, "sp-small")] {
+        let mut w = Walk::new(size).await;
+        for (name, route) in [("liked", Route::item(LIKED)), ("own", list("m_road")), ("other", list("m_rain")), ("show", Route::item("spotify:show:pod_city"))] {
+            w.go(route).await;
+            w.wait().await;
+            w.save(&format!("mix-row-{tag}-{name}"));
+            let page = |w: &Walk, labels: [&str; 2]| w.host.ctx.access_nodes().iter().filter(|n| labels.contains(&n.label.as_str()) && n.rect.left() > 60.).map(|n| n.rect).collect::<Vec<_>>();
+            if name != "show" {
                 let mix = page(&w, [i18n::tr("Mix"); 2]);
-                for c in &combos {
-                    assert!(arrows.iter().chain(&mix).all(|a| !a.intersects(c)), "{tag} {name}: {c:?} lies on {arrows:?} or {mix:?}")
-                }
+                assert_eq!(mix.len(), 1, "{tag} {name}: {mix:?}");
+                let dots = page(&w, [i18n::tr("More options"); 2]);
+                let beside = dots.iter().any(|d| (d.center().y - mix[0].center().y).abs() < 1. && d.right() <= mix[0].left());
+                assert!(size != NORMAL || beside, "{tag} {name}: {mix:?} and {dots:?}");
+            }
+            let combos: Vec<Rect> = w.host.ctx.access_nodes().iter().filter(|n| matches!(n.role, rust_glass::accessibility::Role::ComboBox)).map(|n| n.rect).collect();
+            let arrows = page(&w, [i18n::tr("Descending"), i18n::tr("Ascending")]);
+            let mix = page(&w, [i18n::tr("Mix"); 2]);
+            for c in &combos {
+                assert!(arrows.iter().chain(&mix).all(|a| !a.intersects(c)), "{tag} {name}: {c:?} lies on {arrows:?} or {mix:?}")
             }
         }
     }
-    i18n::set(i18n::Language::English);
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn albums_can_mix_at_every_size() {
-    i18n::set(i18n::Language::English);
     let album = "spotify:album:water";
     for (size, tag) in [(NORMAL, "spotify"), (SMALL, "small")] {
         let mut w = Walk::new(size).await;
@@ -2020,8 +1986,7 @@ async fn profile_looks_the_same_at_every_size() {
         w.frames(4);
         w.save(&format!("{tag}-press"));
         w.wait().await;
-        // Longer words, and a profile that is followed.
-        i18n::set(i18n::Language::Russian);
+        // A profile that is followed.
         let route = w.desk().route.clone();
         let Some(Page::User(mut p)) = w.desk().pages.get(&route).map(|p| (**p).clone()) else { panic!("no profile") };
         p.is_following = true;
@@ -2029,8 +1994,7 @@ async fn profile_looks_the_same_at_every_size() {
         w.desk().pages.insert(route, Arc::new(Page::User(p)));
         w.wait().await;
         w.save(&format!("{tag}-followed"));
-        assert!(w.find("Уже подписаны").is_some());
-        i18n::set(i18n::Language::English);
+        assert!(w.find("Following").is_some());
     }
 }
 #[tokio::test(flavor = "multi_thread")]
@@ -2077,14 +2041,6 @@ async fn spotify_library_header() {
     w.press(open);
     w.wait().await;
     assert!(!w.desk().v.rail);
-    i18n::set(i18n::Language::Russian);
-    w.at(title);
-    w.wait().await;
-    w.save("lib-8-russian");
-    w.desk().extra.library_width = 320.;
-    w.wait().await;
-    w.save("lib-8-russian-320");
-    i18n::set(i18n::Language::English);
     // In the narrowest column the words give way to the icons.
     w.desk().extra.library_width = 280.;
     w.at(title);
@@ -2537,16 +2493,6 @@ async fn devices_play_on_their_own() {
         w.wait().await;
         assert!(label(&w, again));
         w.save(&format!("27-sync-{tag}-failed"));
-        // No translation is too long for its line.
-        for language in i18n::Language::ALL.into_iter().filter(|_| tag == "small") {
-            i18n::set(language);
-            for off in [false, true] {
-                w.desk().extra.no_connect = off;
-                w.wait().await;
-                w.save(&format!("27-sync-{tag}-{}-{off}", language.index()));
-            }
-        }
-        i18n::set(i18n::Language::English);
         w.desk().extra.no_connect = false;
         w.desk().v.connect = state;
         w.wait().await;
@@ -2816,7 +2762,7 @@ async fn icon_of_the_app_in_settings() {
             w.go(Route::Settings).await;
             w.desk().v.settings_query = "logo".into();
             w.wait().await;
-            assert!(w.node("App icon: Classic").is_some() && w.node("Language").is_none());
+            assert!(w.node("App icon: Classic").is_some());
             w.click("App icon: Glass");
             w.wait().await;
         }
@@ -2845,18 +2791,7 @@ async fn controls_answer_to_the_pointer() {
         w.save(&format!("98-near-{}", name.split(' ').next().unwrap().to_lowercase()));
     }
     w.go(Route::Settings).await;
-    for (language, name) in [(i18n::Language::Russian, "Русский"), (i18n::Language::English, "English")] {
-        i18n::set(language);
-        w.desk().extra.language = Some(language);
-        w.wait().await;
-        let button = w.node(name).expect("the language").rect;
-        w.press(button.center());
-        w.wait().await;
-        w.save(&format!("98-languages-{name}"));
-        w.press(button.center());
-        w.wait().await;
-        assert_eq!(i18n::current(), language, "a second click in the same place changes nothing");
-    }
+    assert!(w.node("Language").is_none(), "the language picker is gone");
     css::set_theme(css::parse_css_with_stats(include_str!("../../../../themes/true-black.css")).0, false);
     w.scroll_to("Close button should minimize the Rustify window", 300.).await;
     w.desk().extra.eco = true;
@@ -3069,11 +3004,9 @@ async fn keys_of_the_listener() {
     assert!(w.node("Default keys").is_none() && w.node("Mute, M").is_some() && w.node("Shuffle, Ctrl+S").is_some());
     for size in [SMALL, WIDE] {
         let mut w = Walk::playing(size).await;
-        crate::i18n::set(crate::i18n::Language::German);
         w.go(Route::Settings).await;
         w.scroll_to(&format!("{}, {}", tr("Play or pause"), tr("Space")), 200.).await;
         w.save(&format!("93-keys-{}", size.0));
-        crate::i18n::set(crate::i18n::Language::English);
     }
 }
 
@@ -3156,14 +3089,12 @@ async fn keys_for_other_windows() {
     }
     for size in [SMALL, WIDE] {
         let mut w = Walk::playing(size).await;
-        crate::i18n::set(crate::i18n::Language::Russian);
         w.desk().extra.hotkeys = true;
         w.go(Route::Settings).await;
         w.scroll_to(tr("Shortcuts in other windows"), 200.).await;
         w.desk().hotkeys = Some(Hotkeys::fake(Status::Ready { taken: vec![Action::GlobalLouder] }));
         w.wait().await;
         w.save(&format!("94-other-{}", size.0));
-        crate::i18n::set(crate::i18n::Language::English);
     }
 }
 
@@ -3178,7 +3109,7 @@ async fn what_the_keyboard_and_screen_readers_find() {
     assert!(titles(&w).iter().any(|t| t == "Settings") && titles(&w).iter().any(|t| t == "Playback"), "{:?}", titles(&w));
     const OTHER: &str = "Close button should minimize the Rustify window";
     assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == OTHER));
-    for query in ["zoom", "proxy", "language", "nothing like this"] {
+    for query in ["zoom", "proxy", "quality", "nothing like this"] {
         w.desk().v.settings_query = query.into();
         w.wait().await;
         w.save(&format!("99-search-{}", query.split(' ').next().unwrap()));
@@ -3401,10 +3332,6 @@ async fn themes_are_a_page() {
     w.at(card.center());
     w.frames(40);
     w.save("63-themes-over");
-    i18n::set(i18n::Language::Russian);
-    w.frames(40);
-    w.save("63-themes-over-ru");
-    i18n::set(i18n::Language::English);
     w.frames(40);
     // The theme of the app is the one in use, so its card leads to its settings.
     assert!(label(&w, "Theme settings") && !label(&w, "Use “Spotify”"));
@@ -3518,12 +3445,6 @@ async fn themes_are_a_page() {
     w.click("Themes");
     w.wait().await;
     w.save("63-themes-below");
-    i18n::set(i18n::Language::Russian);
-    w.frames(40);
-    w.save("63-themes-below-ru");
-    w.scroll_up().await;
-    w.save("63-themes-ru");
-    i18n::set(i18n::Language::English);
     w.frames(40);
     w.scroll_to("New color theme", 400.).await;
     w.click("New color theme");
@@ -4517,7 +4438,7 @@ async fn select_fields_flow_back() {
         let mut w = Walk::playing(NORMAL).await;
         w.go(Route::Settings).await;
         let fields = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.role == Role::ComboBox).map(|n| n.rect).collect::<Vec<_>>();
-        // Below the language is the quality of the stream.
+        // Fields below the top of the settings.
         let at = w.page().left() + 2.;
         w.at(vec2(at, 200.));
         w.events(&[E::Scroll(vec2(0., -300.))]);

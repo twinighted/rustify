@@ -404,7 +404,7 @@ fn audit_of_the_setup() {
         }
     }
     for name in ["install", "again", "remove", "error", "updated"] {
-        crate::lab::walk::audit::screen_in_all_languages(&format!("setup-{name}"), || {
+        crate::lab::walk::audit::screen_audit(&format!("setup-{name}"), || {
             let mut host = Headless::new(610, 506, 1.).unwrap();
             host.ctx.set_accessibility(true);
             let mut app = Setup { dir: r"C:\Users\Listener\AppData\Local\Programs\Rustify".into(), desktop: true, drives: drives::Picker::preview(), existing: name == "again", remove: name == "remove", ..Default::default() };

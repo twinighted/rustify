@@ -1,0 +1,1235 @@
+## What’s new
+, selected
+0 dB
+1 beat loop
+1 hour
+10 minutes
+12 bands   ·   Drag to adjust   ·   Double-click to reset   ·   Arrow keys for fine tuning
+15 minutes
+16 beat loop
+160 kbps
+160 kbps • 0.07 GB/hour
+2 beat loop
+24 kbps • 0.01 GB/hour
+3-band fade
+30 minutes
+320 kbps
+320 kbps • 0.14 GB/hour
+4 beat loop
+45 minutes
+5 minutes
+5 seconds ahead
+5 seconds back
+6 bands   ·   Drag to adjust   ·   Double-click to reset
+60 fps
+8 beat loop
+90 fps
+96 kbps
+96 kbps • 0.04 GB/hour
+A different Rustify shortcut already exists. Rename it first.
+A download is already in progress.
+A little faster
+A little slower
+A newer version is installed. Download the latest Setup.
+A semitone higher
+A semitone lower
+A theme is the whole look of Rustify. New ones come with updates.
+APPIMAGE
+AUTOBIOGRAPHY
+About
+About Rustify
+About the artist
+About this theme
+Accent
+Accept
+Access denied. Choose a writable folder in your profile.
+Acoustic
+Active
+Active button text
+Active buttons
+Adaptive
+Adaptive follows the display refresh rate.
+Add
+Add another one, or rescan after copying music here
+Add folder
+Add one or drop it here: MP3, M4A, AAC, FLAC, Ogg, WAV
+Add to Liked Songs
+Add to library
+Add to playlist
+Add to queue
+Added to Liked Songs
+Added to download queue
+Added to playlist
+Added to queue
+Adjust gain in 0.5 dB steps
+Adjusts your quality (excluding lossless) to suit your connection.
+Afterglow
+Album
+Albums
+All
+All songs
+All songs play equally loud.
+Allow this artist
+Alphabetical
+Already in Liked Songs
+App icon
+Appearance
+Appears on
+ApplicationStatus
+Applications
+Apply and reconnect
+Artist
+Artist information
+Artists
+Artwork
+Artwork quality
+As recorded
+Ascending
+Ask DJ for music…
+Audio
+Audio device
+Audio output
+Audiobook
+Audiobooks
+Author
+Authors
+Auto
+Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium.
+Auto preamp
+Auto-advance
+Auto-skip voice
+Automatic
+Automatic gain compensation
+Automatic performance
+Automatic updates aren't supported on this platform
+Autoplay
+BPM
+Back
+Back to playlists  ·  {name}
+Background
+Background at the bottom
+Band-limited, crunchy lo-fi texture
+Basic
+Bass Booster
+Bass Reducer
+Bass fade out
+Bass swap
+Beat matching not possible between these tracks
+Beatmatching
+Best match
+Beta
+Blend
+Block
+Block this listener?
+Blur
+Blurred artwork
+Books
+Bottom of library
+Browse
+Browse all
+Browse categories
+Browse…
+Button text
+Buttons
+By
+By proceeding, you agree to give Spotify access to the image you choose to upload. Please make sure you have the right to upload the image.
+COMPUTERNAME
+CONNECT
+Cache limit after restart
+Cache-Control
+Cancel
+Cancel download
+Cancel request
+Cancel search
+Canceled
+Canceling…
+Can’t save the session. Check disk permissions.
+Car
+Cavernous reverb tail
+Center bass swap
+Center cut
+Change colors
+Change the key
+Change the tempo
+Change these keys in the settings of your desktop
+Changed
+Changes saved
+Change…
+Chapter
+Chapters
+Check back later
+Check for updates
+Check the spelling, or paste a Spotify link
+Check your audio output device and try again.
+Check your connection and try again.
+Checking drives…
+Checking for updates…
+Chill jazz for cooking
+Choose a different preset name
+Choose a drive
+Choose a music folder
+Choose an empty folder or create a new one.
+Choose another filter, or clear the search
+Choose another one above
+Choose device
+Choose drive
+Choose installation drive
+Chorus
+Chromebook
+Classic
+Classical
+Clear
+Clear audio cache?
+Clear cache, {size} MB
+Clear search
+Close
+Close button should minimize the Rustify window
+Close drive picker
+Close panel
+Close player
+Close window
+Closing the window quits Rustify.
+Cluster HTTP
+Collapse DJ
+Collapse Your Library
+Collection
+Color from the cover
+Color themes
+Colors
+Columns
+Command HTTP
+Compact grid
+Compact list
+Compilation
+Compilations
+Computer
+Connect
+Connect Spotify
+Connect access denied
+Connect request failed
+Connect request timed out
+Connect unavailable
+Connect uses a private Spotify session, so Discord shows only Rustify.
+Connect your Spotify account to get started.
+Connected · Control Rustify from Spotify
+Connecting to Spotify…
+Connecting…
+Connection timed out
+Content cannot be mixed
+Content-Type
+Continue
+Copy debug info
+Copy embed code
+Copy guide for an AI
+Copy link
+Copy link to artist
+Copy link to profile
+Copy link to song
+Corners of covers
+Corners of the panels
+Couldn't create the download folder: {error}
+Couldn't download this playlist. Check your connection and try again.
+Couldn't download this track. Check your connection and try again.
+Couldn't load credits.
+Couldn't load listening activity
+Couldn't load this folder.
+Couldn't reach Spotify Connect. Check your connection.
+Couldn't reach Spotify. Check your connection.
+Couldn't save the download.
+Couldn't start radio. Try again.
+Couldn't unpack the update
+Couldn't use this image
+Couldn't verify this code. Check your connection.
+Couldn’t access the audio cache
+Couldn’t change Windows startup settings.
+Couldn’t check for updates
+Couldn’t close the open Rustify window.
+Couldn’t download the update
+Couldn’t install the update
+Couldn’t load this item. Check your connection and try again.
+Couldn’t load your library
+Couldn’t open Setup.
+Couldn’t open this page
+Couldn’t reach Spotify DJ. Try again.
+Couldn’t refresh. Showing the previous result.
+Couldn’t request a code. Try again.
+Couldn’t save changes. Refreshing from Spotify.
+Couldn’t save the proxy settings. Check disk permissions.
+Couldn’t sign out. Try again.
+Couldn’t update profile. Try again.
+Couldn’t update. Try again.
+Couldn’t write to the themes folder
+Create
+Create a desktop shortcut
+Create folder
+Create playlist
+Create playlist or folder
+Created
+Creator
+Credits
+Credits are available for Spotify tracks.
+Credits unavailable
+Crossfade
+Currently playing: {format}
+Custom
+Custom order
+Cut
+Cut in fade out
+DELETE
+DJ
+DJ X
+DJ X here. What can I play for you?
+DJ controls the order of this set. Your playback settings return when you play something else.
+DJ couldn’t load these tracks. Try again.
+DJ did not offer another set.
+DJ found no playable tracks.
+DJ is choosing music
+DJ is speaking
+DJ is unavailable for this account or region.
+DJ returned no songs. Try another request.
+DJ stopped responding. Try again.
+Dance
+Dark
+Date added
+Dealer close code
+Dealer closed connection
+Dealer heartbeat timed out
+Dealer unavailable
+Debug info copied
+Deep
+Default
+Default grid
+Default keys
+Default list
+Default size
+Delay ½ cut end
+Delay ¾ cut end
+Delete
+Delete HTTP
+Delete folder
+Delete playlist
+Delete saved preset
+Delete “{name}” and all playlists inside this folder?
+Delete “{name}”?
+Dense
+Descending
+Description
+DesktopShortcut
+Details
+Details appear when a song plays
+Device
+Device missing on pause
+Device registration failed
+Devices
+Disabled
+Discard
+Discard changes?
+Discography
+Disconnected
+Discord Rich Presence
+Discord accepted your listening activity.
+Discord shows your usual Spotify activity. Link Spotify in Discord under Connections and turn on showing it as your status there.
+DisplayIcon
+DisplayName
+DisplayVersion
+Dissolve
+Don't play this artist
+Don't see your device?
+Download
+Download all to…
+Download all tracks
+Download canceled
+Download folder
+Download for offline listening
+Download quality
+Download removed
+Download to…
+Download tracks, playlists or albums to listen offline
+Downloaded
+Downloaded audio will be fetched again as needed. Local files are kept.
+Downloaded playlists
+Downloaded songs
+Downloaded update has an unexpected size
+Downloaded {count} tracks
+Downloaded {name}
+Downloaded {saved} of {total} tracks
+Downloading
+Downloading update
+Downloading update… {pct}%
+Downloading {done} of {total}
+Downloading {name}
+Downloading…
+Downloads
+Duration
+EP
+EQ
+Earlier
+Echo
+Echo 1 cut end
+Echo 1 out end
+Echo ½ cut end
+Echo ½ out end
+Echo ¾ cut end
+Echo ¾ out end
+Edit bands
+Edit details
+Edit playlist
+Edit profile
+Edit transition
+Effect
+Effects
+Electronic
+Element colors
+Embed artist
+Embed code copied
+Embed track
+End bass swap
+End of track
+Energy saver, 30 fps
+Enter a full folder path, including the drive.
+Enter a host and a port from 1 to 65535.
+Enter a name of 1–24 characters
+Enter a request of 1–500 characters.
+Enter a request of up to 500 characters.
+Enter this code on the Spotify pairing page.
+Episode
+Episodes
+Equalizer
+Equalizer off
+Esc
+EstimatedSize
+Every device plays its own music
+Exclude from your taste profile
+Excluded from your taste profile
+Exit fullscreen
+Expand Your Library
+Expand player
+Expand to fullscreen
+External Drive
+F11
+FACEBOOK
+FLAC 16-bit
+FLAC 24-bit
+Facebook
+Fade
+Fade in cut out
+Fade in fade out
+Fade in fast out
+Favourite
+Featured artist
+Featuring {artist}
+File unavailable. Rescan your music folders.
+Fill
+Filter
+Find new artists I might like
+Find songs
+Finished
+Flat
+Focus music without words
+Folder
+Folder created
+Folders
+Follow
+Followers
+Following
+For all songs
+For bug reports: this build, your system and how playback does. No account, file or song names.
+For every theme
+For other windows it takes {a} or {b} with another key, or a function key
+For your Windows account  ·  {version}
+Forward
+Frame rate limit
+Frequency response
+Frequency response   ·   Includes preamp gain
+From {label}
+From {title}
+Full screen
+Game console
+Genre
+Glass
+Go to album
+Go to artist
+Go to artist radio
+Go to track radio
+Graphite
+Grid
+Guide copied, paste it into your assistant
+HOME
+HOME is not set
+HOSTNAME
+HTTP unavailable
+Handoff after state update
+Handoff during reconnect
+Handoff on pause
+Handoff on refresh
+Handoff to another device
+Hard to read in “{name}”: {what}
+Height of a song
+Hidden
+Hide
+Hide Now Playing view
+Hide Rustify
+Hide their activity
+High
+High pass filter in
+High pass filter in high pass filter out
+High pass filter in low pass filter out
+High pass filter out
+High-pass
+High-pass filter half out
+Highest
+Highlight
+Hip-Hop
+Home
+Host
+Hover to inspect gain
+Hz
+INSTAGRAM
+Icons
+If you continue and mix this playlist, your sort order will be changed to custom order.
+If you go back now, you'll lose your changes.
+If you turn Mix off now, you'll lose your changes.
+In semitones, the tempo stays the same. Press the key next to a song on the player to change only that one.
+In use
+Inactive
+Inactive HTTP
+Include in your taste profile
+Included in your taste profile
+Incomplete installer. Download Rustify again.
+Incomplete response
+Instagram
+Install
+Install Rustify
+Install setup version
+Install zenity or kdialog to choose files.
+InstallLocation
+Installation folder
+Installed
+Installed. Couldn’t start Rustify. Try the Start menu.
+Installing Rustify…
+Invalid cluster
+Invalid state
+Item
+Jazz
+Just now
+Keep editing
+Key
+Keyboard
+Keyboard shortcuts
+LOCALAPPDATA
+Large
+Late night synthwave
+Latin
+Launch Rustify on Windows startup
+LayoutUpdated
+Leave full screen
+Length in bars
+Let DJ pick
+Library
+Library as covers only
+Library search
+Library width
+Light
+Like
+Liked
+Liked Songs
+Limiter on
+Linear
+Link copied
+List
+Listen
+Listen now
+Listener
+Listening activity
+Listening activity isn't available
+Lo-Fi
+Loading more music from DJ…
+Loading track…
+Loading…
+Loads covers as large as they are shown.
+Loads the original of large covers, up to 700 KB each.
+Loads the smallest covers. Saves traffic and memory, but looks soft.
+Local Disk
+Local Files
+Local file
+Local files
+Local files updated
+Long bass cut
+Loop halving
+Looping
+Lossless
+Loud
+Loudness
+Lounge
+Low
+Low pass filter in
+Low pass filter in high pass filter out
+Low pass filter in low pass filter out
+Low pass filter out
+Lyrics
+Made for you
+Made private
+Made public
+Main artist
+Make private
+Make public
+Make the window larger to zoom in further.
+Maximize window
+Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the smallest details.
+Media keys
+Media session ready
+Media session unavailable. Toggle to retry.
+Melodic techno for a morning workout
+Melt
+Midnight
+Minimize window
+Minimized
+Missing connection ID
+Mix
+Mixed by
+Mixed playlists sound better in order
+Mixing will change your current sort order
+Monitor
+Monthly listeners
+More controls
+More options
+More requests
+Move down
+Move playlists here from their menu
+Move to bottom
+Move to folder
+Move to top
+Move up
+Muffled low-pass with slow underwater drift
+Music
+Mute
+Mute  ·  M
+Muted text
+My colors
+Name
+Name & details
+Name or creator
+Narrow band and saturation like a phone call
+Needs Rustify {version}
+New
+New color theme
+New effects are here
+New episodes show up on this page
+New folder
+New playlist
+NewToolTip
+Newer
+Newest first
+Next
+Next from: {label}
+Next in queue
+Next photo
+Next picture
+Next track
+Next up
+No
+No artists listed
+No audio available for this item
+No available drives
+No credits available
+No downloaded music yet
+No editable playlists. Create one in Your Library.
+No keys
+No listening activity
+No matching playlists
+No more tracks in the queue.
+No music folders yet
+No playable tracks to download.
+No playlists yet
+No proxy
+No results
+No results in {label}
+No settings found
+No songs here yet
+No songs in these folders
+No songs match the filter
+No transition
+No {kind}
+NoModify
+NoRepair
+Noise out end
+None
+Normal
+Normalize volume
+Not Now
+Not available while connected to this device
+Not enough free space. Rustify needs {size}.
+Nothing
+Nothing found for “{query}”
+Nothing here
+Nothing here yet
+Nothing in this category yet
+Nothing is playing.
+Nothing played yet
+Nothing playing
+Nothing shared
+Nothing up next
+Now Playing
+Now playing
+OK
+Observer
+Off
+Official
+Offline
+Ogg Vorbis 160
+Ogg Vorbis 160 kbps
+Ogg Vorbis 320
+Ogg Vorbis 320 kbps
+Ogg Vorbis 96
+Ogg Vorbis 96 kbps
+Older
+Oldest first
+One
+One player on all devices
+Only for you
+Only visible to you
+Open
+Open cover
+Open file
+Open folder
+Open in browser
+Open library
+Open queue
+Optional sound effect
+Options
+Other
+Other devices
+Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.
+Output unavailable. Choose a connected device.
+Overlap
+PC
+PC desktop
+PROFILE
+PUT
+Panel width
+Panels and cards
+Password
+Pause
+Paused
+Performance
+Phone
+Piano
+Pick colors for interface elements. They apply to the whole app; reset a color to return to the current version's default.
+Picture
+Pin to library
+Pinned
+Play
+Play audio
+Play button
+Play icon
+Play my old favorites
+Play next
+Play on Rustify to see the spectrum
+Play or pause
+Play transition preview
+PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.
+Playback
+Playback speed
+Playback will stop and you’ll be signed out on this device.
+Playing
+Playing next
+Playing on {device}
+Playlist
+Playlist created
+Playlist moved
+Playlists
+Playlists and albums
+Plays
+Podcast
+Podcasts
+Podcasts & Shows
+Podcasts & shows
+Pop
+Popular
+Port
+Preamp
+Preset name
+Preset saved
+Presets
+Press a line to change its keys. Backspace leaves it without any, Esc keeps the old ones.
+Press play for Liked Songs
+Press shuffle twice to mix in similar songs.
+Press the new keys
+Previous
+Previous photo
+Previous track
+Private
+Pro
+Profile
+Profile and settings
+Profile details
+Profile updated
+Profile verified by Spotify for Artists.
+Profiles
+Proxy
+Proxy settings
+Proxy type
+Public
+Public Playlists
+Published by {name}
+Publisher
+Queue
+Queue is controlled on the active device.
+Quick bass cut
+Quiet
+Quit Rustify
+R&B
+Radio
+Rate limited
+Ready to share when you play music.
+Ready · Select Rustify in Spotify on your phone
+Receiver
+Recent searches
+Recently added
+Recently played
+Recently played artists
+Recents
+Recorded at {bpm} BPM
+Recorded in {key}
+Redo
+Reduce motion
+Refraction
+Refresh outputs
+Refreshing Liked Songs
+Refreshing Spotify session…
+Refreshing session
+RegisterStatusNotifierItem
+Registered
+Reinstall
+Reinstall Rustify
+Reinstall closes any open Rustify window first.
+Releasing music since {year}, with {count} albums, EPs, singles or remixes on Spotify worldwide.
+Remove custom cover
+Remove download
+Remove folder
+Remove from Liked Songs
+Remove from library
+Remove from library?
+Remove from playlist
+Remove from recent searches
+Remove theme
+Remove these files from the list
+Remove “{name}” from your library?
+Removed from Liked Songs
+Removed from Your Library
+Removed from library
+Removed from playlist
+Removing Rustify…
+Rename
+Rename folder
+Repeat
+Repeat is off
+Repeat this song
+Repeating all
+Repeating this song
+Replace
+Report
+Request canceled.
+Request declined. You can try again.
+Request timed out. Try again.
+Rescan
+Reset
+Reset colors
+Reset theme settings
+Reset to flat
+Reset zoom level
+Response
+Restore window
+Resume
+Retry
+Reverb
+Reverb cut end
+Reverb out center
+Reverb out end
+Right-click a song to queue it
+Rise
+Rock
+Rustify
+Rustify Setup
+Rustify couldn’t start:
+Rustify is installed. Close the open app and start Rustify again. {error}
+Rustify is not installed here.
+Rustify is not running from a .app bundle
+Rustify is up to date
+Rustify keeps playing and waits in the tray.
+Rustify plays on its own
+Rustify updated
+Rustify {version}  ·  Download complete
+Rustify {version}  ·  {size} MB
+Rustify {version} is independent of Spotify AB.
+Rustify.Setup.v1
+Rustify.app
+Rustify.lnk
+SHA256SUMS.txt
+Save
+Save as preset
+Saved
+Saved to Your Library
+Saving…
+Scan failed. Check your music folders.
+Scanning…
+Scroll left
+Scroll right
+Search
+Search for one and add it from its menu
+Search in Library
+Search playlists
+Search settings
+Search this folder
+Seek
+Select tracks
+Selected output
+Send request
+Send timed out
+Separate files: {count}
+Session expired. Sign in again from Settings.
+Set custom cover
+Set-top box
+Settings
+Settings are remembered for each output
+Setup stopped unexpectedly. Please try again.
+Shape
+Share
+Share listening activity
+Sharing is off.
+Shimmering modulated stereo delay
+Shortcuts in other windows
+Shortcuts with {key} belong to the system
+Show
+Show Now Playing view
+Show Rustify
+Show all
+Show all {count} songs
+Show covers only
+Show fewer
+Show in Discord as
+Show less
+Show more
+Show their activity
+Shuffle
+Shuffle anyway
+Sign in again
+Sign in through your browser
+Sign in to listen on this device.
+Sign in when you’re ready.
+Sign in with Spotify
+Sign out
+Sign out of Rustify?
+Signed in with Spotify
+Silver
+Similar artists
+Similar songs
+Single
+Singles & EPs
+Size of covers
+Skip speech
+Slam
+Slapback echo with soft feedback
+Sleep timer
+Sleep timer ended
+Sleep timer set for the end of this track
+Sleep timer set for {count} minutes
+Sleep timer turned off
+Small
+Small Speakers
+Smart Shuffle
+Smart home device
+Smartwatch
+Smooth
+Smooth crossfade
+Some DJ speech is unavailable. Music will continue.
+Some of this page couldn’t be loaded.
+Some tracks can't be downloaded on your account.
+Some tracks can’t be downloaded on your account.
+Some transitions may not play while in Shuffle.
+Something calm before sleep
+Song
+Song details
+Song options
+Songs
+Songs with a key of their own
+Songs with a tempo of their own
+Sort
+Sort and view
+Sort by
+Source: {sources}
+Space
+Space between covers
+Space between panels
+Spacious
+Speaker
+Spectrum
+Spoken Word
+Spotify Connect (beta)
+Spotify Connect access denied. Check your account.
+Spotify Connect is offline.
+Spotify Connect is rate limited. Try again in a minute.
+Spotify Connect request failed.
+Spotify DJ
+Spotify DJ timed out. Try again.
+Spotify account
+Spotify did not return a DJ session.
+Spotify didn't let this account read what friends are playing.
+Spotify editors feature this artist on editorial playlists: {names}.
+Spotify hasn’t enabled DJ requests for this account.
+Spotify is busy. Try again in a minute.
+Spotify rate limit reached. Wait a minute and try again.
+Spotify verified this artist's profile after confirming enough active fans and authentic activity. Learn more…
+Spotify-Connection-Id
+Spotify’s server has a problem right now. Try again later. Songs saved on this computer still play.
+Start bass swap
+Start fade out
+Starting your set
+Startup and window behavior
+State HTTP
+State request timed out
+Steady muffled low-pass, deep underwater tone
+Stop transition preview
+Storage
+Streaming quality
+Suggest a theme
+Suggest for everyone
+Surge
+Sync with Connect
+System
+System default
+TV
+TWITTER
+Tablet
+TaskbarCreated
+Telephone
+Tempo
+Tempo of all songs
+Text
+Text size
+The active device controls the queue.
+The key of this song is not known
+The key stays the same. Press the BPM next to a song on the player to change only that one.
+The menu of apps keeps its icon, since this package can’t change it.
+The tempo of this song is not known
+The themes of other people could not be loaded.
+Theme copied. If the page is empty, paste it there.
+Theme settings
+Theme settings, zoom and performance
+Themes
+Themes are written in Rust and become part of Rustify once they are accepted on GitHub. An AI assistant can make one with you: copy the guide and paste it there. You suggest a color theme of your own on its page.
+There is no active playback to transfer.
+These settings belong to the theme in use. Every theme has its own.
+These songs are too short to mix
+They only change the colors and go with every theme. The first one is what the theme brings along.
+Thinking…
+This artist is blocked.
+This computer
+This copy is not the installed version.
+This desktop has no tray, so closing the window quits Rustify.
+This device can't receive playback.
+This file is no theme for Rustify
+This file type can’t be played
+This folder is empty
+This link isn’t available in the catalog
+This listener has no public playlists
+This removes the app and its shortcuts.
+This theme is no longer there
+This title may need a separate purchase or subscription.
+This track can’t be played on your account. It may be restricted by explicit-content settings, unavailable in your region, or require Premium.
+Thought for
+Throwback hits from the 2000s
+Time
+Title
+Top artists this month
+Top of library
+Track
+Track moved
+Tracks
+Transcript
+Transfer HTTP
+Transition
+Transition preview unavailable
+Transition: {name}
+Transpose all songs
+Treble Booster
+Treble Reducer
+Try Again
+Try again
+Try another filter or query.
+Try another word or phrase
+Try new effects to take your transitions further. Things might change as we refine the experience and add functionality.
+Try out
+Try part of a title or an artist
+Turn off mix to change your sort order
+Turn off shuffle
+Turn off timer
+Turn on Spotify Connect (beta) so that Discord can see what you play.
+UI tests must not start a real installation
+Unavailable
+Unavailable track
+Unblock
+Underwater
+Underwater Wave
+Undo
+Undo favourite
+Unexpected DJ response.
+Unfollow
+Unfollowed
+Uninstall
+Uninstall Rustify
+Uninstall Rustify?
+Uninstall the existing copy before changing folders.
+UninstallString
+Unity
+Unknown
+Unknown artist
+Unknown track
+Unmute  ·  M
+Unpin
+Unpinned
+Untitled
+Up to 24-bit/44.1 kHz • FLAC
+Upbeat hits for a road trip
+Update
+Update & Restart
+Update Available
+Update Now
+Update archive has no Rustify.app
+Update available: Rustify {version}
+Update checksum mismatch
+Update ready to install
+Updates arrive through GitHub Releases
+Use a one-time code to link this device to Spotify.
+Use theme
+Use “{name}”
+Used by another program: {keys}
+User-Agent
+Username
+Uses the Rustify Discord application. The GitHub button is visible to other viewers; Discord hides it from your own profile.
+Uses the proxy set in your system, if there is one.
+Version
+Version of the interface and themes
+Very High
+Video
+View as
+View credits
+View license
+Vocal Booster
+Volume
+Volume HTTP
+Volume down
+Volume is controlled on the device
+Volume level
+Volume up
+Wait for the current edit to finish
+Waiting for approval  ·  {time}
+Waiting for the Discord desktop app.
+Waiting for your desktop to allow the shortcuts
+Wave
+Welcome to Rustify
+What do you want to play?
+What the people you follow play on Spotify shows here.
+What you change here is saved and shown at once. The file of the theme can do even more.
+What you open from the search shows up here
+What you play shows up here
+What’s new in {version}
+Width of the library
+Win32
+Window
+Windows
+Windows:
+With {count} albums, EPs, singles or remixes available on Spotify worldwide.
+Without effect in “{name}”: {lines}
+X-Spotify-Connection-Id
+Year
+Yes
+You
+You have blocked this account.
+You have unblocked this account.
+Your Episodes
+Your Library
+Your code expired. Request a new one.
+Your desktop did not allow the shortcuts. Turn this off and on to ask again.
+Your desktop does not let programs have shortcuts in other windows
+Your desktop keeps these keys. Press a line to change them there.
+Your music, account and preferences will stay on this PC.
+Your own theme
+Your set is ready.
+Zoom
+Zoom in
+Zoom level
+Zoom out
+an effect index, effect name or legacy boolean
+bundled drive icon
+invalid app location
+local file
+now
+outside click reached Install
+over 100
+plays as audio
+release asset has an invalid size
+release has no SHA256SUMS.txt
+renders the setup and post-update screens on a GPU
+the central logo must stay still
+update check stopped
+update download stopped
+{count} Follower
+{count} Followers
+{count} Following
+{count} Public Playlist
+{count} Public Playlists
+{count} chapter
+{count} chapters
+{count} day ago
+{count} days ago
+{count} days few ago
+{count} days many ago
+{count} episode
+{count} episodes
+{count} follower
+{count} followers
+{count} hour ago
+{count} hours ago
+{count} hours few ago
+{count} hours many ago
+{count} listeners
+{count} minute ago
+{count} minutes ago
+{count} minutes few ago
+{count} minutes many ago
+{count} monthly listeners
+{count} selected
+{count} song
+{count} songs
+{count} tracks
+{count} week ago
+{count} weeks ago
+{count} weeks few ago
+{count} weeks many ago
+{done} of {total}
+{drive}:   ·   Checking…
+{drive}:   ·   Unavailable
+{drive}:  ·  {free} free
+{free} free of {total}
+{h} hr {m} min
+{larger} and {smaller} change it anywhere, {usual} goes back to 100%.
+{m} min
+{m} min {s} sec
+{m}m {s}s
+{name} can be played again
+{name} had these keys and has none now
+{name} will no longer be able to see your profile, follow you, or see your listening activity.
+{name} won't be played
+{name} zoom
+{name}’s activity is hidden.
+{name}’s activity will be shown in your feed when they’re sharing.
+{note} major
+{note} minor
+{n} bars
+{rate} Hz equalizer
+{s}s
+{time} left
+{what} in your library for “{q}”
+{what} in your library yet
+“{name}” was removed

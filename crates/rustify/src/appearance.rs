@@ -237,7 +237,6 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::{lookup, Language};
     use std::collections::HashSet;
 
     #[test]
@@ -246,13 +245,8 @@ mod tests {
             let mut keys = HashSet::new();
             for s in settings_of(skin) {
                 assert!(keys.insert(s.key) && s.key.chars().all(|c| c.is_ascii_lowercase() || c == '-'), "{theme}: {}", s.key);
-                let mut words = vec![s.label];
-                words.extend(Some(s.note).filter(|n| !n.is_empty()));
                 match s.kind {
                     Kind::Slider { least, most, usual, .. } => assert!(least <= usual && usual <= most, "{theme}: {}", s.key),
-                }
-                for (word, language) in words.iter().flat_map(|w| Language::ALL.into_iter().skip(1).map(move |l| (w, l))) {
-                    assert!(lookup(language, word).is_some(), "{theme}: {word:?} has no translation, {language:?}")
                 }
             }
         }

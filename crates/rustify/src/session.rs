@@ -335,11 +335,6 @@ impl Desk {
             },
             None => Extras::default(),
         };
-        let language_first = extra.language.is_none();
-        if language_first {
-            extra.language = Some(crate::i18n::Language::detect());
-        }
-        crate::i18n::set(extra.language.unwrap_or_default());
         themes::convert(&mut extra);
         let discord_migrated = extra.migrate_discord_default();
         let search_history_migrated = !extra.search_history_v2;
@@ -474,7 +469,7 @@ impl Desk {
             lab: Default::default(),
         };
         d.v.connect = d.connect.snapshot();
-        if language_first || discord_migrated || new_id || search_history_migrated {
+        if discord_migrated || new_id || search_history_migrated {
             d.save();
         }
         if !cfg!(test) {

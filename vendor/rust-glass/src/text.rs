@@ -7,8 +7,9 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use cosmic_text::{
-    Align as CtAlign, Attrs, Buffer, CacheKey, CacheKeyFlags, Fallback, Family, FontSystem, Metrics,
-    PlatformFallback, Shaping, SwashCache, SwashContent, Weight as CtWeight, Wrap, fontdb,
+    Align as CtAlign, Attrs, Buffer, CacheKey, CacheKeyFlags, Fallback, Family, FeatureTag, FontFeatures,
+    FontSystem, Metrics, PlatformFallback, Shaping, SwashCache, SwashContent, Weight as CtWeight, Wrap,
+    fontdb,
 };
 use unicode_script::{Script, UnicodeScript};
 
@@ -340,12 +341,19 @@ impl TextLayout {
         let Some(line) = self.lines.iter().find(|l| p.y < l.top + l.height).or(self.lines.last()) else {
             return 0;
         };
-        let distance = |c: &Cell| (c.left - p.x).max(p.x - c.right).max(0.0);
-        let Some(c) = line.cells.iter().min_by(|a, b| distance(a).total_cmp(&distance(b))) else {
-            return line.start;
-        };
-        let (before, after) = c.edges();
-        if (before - p.x).abs() <= (after - p.x).abs() { c.start } else { c.end }
+        // Cells can overlap where a pair of letters is drawn closer together. The caret that
+        // matches this point is the nearest edge of a cell, not the cell that contains it.
+        let mut nearest = (f32::MAX, line.start);
+        for c in &line.cells {
+            let (before, after) = c.edges();
+            for (x, at) in [(before, c.start), (after, c.end)] {
+                let distance = (x - p.x).abs();
+                if distance < nearest.0 {
+                    nearest = (distance, at);
+                }
+            }
+        }
+        nearest.1
     }
 }
 
@@ -713,7 +721,15 @@ impl TextEngine {
             Weight::Black => 700,
             w => w.value(),
         };
-        let mut attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(weight));
+        // Ligatures join two letters into one cell, and then no caret fits between them.
+        let mut features = FontFeatures::new();
+        for tag in [FeatureTag::STANDARD_LIGATURES, FeatureTag::CONTEXTUAL_LIGATURES, FeatureTag::DISCRETIONARY_LIGATURES] {
+            features.disable(tag);
+        }
+        let mut attrs = Attrs::new()
+            .family(Family::Name(&family))
+            .weight(CtWeight(weight))
+            .font_features(features);
         if display && st.weight == Weight::Black && !self.all_weights {
             // Spotify's large display headings use tighter tracking.
             attrs = attrs.letter_spacing(-0.04);
@@ -854,7 +870,7 @@ impl TextEngine {
         }
     }
 
-    /// The font of every glyph of `l`, to check that text looks right in all languages.
+    /// The font of every glyph of `l`, to check that every letter has its font.
     #[cfg(feature = "marks")]
     pub fn faces(&mut self, l: &TextLayout) -> Vec<Face> {
         let px = l.font_size * self.ppp;

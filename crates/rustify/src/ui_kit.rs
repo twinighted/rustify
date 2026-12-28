@@ -115,24 +115,13 @@ impl Look {
         }
     }
 }
-/// Adds the typefaces that come with the app. [`fonts`] takes them by name.
+/// Adds Fredoka One, the typeface that comes with the app. [`fonts`] gives it to the text engine.
 pub fn load_fonts(ctx: &mut Context) {
-    for font in [
-        include_bytes!("../../../assets/fonts/SpotifyMixUI-Regular.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUI-Bold.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Bold.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").as_slice(),
-    ] {
-        ctx.text.add_font(font.to_vec())
-    }
+    ctx.text.add_font(include_bytes!("../../../assets/fonts/FredokaOne-Regular.ttf").to_vec())
 }
-/// The typefaces of the app.
+/// The typeface of the app. It has one weight, so every weight uses that face.
 pub fn fonts(ctx: &mut Context, _skin: Skin) {
-    ctx.text.set_families("Spotify Mix UI", "Spotify Mix UI Title", "Spotify Mix UI Cyrillic", "Spotify Mix UI Title Cyrillic")
+    ctx.text.set_family("Fredoka One", false)
 }
 pub fn glow(ctx: &mut Context) -> ImageId {
     let mut pixels = Vec::with_capacity(256 * 256 * 4);
@@ -264,12 +253,12 @@ pub fn text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) 
 pub fn center(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     draw_text(ui, a, s, size, weight, themed_text_color(c), true)
 }
-/// [`center`] for words of the interface, a little smaller where a translation is too long.
+/// [`center`] for words of the interface, a little smaller where the text is too long.
 pub fn center_snug(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     let size = snug(ui, s, TextStyle::new(size).weight(weight), a.width()).size;
     center(ui, a, s, size, weight, c)
 }
-/// [`text`] for words of the interface, a little smaller where a translation is too long.
+/// [`text`] for words of the interface, a little smaller where the text is too long.
 pub fn text_snug(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     let size = snug(ui, s, TextStyle::new(size).weight(weight), a.width()).size;
     text(ui, a, s, size, weight, c)
@@ -373,7 +362,7 @@ pub fn artist_links(
     targets: &mut Vec<(Rect, ArtistRef)>,
 ) -> Option<ArtistHit> {
     if artists.is_empty() {
-        text(ui, a, i18n::label(fallback), size, weight, base);
+        text(ui, a, fallback, size, weight, base);
         return None;
     }
     let base = themed_text_color(base);
@@ -955,8 +944,7 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
     }
     r.clicked()
 }
-/// Width of a button that says `s`, with `pad` for its ends and icon. Translations are often
-/// longer than the English text, so `least` is only what the button takes at the minimum.
+/// Width of a button that says `s`, with `pad` for its ends and icon, and at least `least`.
 pub fn button_width(ui: &mut Ui, s: &str, size: f32, pad: f32, least: f32) -> f32 {
     (ui.ctx.measure(s, size, Weight::Semibold).x + pad).max(least)
 }
@@ -1022,7 +1010,7 @@ fn plain(gel: &PressEffect) -> (Color, Color) {
     let hover = |c: Color| theme.button_hover_bg.map_or(c.lerp(Color::white(c.a), 0.12 * lit), |to| c.lerp(to, lit.min(1.)));
     (hover(top), hover(theme.button_bg_bottom.unwrap_or(top)))
 }
-/// `style`, or a little smaller where `s` is too long for `w`. Translations often are.
+/// `style`, or a little smaller where `s` is too long for `w`.
 pub fn snug(ui: &mut Ui, s: &str, style: TextStyle, w: f32) -> TextStyle {
     let whole = ui.layout_text(s, &style).size.x;
     if whole <= w + 0.05 { style } else { TextStyle { size: (style.size * w / whole * 0.995).max(style.size * 0.84), ..style } }

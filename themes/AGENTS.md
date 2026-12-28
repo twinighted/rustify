@@ -105,7 +105,7 @@ let haze = self.extra.theme_number("haze") / 100.;
   like `Desk::theme_settings` in `appearance.rs`.
 - Corners and sizes come below the list without any work, and below them is what holds for every theme: the
   size of the interface, the covers and the performance. Do not repeat those.
-- Label, note and choices need a translation in every language. A test tells which one is missing.
+- Label, note and choices are English text, like the rest of the app.
 - A few good settings are better than one for everything. What is usual has to look right by itself.
 
 ### What a theme has to do
@@ -117,7 +117,7 @@ let haze = self.extra.theme_number("haze") / 100.;
 3. **Color themes go on working.** Take colors from `css::active()`, `accent_color()`,
    `text_color()` and `muted_color()`, never as fixed numbers in a page.
 4. Text is easy to read, at least 4.5:1, and everything works at the smallest size of the window, with the
-   keyboard and in every language. New text needs a translation in every language.
+   keyboard.
 5. It draws only when something changes, like the rest of the app.
 6. No logos, fonts or pictures that you may not pass on.
 

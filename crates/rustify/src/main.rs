@@ -618,7 +618,6 @@ impl App for Rustify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
-        ctx.text.set_locale(i18n::current().glyphs());
         if self.display_changed(ctx.time) {
             ctx.request_repaint()
         }
@@ -828,7 +827,7 @@ fn larger_monitors_get_a_larger_interface() {
 
 fn main() {
     native::tune_allocator();
-    let _ = i18n::init_for_launch();
+    i18n::init();
     if let Err(error) = run_app() {
         report_startup_error(&error);
     }

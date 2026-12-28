@@ -193,7 +193,7 @@ impl Desk {
         };
         let l = clamp(ui, title, 13.5, Weight::Bold, w, 1);
         ui.painter().text(vec2(x, cy - l.size.y * 0.5), &l, WHITE);
-        let artists = i18n::label(&song.artist_names);
+        let artists = song.artist_names.as_str();
         if !artists.is_empty() && w - l.size.x > 16. {
             text(
                 ui,

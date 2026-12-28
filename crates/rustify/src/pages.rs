@@ -146,9 +146,6 @@ pub fn day(stamp: &str, year: bool) -> String {
     if !(1..=12).contains(&m) || d == 0 {
         return String::new();
     }
-    if i18n::current() != Language::English {
-        return i18n::format_date(year.then_some(y), m, d);
-    }
     let month = MONTHS[m - 1];
     if year { format!("{month} {d}, {y}") } else { format!("{month} {d}") }
 }
@@ -1363,7 +1360,7 @@ impl Desk {
     /// The page of a genre, with its sections in the order of Spotify.
     fn genre_page(&mut self, ui: &mut Ui, g: &GenrePage) {
         ui.spacing = 0.;
-        page_title(ui, if g.title.is_empty() { tr("Browse") } else { i18n::label(&g.title) });
+        page_title(ui, if g.title.is_empty() { tr("Browse") } else { &g.title });
         if !g.subtitle.is_empty() {
             let a = row(ui, 22.);
             text(ui, a, &g.subtitle, 13., Weight::Regular, MUTED)
@@ -1378,12 +1375,12 @@ impl Desk {
         }
         for (n, s) in g.sections.iter().enumerate() {
             if s.related {
-                let widths: Vec<f32> = s.tiles.iter().map(|t| ui.ctx.measure(i18n::label(&t.title), 13.5, Weight::Semibold).x + 28.).collect();
+                let widths: Vec<f32> = s.tiles.iter().map(|t| ui.ctx.measure(&t.title, 13.5, Weight::Semibold).x + 28.).collect();
                 let at = flow(&widths, 8., ui.available_width());
                 ui.space(12.);
                 let a = row(ui, 32. + 40. * at.last().map_or(0, |p| p.1) as f32);
                 for (i, t) in s.tiles.iter().enumerate() {
-                    if chip(ui, ("related", n, i), sub(a, at[i].0, at[i].1 as f32 * 40., widths[i], 32.), i18n::label(&t.title), 13.5, false) {
+                    if chip(ui, ("related", n, i), sub(a, at[i].0, at[i].1 as f32 * 40., widths[i], 32.), &t.title, 13.5, false) {
                         self.open_genre(&t.uri, &t.title)
                     }
                 }
@@ -1439,7 +1436,7 @@ impl Desk {
         let cols = (ui.available_width() / 236.).floor().max(2.) as usize;
         for (i, b) in cells(ui, cards.len(), cols, vec2(12., 12.), 96.) {
             let c = &cards[i];
-            let title = i18n::label(&c.title);
+            let title = c.title.as_str();
             let (r, h) = hit(ui, (&c.uri, &c.title), b, title);
             let col = Color::hex(c.color);
             ui.painter().gradient(b, 8., col.lerp(WHITE, 0.10 * h), col, vec2(0.6, 1.));

@@ -502,7 +502,7 @@ impl Desk {
         let natural = |ui: &mut Ui, t: &Track| {
             let title = ui.ctx.measure(name(t), size, Weight::Semibold).x;
             let artists = if t.artists.is_empty() {
-                ui.ctx.measure(i18n::label(&t.artist_names), by_size, Weight::Regular).x
+                ui.ctx.measure(&t.artist_names, by_size, Weight::Regular).x
             } else {
                 let sep = ui.ctx.measure(", ", by_size, Weight::Regular).x;
                 t.artists.iter().map(|ar| ui.ctx.measure(&ar.name, by_size, Weight::Regular).x).sum::<f32>()
@@ -546,7 +546,7 @@ impl Desk {
                 } else {
                     low
                 };
-                text(ui, low.translate(by), i18n::label(&s.artist_names), size * 0.87, Weight::Regular, MUTED);
+                text(ui, low.translate(by), &s.artist_names, size * 0.87, Weight::Regular, MUTED);
             }
             if let Some(fr) = format_rect {
                 let format_color = |lossless: bool| if lossless { crate::ui_kit::SPOTIFY_GREEN } else { MUTED };

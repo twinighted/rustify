@@ -505,7 +505,7 @@ impl Widget for TextEdit<'_> {
         }
         let mut hint = ui.layout_text(self.hint, &st);
         if !multi && hint.size.x > inner.width() {
-            // A little smaller where a translation is too long.
+            // A little smaller where the hint is too long.
             let mut small = st;
             small.size = (st.size * inner.width() / hint.size.x * 0.995).max(st.size * 0.84);
             hint = ui.layout_text(self.hint, &small);

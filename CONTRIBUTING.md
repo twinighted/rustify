@@ -24,9 +24,9 @@ request.
 | `themes` | Color themes of the gallery and the guides for themes, see its [README](themes/README.md) |
 
 Please add a test for a bug you fix, and keep tokens, account names, and device
-IDs out of issues and logs. New text in the app needs a translation in every
-file of `crates/rustify/src/i18n`. If your own language is missing, copy a pair
-of these files and add it in `i18n/mod.rs`.
+IDs out of issues and logs. The interface is in English, and the English strings
+in the code are its keys. What follows `|` in a key tells apart two uses of one
+text and is not shown.
 
 On Linux, `scripts/ui-lab.sh walk` clicks through the interface on made-up data
 and saves pictures of it, and `scripts/ui-lab.sh run` opens it in a window.

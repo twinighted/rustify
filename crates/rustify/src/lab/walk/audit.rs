@@ -1,31 +1,32 @@
-//! Looks at every page, panel and menu in every language for text that lies on something else, leaves its
-//! button or is cut. It reads the list of what was painted, so it finds what nobody would see in some
+//! Looks at every page, panel and menu for text that lies on something else, leaves its button or
+//! is cut. It reads the list of what was painted, so it finds what nobody would see in some
 //! thousands of pictures. Of every finding there is one picture and a line in `audit.txt`.
 //!
-//! `AUDIT` picks parts of the walk by name, and `AUDIT_LANGUAGES` some languages.
+//! `AUDIT` picks parts of the walk by name.
 use super::*;
 use menus::Menu;
 use rust_glass::paint::{Mark, Painted};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-/// The texts of the interface in one language, to tell them from names of songs.
+/// The texts of the interface, to tell them from names of songs. `audit-words.txt` holds the English
+/// strings for the audit; the app does not load it.
 struct Words {
     exact: HashMap<String, &'static str>,
     /// Texts with something to fill in, cut there.
     patterns: Vec<(Vec<String>, &'static str)>,
 }
 impl Words {
-    fn of(language: i18n::Language) -> Self {
+    fn of() -> Self {
         let mut all = Self { exact: HashMap::new(), patterns: Vec::new() };
-        for (key, text) in i18n::texts(language) {
+        for text in include_str!("audit-words.txt").lines() {
             if text.contains('{') {
                 let parts: Vec<String> = text.split('{').enumerate().map(|(n, s)| if n == 0 { s } else { s.split_once('}').map_or("", |p| p.1) }.to_owned()).collect();
-                if parts.iter().flat_map(|p| p.chars()).filter(|c| c.is_alphabetic()).count() >= if language.glyphs() == "en-US" { 4 } else { 1 } {
-                    all.patterns.push((parts, key))
+                if parts.iter().flat_map(|p| p.chars()).filter(|c| c.is_alphabetic()).count() >= 4 {
+                    all.patterns.push((parts, text))
                 }
             } else {
-                all.exact.entry(text.to_owned()).or_insert(key);
+                all.exact.entry(text.to_owned()).or_insert(text);
             }
         }
         all
@@ -54,7 +55,7 @@ impl Words {
 
 struct Fault {
     kind: &'static str,
-    /// The same in every language.
+    /// The same key at every place.
     key: String,
     seen: String,
     at: Rect,
@@ -158,64 +159,45 @@ fn faults(ctx: &Context, words: &Words, over: &[Rect]) -> Vec<Fault> {
 
 struct Audit {
     tag: String,
-    languages: Vec<(i18n::Language, Words)>,
+    words: Words,
     only: Option<Vec<String>>,
-    /// Kind and key, with where it was seen in which languages.
-    found: BTreeMap<(&'static str, String), (BTreeSet<String>, BTreeSet<String>, String, String)>,
+    /// Kind and key, with where it was seen.
+    found: BTreeMap<(&'static str, String), (BTreeSet<String>, String, String)>,
     places: usize,
 }
 impl Audit {
     fn new() -> Self {
-        let some = std::env::var("AUDIT_LANGUAGES").ok();
-        let languages = i18n::Language::ALL.into_iter().filter(|l| *l == i18n::Language::English || some.as_ref().is_none_or(|s| s.split(',').any(|s| s == format!("{l:?}")))).map(|l| (l, Words::of(l))).collect();
         let only = std::env::var("AUDIT").ok().map(|s| s.split(',').map(str::to_owned).collect());
-        Self { tag: String::new(), languages, only, found: BTreeMap::new(), places: 0 }
+        Self { tag: String::new(), words: Words::of(), only, found: BTreeMap::new(), places: 0 }
     }
     fn wants(&self, part: &str) -> bool {
         self.only.as_ref().is_none_or(|o| o.iter().any(|s| s == part))
     }
-    /// The place that is open now, in all languages one after another.
+    /// The place that is open now.
     fn look(&mut self, w: &mut Walk, place: &str) {
         self.places += 1;
-        let mut usual = HashSet::new();
-        for (language, words) in &self.languages {
-            i18n::set(*language);
-            w.desk().extra.language = Some(*language);
-            // Long steps: only where everything comes to rest counts.
-            (0..9).for_each(|_| w.host.step(&mut w.app, 0.1, &[]));
-            let mut all = faults(&w.host.ctx, words, &w.desk_ref().v.floating);
-            // What a menu covers cannot be told from it here.
-            all.retain(|f| f.kind != "control on control" || !place.starts_with("menu") && !place.starts_with("open"));
-            let english = *language == i18n::Language::English;
-            if matches!(language, i18n::Language::Russian | i18n::Language::German) {
-                w.save(&format!("au-{}-{place}-{language:?}", self.tag));
-            }
-            for f in all {
-                if english {
-                    usual.insert((f.kind, f.key.clone()));
-                } else if usual.contains(&(f.kind, f.key.clone())) {
-                    continue;
-                }
-                let new = !self.found.contains_key(&(f.kind, f.key.clone()));
-                let picture = format!("fault-{:04}", self.found.len());
-                let line = self.found.entry((f.kind, f.key.clone())).or_insert_with(|| (BTreeSet::new(), BTreeSet::new(), f.seen.clone(), picture.clone()));
-                line.0.insert(format!("{}/{place}", self.tag));
-                line.1.insert(format!("{language:?}"));
-                if new {
-                    crop(w, &picture, f.at)
-                }
+        // Long steps: only where everything comes to rest counts.
+        (0..9).for_each(|_| w.host.step(&mut w.app, 0.1, &[]));
+        let mut all = faults(&w.host.ctx, &self.words, &w.desk_ref().v.floating);
+        // What a menu covers cannot be told from it here.
+        all.retain(|f| f.kind != "control on control" || !place.starts_with("menu") && !place.starts_with("open"));
+        for f in all {
+            let new = !self.found.contains_key(&(f.kind, f.key.clone()));
+            let picture = format!("fault-{:04}", self.found.len());
+            let line = self.found.entry((f.kind, f.key.clone())).or_insert_with(|| (BTreeSet::new(), f.seen.clone(), picture.clone()));
+            line.0.insert(format!("{}/{place}", self.tag));
+            if new {
+                crop(w, &picture, f.at)
             }
         }
-        i18n::set(i18n::Language::English);
-        w.desk().extra.language = Some(i18n::Language::English);
         w.host.settle(&mut w.app, 1.2);
         self.write(w);
     }
     fn write(&self, w: &Walk) {
-        let mut text = format!("{} places in {} languages\n", self.places, self.languages.len());
-        for ((kind, key), (places, languages, seen, picture)) in &self.found {
+        let mut text = format!("{} places\n", self.places);
+        for ((kind, key), (places, seen, picture)) in &self.found {
             let few = |s: &BTreeSet<String>, n: usize| s.iter().take(n).cloned().collect::<Vec<_>>().join(", ") + if s.len() > n { "…" } else { "" };
-            let _ = writeln!(text, "{picture}  {kind}  [{key}]  {seen:?}\n    {} languages: {}\n    {} places: {}", languages.len(), few(languages, 12), places.len(), few(places, 6));
+            let _ = writeln!(text, "{picture}  {kind}  [{key}]  {seen:?}\n    {} places: {}", places.len(), few(places, 6));
         }
         std::fs::write(w.out.join("audit.txt"), text).expect("a writable folder");
     }
@@ -243,7 +225,7 @@ fn crop(w: &Walk, name: &str, at: Rect) {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU, and half an hour"]
-async fn audit_of_all_languages() {
+async fn audit_of_the_interface() {
     let mut a = Audit::new();
     for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
         if a.only.as_ref().is_some_and(|o| o.iter().any(|s| s == "spotify")) && !a.wants("spotify") || a.only.as_ref().is_some_and(|o| o.iter().any(|s| ["small", "normal"].contains(&s.as_str())) && !a.wants(tag)) {
@@ -252,7 +234,6 @@ async fn audit_of_all_languages() {
         a.tag = format!("spotify-{tag}");
         audit(&mut a, size).await;
     }
-    i18n::set(i18n::Language::English);
     println!("{} findings in {} places", a.found.len(), a.places);
 }
 
@@ -307,7 +288,7 @@ async fn audit(a: &mut Audit, size: (u32, u32)) {
         a.look(&mut w, "equalizer-pro");
         w.desk().extra.eq_pro = false;
         // Lists that drop down are named after what is chosen in them.
-        for chosen in ["English", "Automatic", "Flat", "None", "Auto"] {
+        for chosen in ["Automatic", "Flat", "None", "Auto"] {
             w.scroll_up().await;
             w.scroll_to(chosen, 260.).await;
             let list = w.top(chosen);
@@ -470,8 +451,8 @@ async fn screens_of(a: &mut Audit, w: &mut Walk, name: &str, screens: usize) {
     }
 }
 
-/// Which fonts draw the interface in every language: whether a letter is missing, a word has letters of
-/// two fonts, bold text is not bold, or letters are taller than their line.
+/// Which fonts draw the interface: whether a letter is missing, a word has letters of two fonts,
+/// bold text is not bold, or letters are taller than their line.
 #[test]
 #[ignore = "depends on the fonts of the system"]
 fn audit_of_the_fonts() {
@@ -480,10 +461,8 @@ fn audit_of_the_fonts() {
     load_fonts(&mut ctx);
     fonts(&mut ctx, Skin::Spotify);
     let mut text = String::new();
-    for language in i18n::Language::ALL {
-        ctx.text.set_locale(language.glyphs());
-        let all: Vec<&str> = i18n::texts(language).into_iter().map(|t| t.1).collect();
-        let _ = writeln!(text, "{language:?}");
+    {
+        let all: Vec<&str> = include_str!("audit-words.txt").lines().collect();
         for (name, size, weight) in [("small", 12.5, Weight::Regular), ("text", 14., Weight::Medium), ("strong", 14., Weight::Semibold), ("section", 22., Weight::Bold), ("title", 30., Weight::Bold), ("huge", 60., Weight::Black)] {
             let style = TextStyle::new(size).weight(weight);
             let (mut fonts, mut missing, mut mixed) = (BTreeMap::<(String, u16), usize>::new(), BTreeSet::new(), BTreeSet::new());
@@ -554,30 +533,21 @@ fn weight_name(w: Weight) -> &'static str {
     }
 }
 
-/// Screens of their own, such as the sign-in: `draw` shows one in the language that is set by then.
-pub(crate) fn screen_in_all_languages(tag: &str, mut draw: impl FnMut() -> Headless) {
+/// Screens of their own, such as the sign-in, checked for text that lies on something else or leaves
+/// its button.
+pub(crate) fn screen_audit(tag: &str, mut draw: impl FnMut() -> Headless) {
     let out = PathBuf::from(std::env::var("LAB_OUT").unwrap_or("target/ui-lab/shots".into()));
-    let (mut text, mut usual) = (String::new(), HashSet::new());
-    for language in i18n::Language::ALL {
-        i18n::set(language);
-        let words = Words::of(language);
-        let host = draw();
-        let found = faults(&host.ctx, &words, &[]);
-        let known = matches!(language, i18n::Language::English | i18n::Language::Russian | i18n::Language::German);
-        for f in &found {
-            if language == i18n::Language::English {
-                usual.insert((f.kind, f.key.clone()));
-            } else if usual.contains(&(f.kind, f.key.clone())) {
-                continue;
-            }
-            let _ = writeln!(text, "{language:?}  {}  [{}]  {:?}", f.kind, f.key, f.seen);
-        }
-        if known || !found.is_empty() {
-            let size = host.ctx.screen.size() * host.ctx.pixels_per_point + Vec2::splat(0.5);
-            let image = image::RgbaImage::from_raw(size.x as u32, size.y as u32, host.pixels()).expect("a full frame");
-            image.save(out.join(format!("au-{tag}-{language:?}.png"))).expect("a writable folder");
-        }
+    let words = Words::of();
+    let host = draw();
+    let found = faults(&host.ctx, &words, &[]);
+    let mut text = String::new();
+    for f in &found {
+        let _ = writeln!(text, "{}  [{}]  {:?}", f.kind, f.key, f.seen);
     }
-    i18n::set(i18n::Language::English);
+    if !found.is_empty() {
+        let size = host.ctx.screen.size() * host.ctx.pixels_per_point + Vec2::splat(0.5);
+        let image = image::RgbaImage::from_raw(size.x as u32, size.y as u32, host.pixels()).expect("a full frame");
+        image.save(out.join(format!("au-{tag}.png"))).expect("a writable folder");
+    }
     std::fs::write(out.join(format!("audit-{tag}.txt")), text).expect("a writable folder");
 }

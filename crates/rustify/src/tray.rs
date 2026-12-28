@@ -90,10 +90,6 @@ pub fn init(window: std::sync::Arc<rust_glass::winit::window::Window>) {
     imp::init(window);
 }
 
-pub fn refresh_language() {
-    imp::refresh_language();
-}
-
 /// After [`crate::icons`] has another icon.
 pub fn refresh_icon() {
     #[cfg(any(windows, target_os = "linux"))]
@@ -118,7 +114,6 @@ mod imp {
         true
     }
     pub fn shutdown() {}
-    pub fn refresh_language() {}
 }
 
 #[cfg(target_os = "linux")]
@@ -552,10 +547,6 @@ mod imp {
         }
     }
 
-    pub fn refresh_language() {
-        refresh_menu();
-    }
-
     pub fn refresh_icon() {
         let Some(conn) = CONN.get() else { return };
         for signal in ["NewIcon", "NewToolTip"] {
@@ -803,26 +794,6 @@ mod imp {
             crate::i18n::tr("Show Rustify")
         };
         tray.visibility.setTitle(&NSString::from_str(label));
-    }
-
-    pub fn refresh_language() {
-        TRAY.with(|cell| {
-            if let Some(tray) = &*cell.borrow() {
-                sync_visibility(tray);
-                let play = if PLAYING.load(Ordering::Relaxed) {
-                    crate::i18n::tr("Pause")
-                } else {
-                    crate::i18n::tr("Play")
-                };
-                tray.play.setTitle(&NSString::from_str(play));
-                tray.next
-                    .setTitle(&NSString::from_str(crate::i18n::tr("Next track")));
-                tray.previous
-                    .setTitle(&NSString::from_str(crate::i18n::tr("Previous track")));
-                tray.quit
-                    .setTitle(&NSString::from_str(crate::i18n::tr("Quit Rustify")));
-            }
-        });
     }
 
     pub fn liked(_liked: Option<bool>) {}
@@ -1246,10 +1217,6 @@ mod imp {
             }
         }
         WINDOW.take();
-    }
-
-    pub fn refresh_language() {
-        thumbnail::refresh();
     }
 }
 

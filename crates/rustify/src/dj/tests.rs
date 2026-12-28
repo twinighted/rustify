@@ -293,7 +293,7 @@ mod frames {
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-    async fn talk_without_motion_and_in_other_languages() {
+    async fn talk_without_motion() {
         let mut s = Shot::new("still", Skin::Spotify, (520, 640), 1.).await;
         s.host.ctx.theme.reduce_motion = true;
         s.app.0.extra.reduce = true;
@@ -318,26 +318,22 @@ mod frames {
         s.frames(1);
         assert_eq!(s.host.ctx.get::<Spring>(Id::new("dj-chat").with("split")).value, 0.);
 
-        for language in i18n::Language::ALL {
-            let mut s = Shot::new(&format!("{language:?}"), Skin::Spotify, (440, 600), 1.).await;
-            i18n::set(language);
-            s.app.0.open_dj();
-            s.frames(90);
-            s.app.0.dj.more = true;
-            s.frames(90);
-            s.save("ideas");
-            s.app.0.dj.more = false;
-            s.frames(90);
-            s.save("hello");
-            let now = s.host.ctx.time;
-            s.app.0.dj.thread.ask(now, tr(SUGGESTIONS[0]), None, Some(false));
-            s.wait();
-            s.frames(200);
-            s.save("thinks");
-            s.answer(tr("Your set is ready."));
-            s.frames(90);
-            s.save("answer");
-        }
-        i18n::set(i18n::Language::English);
+        let mut s = Shot::new("en", Skin::Spotify, (440, 600), 1.).await;
+        s.app.0.open_dj();
+        s.frames(90);
+        s.app.0.dj.more = true;
+        s.frames(90);
+        s.save("ideas");
+        s.app.0.dj.more = false;
+        s.frames(90);
+        s.save("hello");
+        let now = s.host.ctx.time;
+        s.app.0.dj.thread.ask(now, tr(SUGGESTIONS[0]), None, Some(false));
+        s.wait();
+        s.frames(200);
+        s.save("thinks");
+        s.answer(tr("Your set is ready."));
+        s.frames(90);
+        s.save("answer");
     }
 }

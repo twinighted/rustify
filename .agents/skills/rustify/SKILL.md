@@ -1,6 +1,6 @@
 ---
 name: rustify
-description: Map of the Rustify code, how to build and test it, and the rules its UI, languages, settings and pull requests follow. Use before changing or reviewing anything in this repository. For a theme or a color theme read themes/AGENTS.md first.
+description: Map of the Rustify code, how to build and test it, and the rules its UI, text, settings and pull requests follow. Use before changing or reviewing anything in this repository. For a theme or a color theme read themes/AGENTS.md first.
 ---
 
 # Rustify
@@ -60,9 +60,9 @@ cargo build --release --locked -p rustify
 - **Spotify design.** The app has one design, in the style of Spotify. A change to the UI has to look right
   in a small window and with a color theme. Take colors from `accent_color()`, `text_color()` and
   `muted_color()`, and widgets from `ui_kit.rs`.
-- **Languages.** Text goes through `tr("...")` with the English text as the key, or `tf` with values. A new
-  key needs a translation in every language of `crates/rustify/src/i18n`, and a test compares them. What
-  follows `|` in a key tells two meanings apart and is not shown.
+- **Text.** The interface is in English. Text goes through `tr("...")` with the English text as the
+  key, `tf` with values, or `tn` with singular and plural forms. What follows `|` in a key tells two
+  meanings apart and is not shown. Fredoka One is the only bundled font, in `assets/fonts`.
 - **Settings.** A new field of `Extras` needs a default that keeps the behavior of older settings files. What only
   concerns the look of one theme is no field but a line in the `SETTINGS` of that theme, see `appearance.rs`.
 - **Motion.** Use `animate` and `animate_bool`, with an ID that stays the same. The app draws only when

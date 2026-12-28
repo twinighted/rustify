@@ -104,7 +104,7 @@ impl Desk {
                 text(
                     ui,
                     artist_row,
-                    i18n::label(&m.track.artist_names),
+                    &m.track.artist_names,
                     13.5,
                     Weight::Regular,
                     MUTED,

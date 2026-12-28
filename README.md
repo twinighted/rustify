@@ -186,7 +186,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - all songs equally loud, like in Spotify, with the levels Loud, Normal and Quiet;
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - One interface in the style of Spotify, with rounded panels and covers;
-- 39 languages, and the first start picks the one your system is in;
+- English interface with the Fredoka One typeface;
 - [Themes](#themes): the Spotify theme, a gallery of color themes made by people, and the settings of the theme in use;
 - Mix: songs of a playlist or an album blend into each other on the beat, with tempo, key and an editor for every transition;
 - Songs in another key or at another tempo, each without changing the other: press the BPM or the key on the player;
