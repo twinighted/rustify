@@ -76,6 +76,11 @@ pub enum Event {
     IgnoreChanged(String, bool, bool),
     PickedDownloadFolder(Option<String>),
     PickedCover(String, Option<String>),
+    /// The listening activity list, with the request number it answers.
+    Friends(
+        u64,
+        Result<Vec<rustify_core::friends::FriendActivity>, rustify_core::friends::FriendsError>,
+    ),
 }
 #[derive(Clone)]
 pub struct Jobs {
@@ -460,6 +465,19 @@ impl Jobs {
             if tx.send(mixer::Loaded::Grid(uri, grid)).is_ok() {
                 crate::tray::wake()
             }
+        });
+    }
+    /// Reads what friends are listening to, off the render loop.
+    pub fn friends(&self, request: u64, cache: Arc<rustify_core::friends::FriendsCache>) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let result = tokio::time::timeout(
+                Duration::from_secs(40),
+                rustify_core::friends::load(&j.api, &cache),
+            )
+            .await
+            .unwrap_or(Err(rustify_core::friends::FriendsError::Network));
+            j.send(Event::Friends(request, result));
         });
     }
     pub fn outputs(&self) {

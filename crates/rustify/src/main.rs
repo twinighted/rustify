@@ -15,6 +15,7 @@ mod devices;
 mod dj;
 mod equalizer;
 mod feed;
+mod friends;
 mod hotkeys;
 mod i18n;
 mod icons;
@@ -36,6 +37,7 @@ mod native;
 mod offline;
 mod pace;
 mod pages;
+mod picture;
 mod playback;
 mod proxy;
 mod session;
@@ -167,6 +169,13 @@ impl Rustify {
                 tray::Command::Toggle => {
                     if let Some(d) = self.desk.as_mut() {
                         d.toggle()
+                    }
+                }
+                tray::Command::ToggleLike => {
+                    if let Some(d) = self.desk.as_mut() {
+                        if let Some(t) = d.audio.now_playing.clone() {
+                            d.like(ctx, &t)
+                        }
                     }
                 }
                 tray::Command::Next => {
@@ -503,6 +512,7 @@ impl App for Rustify {
     fn minimized_update(&mut self) {
         self.poll_auth();
         self.sync_tray_visibility();
+        let window = self.window.clone();
         if let Some(d) = &mut self.desk {
             let a = d.player.snapshot();
             d.poll_remote_ab_minimized(&a);
@@ -517,6 +527,9 @@ impl App for Rustify {
             d.sleep_poll(None);
             d.sync_discord();
             d.sync_tray();
+            if let Some(w) = window.as_deref() {
+                d.sync_window_title(w)
+            }
             d.drop_pictures()
         }
     }
@@ -563,9 +576,16 @@ impl App for Rustify {
     }
     fn woken(&mut self, ctx: &mut Context, awake: bool) {
         self.pump_tray(ctx);
-        // A minimized or covered window gets no frames: every wake keeps the tray, the media
-        // controls, the player state and the next transition in step. None of it needs a frame.
-        // A window that is about to draw does this itself in its frame.
+        // A covered window gets no frames, and the next song still needs its transition.
+        if let Some(d) = self.desk.as_mut() {
+            d.transport_woken();
+            if let Some(w) = self.window.as_deref() {
+                d.sync_window_title(w)
+            }
+        }
+        // A minimized or covered window gets no frames: every wake keeps the auth state, tray
+        // visibility and sleep timer in step. A window that is about to draw does this itself in
+        // its frame.
         if !awake {
             self.minimized_update()
         }
@@ -608,6 +628,10 @@ impl App for Rustify {
         ctx.clear_color = ctx.clear_color.alpha(1.);
         if let Some(w) = self.window.as_deref() {
             icons::follow(w);
+        }
+        let window_active = self.window.as_ref().is_some_and(|w| w.has_focus());
+        if let Some(d) = self.desk.as_mut() {
+            d.friends.focused = window_active;
         }
         if let Some(d) = self.desk.as_mut() {
             d.tick(ctx);
@@ -716,12 +740,13 @@ fn run_app() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
-    let stored = std::fs::read(user_data::data_dir().join("interface.json"))
+    let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
-    css::set_colors(stored.as_ref().map_or_else(Default::default, |e| e.colors));
     icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
-    if let Some(e) = &stored {
+    if let Some(e) = &mut stored {
+        themes::convert(e);
+        css::set_colors(e.palette().copied().unwrap_or_default());
         themes::start(e)
     }
     let app = Rustify {
@@ -813,6 +838,8 @@ struct Desk {
     dj_access: Option<bool>,
     connect: connect::Receiver,
     media: Option<media::Media>,
+    /// What the window title last said, so it only changes when the song does.
+    window_title: String,
     hotkeys: Option<hotkeys::Hotkeys>,
     pace: pace::Pace,
     jobs: Jobs,
@@ -837,8 +864,10 @@ struct Desk {
     art: Art,
     mixer: mixer::Mixer,
     /// What the tray shows, so that a frame without a change asks the tray for nothing.
-    tray: Option<(bool, Option<(String, String)>)>,
+    tray: Option<(bool, Option<(String, String)>, Option<bool>)>,
+    friends: friends::FriendsState,
     themes: themes::Themes,
+    picture: picture::Picture,
     updater: updater::Updater,
     news: Option<updater::News>,
     v: View,

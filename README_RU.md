@@ -46,7 +46,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/don-toliver.png" alt="Страница исполнителя — Don Toliver">
+      <img src="docs/screenshots/artist.png" alt="Страница исполнителя — Juno Vale">
       <br>
       <sub><b>Страницы исполнителей</b> — популярные треки, альбомы, синглы, биография и значки верификации</sub>
     </td>
@@ -68,7 +68,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Установщик</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для Windows"></a>
       <br><br>
       <a href="#установка-в-windows">Как установить</a>
     </td>
@@ -77,7 +77,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon и Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">Первый запуск</a>
     </td>
@@ -86,20 +86,20 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify_0.2.1_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-x86_64.AppImage"><b>Другие дистрибутивы</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage"><b>Другие дистрибутивы</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.1">Rustify 0.2.1</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-windows-x86_64.exe">Портативная версия для Windows</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-macos-universal.zip">ZIP для macOS</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-linux-x86_64.tar.gz">tar.gz для Linux</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.2">Rustify 0.2.2</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64.exe">Портативная версия для Windows</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.zip">ZIP для macOS</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-linux-x86_64.tar.gz">tar.gz для Linux</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify_0.2.1_amd64.deb &&
-sudo apt install ./rustify_0.2.1_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb &&
+sudo apt install ./rustify_0.2.2_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.2.1-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.2.2-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.2.1-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.2.2-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · Права root не нужны
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -177,6 +177,7 @@ Rustify также подготовлен для публикации в Linux-�
 - эквалайзер Basic/Pro (6/12 полос), пресеты, автопредусиление, лимитер, анализатор спектра и эффекты: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - интерфейс в стиле Spotify, со скруглёнными панелями и обложками;
 - 39 языков, при первом запуске выбирается язык системы;
+- [темы](#темы): интерфейс в стиле Spotify, галерея цветовых тем от людей и настройки выбранной темы;
 - микс: песни плейлиста переходят друг в друга в такт, с темпом, тональностью и редактором каждого перехода;
 - Discord Rich Presence со встроенным приложением;
 - системные мультимедийные клавиши и управление с гарнитуры: SMTC в Windows, MPRIS2 в Linux, Now Playing в macOS;
@@ -186,6 +187,17 @@ Rustify также подготовлен для публикации в Linux-�
 - автообновления из GitHub Releases в панели в стиле iOS: **Update Now / Not Now**, прогресс загрузки/пауза и проверка контрольной суммы SHA-256;
 - единственный запущенный экземпляр: повторный запуск Rustify выводит открытое окно на передний план, а переустановка автоматически закрывает его;
 - Windows: установщик для текущего пользователя и портативный `.exe`; Linux: `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz`, Flatpak, Snap, AUR и NixOS/Nix flake; macOS: универсальные `.dmg` и `.zip`.
+
+## Темы
+
+**Themes** в боковой панели или палитра в верхней панели версии Spotify открывает галерею:
+
+- **Themes** — это целые образы интерфейса: где расположены элементы, как они нарисованы и как двигаются. Они написаны на Rust и входят в приложение. Spotify — тема приложения, со скруглёнными панелями и обложками. Нажатие на карточку открывает её страницу с картинками. У темы есть свои настройки на вкладке **Appearance**, например скругления и размеры, рядом с масштабом и производительностью.
+- **Color themes** меняют только цвета и работают с темой. Каждая тема хранит выбранные для неё цвета; одно нажатие включает их, а **Default** возвращает цвета темы.
+
+**New color theme** создаёт свою тему из текущих цветов. Их можно изменить на её странице, а **Suggest for everyone** предлагает тему в GitHub. Новая тема — это pull request с кодом на Rust, и она появляется у всех со следующей версией. **Copy guide for an AI** копирует инструкцию для ассистента по темам обоих типов. Подробнее — в [themes/README.md](themes/README.md).
+
+Rustify загружает галерею и её картинки из этого репозитория при открытии страницы. В её файлах только числа и цвета, они не могут выполнять код или что-либо загружать.
 
 ## Discord Rich Presence
 

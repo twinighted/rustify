@@ -87,7 +87,9 @@ impl Look {
         ctx.theme.focus_ring = true;
         // The app is drawn on flat surfaces only: the renderer needs no backdrop captures, blur,
         // refraction or shadows, and every wrapped widget uses a plain fill with a shader shape.
-        ctx.theme.flat = Some(Color::hex(0x282828));
+        // With a picture behind the window the panels show it through; otherwise the flat face
+        // is the solid color of panels. Both use no backdrop capture, blur or shadow.
+        ctx.theme.flat = (!css::see_through()).then_some(Color::hex(0x282828));
         ctx.theme.glass_tint = 0.;
         for m in [
             &mut ctx.theme.regular,
@@ -922,10 +924,16 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
         .unwrap_or_else(ink_color)
         .fade(op);
     let (top, bottom, fg) = if plain { (text_color(), text_color(), ink_color()) } else { (top, bottom, fg) };
+    // Over a picture the player shows only the sign, without a shadow or blur.
+    let bare = css::see_through() && plain;
+    let fg = if bare { text_color() } else { fg };
     let mut p = ui.painter();
-    p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
+    if !bare {
+        p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
+        picture::rim(&mut p, b, Corner::Capsule)
+    }
     if !loading {
-        let icon = a.width().min(a.height()) * 0.55 * gel.scale;
+        let icon = a.width().min(a.height()) * if bare { 0.8 } else { 0.55 } * gel.scale;
         for (i, k) in [(Icon::Pause, t), (Icon::Play, 1. - t)] {
             if k > 0.01 {
                 p.icon(
@@ -1296,13 +1304,19 @@ pub fn section_title(ui: &mut Ui, s: &str) {
 
 /// A small choice in a line of choices. The chosen one is filled.
 pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) -> bool {
+    chip_on(ui, key, a, s, size, on, None)
+}
+/// [`chip`] on a color of its own.
+pub fn chip_on(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool, ground: Option<Color>) -> bool {
     let (r, _) = hit(ui, key, a, s);
     let gel = PressEffect::update(ui.ctx, &r, ui.enabled as u8 as f32);
     let t = turned(ui, r.id.with("sel"), on);
     let corner = button_corner(gel.rect.height());
     let (theme, rest, below) = (css::active(), plain(&gel).0, plain(&gel).1);
     let mut p = ui.painter();
+    let rest = ground.map_or(rest, |c| c);
     p.gradient(gel.rect, corner, rest.lerp(text_color(), t), below.lerp(text_color(), t), vec2(0., 1.));
+    picture::rim(&mut p, gel.rect, corner);
     drop(p);
     let words = text_color().lerp(theme.button_active_color.unwrap_or_else(ink_color), t);
     button_words(ui, a.expand2(vec2(4., 0.)), &gel, s, None, size, Weight::Semibold, words);
@@ -1419,6 +1433,9 @@ pub fn choose(ui: &mut Ui, look: Choices, items: &[(Rect, &str)], size: f32, on:
             p.gradient(gel.rect, corner, rest.fade(op * free), below.fade(op * free), vec2(0., 1.));
             if let Some(line) = theme.button_border.filter(|c| c.a > 0. && !chips) {
                 p.stroke(gel.rect, corner, 1., line.fade(op * free))
+            }
+            if chips && free > 0.5 {
+                picture::rim(&mut p, gel.rect, corner)
             }
         }
     }

@@ -835,5 +835,13 @@
  "Theme settings, zoom and performance": "テーマの設定、ズーム、パフォーマンス",
  "Theme settings": "テーマの設定",
  "Reset theme settings": "テーマの設定をリセット",
- "Color from the cover": "アートワークの色"
+ "Color from the cover": "アートワークの色",
+ "Listening activity": "再生アクティビティ",
+ "Listening activity isn't available": "再生アクティビティは利用できません",
+ "Spotify didn't let this account read what friends are playing.": "Spotifyはこのアカウントに、友達が再生している内容の読み取りを許可しませんでした。",
+ "Couldn't load listening activity": "再生アクティビティを読み込めませんでした",
+ "Check your connection and try again.": "接続を確認して、もう一度お試しください。",
+ "No listening activity": "再生アクティビティはありません",
+ "What the people you follow play on Spotify shows here.": "フォローしている人がSpotifyで再生している内容がここに表示されます。",
+ "now": "たった今"
 }

@@ -1,5 +1,5 @@
 //! The panel on the right of the Spotify version: the song that plays, the queue with what was
-//! played before, and devices. The song can be on the sheet of the Apple Music version too.
+//! played before, listening activity, and devices.
 use super::*;
 use changes::Change;
 use menus::Menu;
@@ -178,7 +178,7 @@ impl Desk {
     }
     /// What is open next to the page: the song that plays, the queue, or devices.
     pub fn side_panel(&mut self, ui: &mut Ui) {
-        const PANES: [Pane; 4] = [Pane::Queue, Pane::Connect, Pane::AudioOutput, Pane::Details];
+        const PANES: [Pane; 5] = [Pane::Queue, Pane::Connect, Pane::AudioOutput, Pane::Details, Pane::Friends];
         let code = |p: Pane| PANES.iter().position(|x| *x == p).unwrap_or(3) as u8;
         let now = ui.ctx.time;
         if self.v.pane_seen != Some(self.v.pane) {
@@ -206,6 +206,10 @@ impl Desk {
         let a = ui.available();
         let head = sub(a, PAD, 0., a.width() - 2. * PAD, HEAD);
         let body = Rect { min: vec2(a.left(), a.top() + HEAD), max: a.max };
+        if pane == Pane::Friends {
+            self.friends_panel(ui, head, body);
+            return;
+        }
         if pane == Pane::Details {
             self.now_head(ui, a, head);
             ui.in_rect("now", body, |ui| self.now_playing_view(ui));
@@ -235,7 +239,7 @@ impl Desk {
             let (r, h) = hit(ui, ("queue-tab", i), a, label);
             let on = ui.ctx.animate_bool(r.id.with("on"), self.v.queue_tab == i as u8, Tuning::SNAP).clamp(0., 1.);
             text(ui, a.expand2(vec2(1., 0.)).translate(vec2(1., 0.)), label, SMALL, Weight::Bold, muted_color().lerp(text_color(), h.max(on)));
-            ui.painter().fill(rect(x, head.top() + 43., w, 1.8), 0.9, SPOTIFY_GREEN.fade(on));
+            ui.painter().fill(rect(x, head.top() + 43., w, 1.8), 0.9, if css::see_through() { accent_color() } else { SPOTIFY_GREEN }.fade(on));
             if r.clicked() {
                 self.pick_queue_tab(ui.ctx, i as u8)
             }

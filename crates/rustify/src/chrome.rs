@@ -1,11 +1,15 @@
 use super::*;
-use rust_glass::winit::window::ResizeDirection;
+use rust_glass::{geometry::lerp, winit::window::ResizeDirection};
+use std::cell::{Cell, RefCell};
 
 /// Height of the strip that moves the window, in points.
 const STRIP: f32 = 36.;
 /// Width kept free for the window controls at the right end of the strip.
 const CONTROLS: f32 = 105.;
 pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
+/// Size of a window button: as wide as in Windows 11, and as tall as the top line with the search, so that
+/// all of their signs are in one row, see [`set_line`].
+const BUTTON: Vec2 = vec2(46., 52.);
 
 #[cfg(any(windows, target_os = "macos"))]
 use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -54,6 +58,89 @@ pub fn show_minimized(w: &Window) {
 /// below learns it from here. On macOS the title bar does not.
 static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 
+#[cfg(test)]
+thread_local! {
+    /// Lets a Mac draw the window as it is on Windows and Linux.
+    pub static AS_ELSEWHERE: Cell<bool> = const { Cell::new(false) };
+}
+thread_local! {
+    /// How tall the first line of the Spotify version is.
+    static TALL: Cell<f32> = const { Cell::new(spotify::TOP) };
+}
+/// Tells how tall the line is that the Spotify version has at the top of the window now. The buttons are in
+/// the middle of it.
+pub fn set_line(tall: f32) {
+    TALL.set(tall)
+}
+/// Whether the window buttons are in one line with those of the page.
+fn in_line() -> bool {
+    css::spotify()
+}
+/// Whether Rustify draws the window buttons.
+pub fn own_frame() -> bool {
+    #[cfg(test)]
+    if AS_ELSEWHERE.get() {
+        return true;
+    }
+    OWN_FRAME
+}
+/// Where the window buttons are: in the upper right corner of the top line, equally wide at any zoom.
+/// Without a size where there are none, on macOS and on a `whole` screen.
+pub fn buttons(ctx: &Context, whole: bool) -> Rect {
+    let a = ctx.screen;
+    let zoom = ZOOM.load(std::sync::atomic::Ordering::Relaxed).max(1) as f32 / 100.;
+    let size = if own_frame() && !whole { vec2(3. * BUTTON.x / zoom, TALL.get()) } else { Vec2::ZERO };
+    rect(a.right() - size.x, a.top(), size.x, size.y)
+}
+
+/// The middle one of them.
+#[cfg(windows)]
+fn maximize_place(ctx: &Context) -> Rect {
+    let b = buttons(ctx, false);
+    rect(b.left() + b.width() / 3., b.top(), b.width() / 3., b.height())
+}
+
+/// What a point on the top line of the window is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    /// Moves the window.
+    Caption,
+    /// The button that fills the screen. Windows 11 shows its layouts next to it.
+    Maximize,
+    /// Takes the pointer itself.
+    Taken,
+}
+/// The first line of one of these versions: its buttons and those of the window, and what is left to move
+/// the window with. In points.
+struct Line {
+    /// The uppermost first, see [`Context::widgets_in`].
+    widgets: Vec<(Rect, Sense, Order)>,
+    buttons: Rect,
+    all: Rect,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pixels_per_point: f32,
+}
+impl Line {
+    fn of(ctx: &Context) -> Self {
+        let all = rect(ctx.screen.left(), ctx.screen.top(), ctx.screen.width(), TALL.get());
+        Self { widgets: ctx.widgets_in(all), buttons: buttons(ctx, false), all, pixels_per_point: ctx.pixels_per_point }
+    }
+    fn part(&self, p: Vec2) -> Part {
+        if self.buttons.contains(p) {
+            let n = ((p.x - self.buttons.left()) / self.buttons.width() * 3.) as u8;
+            return if n == 1 { Part::Maximize } else { Part::Taken };
+        }
+        // The shade behind a dialog does not count either.
+        let takes = |&(r, sense, _): &(Rect, Sense, Order)| sense != Sense::Hover && r.width() < self.all.width();
+        let taken = self.widgets.iter().find(|w| w.0.contains(p)).is_some_and(takes);
+        if self.all.contains(p) && !taken { Part::Caption } else { Part::Taken }
+    }
+}
+thread_local! {
+    /// That line as the last frame has drawn it, for the hit test of Windows, which comes between frames.
+    /// Nothing when the window buttons are not in line.
+    static LINE: RefCell<Option<Line>> = const { RefCell::new(None) };
+}
 
 /// How far a page stays below the top of the window. `own` is the room for the controls Rustify
 /// draws itself. macOS lays its title bar over the page instead, equally tall at any zoom.
@@ -143,7 +230,6 @@ pub fn follow_screen(w: &Window) {
 }
 #[cfg(not(target_os = "macos"))]
 pub fn follow_screen(_w: &Window) {}
-
 #[cfg(target_os = "macos")]
 fn ns_window(w: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
     let RawWindowHandle::AppKit(raw) = w.window_handle().ok()?.as_raw() else {
@@ -549,6 +635,15 @@ unsafe extern "system" fn test_frame(
                 } as isize);
             }
             // By the page itself: a window that fills the screen reaches beyond it.
+            let mut at = POINT { x: lp.0 as i16 as i32, y: (lp.0 >> 16) as i16 as i32 };
+            let _ = ScreenToClient(hwnd, &mut at);
+            let part = LINE.with_borrow(|l| l.as_ref().map(|l| l.part(vec2(at.x as f32, at.y as f32) / l.pixels_per_point)));
+            match part {
+                Some(Part::Caption) => return LRESULT(HTCAPTION as isize),
+                Some(Part::Maximize) => return LRESULT(HTMAXBUTTON as isize),
+                Some(Part::Taken) => return DefSubclassProc(hwnd, msg, wp, lp),
+                None => {}
+            }
             let zoom = ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.;
             if y < STRIP * zoom && x < w - CONTROLS * zoom {
                 return LRESULT(HTCAPTION as isize);
@@ -781,12 +876,67 @@ fn sign(ui: &mut Ui, kind: Action, m: Vec2, z: f32, square: f32, line: f32, c: C
         }
     }
 }
+/// The window buttons, which look like those of Windows 11. They are in one line with the search and the
+/// buttons of the page, and whatever that line has free moves the window. `active` is whether the window
+/// has the keyboard.
+pub fn strip_in_line(ctx: &mut Context, maximized: bool, native: bool, active: bool) -> Option<Action> {
+    /// Red below the pointer, as Windows has it.
+    const CLOSE: Color = Color::hex(0xc42b1c);
+    let (a, id) = (ctx.screen, Id::new("chrome-line"));
+    let line = Line::of(ctx);
+    let (place, tall) = (line.buttons, line.all.height());
+    let free = ctx.input.pointer.is_some_and(|p| line.part(p) == Part::Caption);
+    LINE.set(Some(line));
+    // Dialogs of a small window would lie on the buttons otherwise.
+    let layer = ctx.layer(id, Order::Toast);
+    let mut ui = Ui::new(ctx, layer, id, a);
+    let mut action = None;
+    if !native {
+        // Over what takes the pointer itself nothing moves the window.
+        let held = ui.make_id("caption");
+        let moves = free || ui.ctx.is_active(held);
+        if ui.ctx.get::<bool>(held.with("moves")) != moves {
+            ui.ctx.set(held.with("moves"), moves);
+            ui.ctx.request_repaint()
+        }
+        let bar = if moves { rect(a.left(), a.top(), place.left() - a.left(), tall) } else { Rect::default() };
+        action = frame(&mut ui, maximized, bar)
+    }
+    let square = ui.ctx.animate_bool(id.with("max"), maximized, Tuning::SNAP).clamp(0., 1.);
+    let unit = place.width() / (3. * BUTTON.x);
+    let ink = text_color().fade(if active { 1. } else { 0.4 });
+    let lit = text_color();
+    let largest = if maximized { tr("Restore window") } else { tr("Maximize window") };
+    for (n, (label, kind)) in [(tr("Minimize window"), Action::Minimize), (largest, Action::Maximize), (tr("Close window"), Action::Close)].into_iter().enumerate() {
+        let wide = place.width() / 3.;
+        let b = rect(place.left() + n as f32 * wide, place.top(), wide, place.height());
+        let (r, h) = hit(&mut ui, n, b, label);
+        let d = press(&mut ui, &r);
+        // Windows has no hand there.
+        if r.hovered {
+            ui.ctx.cursor = rust_glass::context::Cursor::Default
+        }
+        let (back, c) = if kind == Action::Close {
+            (CLOSE.fade(h * (1. - 0.1 * d)), ink.lerp(always_white(ui.ctx), h))
+        } else {
+            (lit.fade(lerp(0.075, 0.045, d) * h), ink.lerp(lit, h))
+        };
+        ui.painter().fill(b, 0., back);
+        sign(&mut ui, kind, b.center(), 5. * unit, square, unit, c);
+        if r.clicked() {
+            action = Some(kind)
+        }
+    }
+    action
+}
+
 /// The page has the place of the window controls to itself, as in full screen.
 pub fn no_controls() {
     #[cfg(windows)]
     {
         *MAXIMIZE.lock().unwrap_or_else(|e| e.into_inner()) = RECT::default();
     }
+    LINE.set(None)
 }
 
 /// Draws the window controls and carries out what they ask for.
@@ -809,12 +959,17 @@ pub fn controls(ctx: &mut Context, w: &Window) {
     }
     #[cfg(windows)]
     {
-        let (b, k) = (button(ctx.screen, 1), ctx.pixels_per_point);
+        let (b, k) = (if in_line() { maximize_place(ctx) } else { button(ctx.screen, 1) }, ctx.pixels_per_point);
         let px = |v: f32| (v * k).round() as i32;
         *MAXIMIZE.lock().unwrap_or_else(|e| e.into_inner()) =
             RECT { left: px(b.left()), top: px(b.top()), right: px(b.right()), bottom: px(b.bottom()) };
     }
-    let action = strip(ctx, w.is_maximized(), cfg!(windows));
+    let action = if in_line() {
+        strip_in_line(ctx, w.is_maximized(), cfg!(windows), w.has_focus())
+    } else {
+        LINE.set(None);
+        strip(ctx, w.is_maximized(), cfg!(windows))
+    };
     let Some(action) = action else {
         return;
     };
@@ -952,6 +1107,39 @@ mod tests {
     }
 
     #[test]
+    fn spotify_line_moves_the_window_where_it_is_free() {
+        AS_ELSEWHERE.set(true);
+        let mut c = Context::new();
+        for time in [0., 1.] {
+            c.begin_frame(vec2(800., 600.), 1., time, &[]);
+            let layer = c.layer(Id::new("top-bar"), Order::Content);
+            let home = rect(300., 8., 48., 48.);
+            c.interact(Id::new("home"), home, home, layer, Sense::Click);
+            strip_in_line(&mut c, false, false, true);
+            c.end_frame();
+        }
+        let part = |x, y| LINE.with_borrow(|l| l.as_ref().map(|l| l.part(vec2(x, y))));
+        for (x, y, want) in [
+            (200., 20., Part::Caption),
+            (200., 60., Part::Caption),
+            (320., 30., Part::Taken),
+            (200., 66., Part::Taken),
+            (670., 60., Part::Taken),
+            (731., 60., Part::Maximize),
+            (780., 20., Part::Taken),
+        ] {
+            assert_eq!(part(x, y), Some(want), "{x} {y}");
+        }
+        // The big player has its own buttons right below them.
+        set_line(34.);
+        c.begin_frame(vec2(800., 600.), 1., 2., &[]);
+        assert_eq!(buttons(&c, false).height(), 34.);
+        c.end_frame();
+        set_line(spotify::TOP);
+        AS_ELSEWHERE.set(false);
+    }
+
+    #[test]
     fn a_widget_over_the_strip_wins() {
         let mut c = Context::new();
         for (t, ev) in [
@@ -1056,7 +1244,8 @@ mod tests {
             controls(&mut ctx, &w);
             ctx.end_frame();
             let hit = |n: usize| unsafe {
-                let c = button(ctx.screen, n).center() * scale;
+                let b = buttons(&ctx, false);
+                let c = vec2(b.left() + b.width() * (n as f32 + 0.5) / 3., b.center().y) * scale;
                 let mut p = POINT { x: c.x as i32, y: c.y as i32 };
                 assert!(ClientToScreen(hwnd, &mut p).as_bool());
                 let at = LPARAM((p.y << 16 | p.x & 0xffff) as isize);

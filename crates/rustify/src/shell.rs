@@ -210,6 +210,7 @@ impl Desk {
         self.apply_look(ctx);
         let all = ctx.screen;
         ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+        self.theme_picture(ctx);
         self.spotify_layout(ctx);
         self.overlays(ctx, show_news);
         #[cfg(feature = "lab")]
@@ -218,7 +219,7 @@ impl Desk {
     /// Folds the library where the window has no room for it. `most` is what it may take while no
     /// side panel is open, and `side` what an open one takes away from that. Returns its edge,
     /// unless that is stuck, and the room there is for it.
-    pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side: Option<f32>) -> (Option<Response>, f32) {
+    pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side: Option<f32>, covered: bool) -> (Option<Response>, f32) {
         let (room, side_open) = (most - side.unwrap_or(0.), side.is_some());
         // Zoom leaves the smallest window a hair short of its size.
         let fits = room > SHELF_MIN - 0.5;
@@ -226,7 +227,7 @@ impl Desk {
         // What is opened by hand in a narrow window folds again with the next wide one.
         self.v.library_narrow = ctx.screen.width() < if side_open { NARROW_WITH_PANE } else { NARROW };
         self.v.library_open &= self.v.library_narrow;
-        let edge = (fits && !self.v.fullscreen).then(|| self.pull_library(ctx, room));
+        let edge = (fits && !self.v.fullscreen && !covered).then(|| self.pull_library(ctx, room));
         self.v.rail = !fits || if self.v.library_narrow { !self.v.library_open } else { self.extra.compact };
         (edge, room)
     }

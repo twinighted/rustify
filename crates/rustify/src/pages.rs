@@ -1145,7 +1145,7 @@ impl Desk {
                 let mut at = 0.;
                 for (n, (c, w)) in self.v.moods.chips.iter().zip(&widths).enumerate() {
                     let b = sub(area, at, 0., *w, HIGH);
-                    if b.intersects(&ui.clip) && chip(ui, ("mood", n), b, &c.title, 13.5, self.v.moods.on.as_ref() == Some(&c.query)) {
+                    if b.intersects(&ui.clip) && chip_on(ui, ("mood", n), b, &c.title, 13.5, self.v.moods.on.as_ref() == Some(&c.query), css::active().tag_bg) {
                         pressed = Some(c.query.clone())
                     }
                     at += w + GAP

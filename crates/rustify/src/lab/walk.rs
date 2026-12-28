@@ -24,6 +24,9 @@ impl App for Demo {
         self.0.pump_hotkeys(ctx);
         self.0.tick(ctx);
         self.0.shell(ctx, self.1);
+        if chrome::AS_ELSEWHERE.get() {
+            chrome::strip_in_line(ctx, false, false, true);
+        }
         self.0.copy_debug_info(ctx, None, info);
         self.0.share(ctx, None);
     }
@@ -768,6 +771,45 @@ async fn moods_turn_the_songs() {
     w.frames(2);
     assert!(w.desk().v.list_old.is_none());
     w.desk().extra.reduce = false;
+}
+/// The Spotify look has the window buttons in the line with the search, and nothing lies below them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn spotify_window_buttons() {
+    chrome::AS_ELSEWHERE.set(true);
+    for (size, tag) in [(WIDE, "wide"), ((1440, 844), "usual"), (NORMAL, "normal"), ((1000, 640), "medium"), (SMALL, "small")] {
+        let mut w = Walk::playing(size).await;
+        w.wait().await;
+        let line = |w: &Walk, what: &str| {
+            let all = w.host.ctx.access_nodes();
+            let place = |name: &str| all.iter().find(|n| n.label == name).unwrap_or_else(|| panic!("{tag} {what}: no {name}")).rect;
+            let corner = Rect { min: place("Minimize window").min, max: place("Close window").max };
+            assert_eq!(corner.max.x, size.0 as f32);
+            for n in all.iter().filter(|n| n.role.clickable() && !n.label.ends_with(" window")) {
+                assert!(!n.rect.intersects(&corner), "{tag} {what}: {} at {:?} lies below the buttons {corner:?}", n.label, n.rect);
+            }
+        };
+        line(&w, "home");
+        w.save(&format!("sp-win-{tag}"));
+        let place = |name: &str| w.host.ctx.access_nodes().iter().find(|n| n.label == name).unwrap_or_else(|| panic!("no {name}")).rect;
+        let (home, me) = (place("Home"), place("Profile and settings"));
+        assert_eq!(home.center().y, place("Close window").center().y, "{tag}: they are in one row");
+        assert!(place("Local files").right() <= me.left(), "{tag}: the pictures end before the listener");
+        assert!(home.left() >= 84., "{tag}: the way back has room");
+        let files = place("Local files").center();
+        w.at(files);
+        w.wait().await;
+        w.save(&format!("sp-win-{tag}-name"));
+        w.at(w.find("Close window").unwrap());
+        w.wait().await;
+        w.save(&format!("sp-win-{tag}-hover"));
+        w.desk().v.pane = Pane::Queue;
+        w.desk().v.expanded = true;
+        w.wait().await;
+        line(&w, "player");
+        w.save(&format!("sp-win-{tag}-player"));
+    }
+    chrome::AS_ELSEWHERE.set(false)
 }
 /// The button goes from shuffle to Smart Shuffle and off again, and what that brings has a mark.
 #[tokio::test(flavor = "multi_thread")]
@@ -3328,7 +3370,8 @@ async fn themes_are_a_page() {
     let folder = user_data::data_dir().join("themes");
     let _ = std::fs::remove_dir_all(&folder);
     let mut w = Walk::playing((1340, 1100)).await;
-    w.desk().extra.theme = None;
+    w.desk().extra.set_color_theme(None);
+    w.desk().extra.theme_colors.clear();
     w.desk().extra.theme_settings.clear();
     w.desk().extra.shapes.clear();
     w.click("Themes");
@@ -3374,7 +3417,7 @@ async fn themes_are_a_page() {
     w.wait().await;
     let nord = css::active();
     assert!(w.desk().route == Route::Themes && nord.accent != usual.accent && between.accent != nord.accent);
-    assert!(folder.join("nord.css").is_file() && w.desk().extra.theme.as_deref() == Some("nord"));
+    assert!(folder.join("nord.css").is_file() && w.desk().extra.color_theme() == Some("nord"));
     w.save("63-themes-nord");
     w.go(list("m_rain")).await;
     w.desk().v.pane = Pane::Queue;
@@ -3383,7 +3426,7 @@ async fn themes_are_a_page() {
     w.desk().v.pane = Pane::None;
     w.go(Route::Themes).await;
     // Only those that are here.
-    w.scroll_to("Color themes", 300.).await;
+    w.scroll_to("Colors", 300.).await;
     w.click("Installed");
     w.wait().await;
     assert!(!label(&w, "Dracula") && label(&w, "Nord") && label(&w, "New color theme"));
@@ -3398,13 +3441,13 @@ async fn themes_are_a_page() {
     w.save("63-theme-page-colors");
     w.click("Remove theme");
     w.wait().await;
-    assert!(!folder.join("nord.css").exists() && w.desk().extra.theme.is_none());
+    assert!(!folder.join("nord.css").exists() && w.desk().extra.color_theme().is_none());
     assert!(label(&w, "Use theme") && !label(&w, "Open file"), "it can be had again");
     w.save("63-theme-page-use");
     w.click("Use theme");
     w.wait().await;
     w.go(Route::Themes).await;
-    w.scroll_to("Color themes", 300.).await;
+    w.scroll_to("Colors", 300.).await;
     w.click("All");
     w.wait().await;
     // The shape of the theme in use is changed on the other tab. Its card and its page lead there. There is
@@ -3487,7 +3530,7 @@ async fn themes_are_a_page() {
     w.wait().await;
     let mine = folder.join("my-colors.css");
     let text = std::fs::read_to_string(&mine).expect("a file to write in");
-    assert!(w.desk().route == Route::Theme("my-colors".into()) && w.desk().extra.theme.as_deref() == Some("my-colors"));
+    assert!(w.desk().route == Route::Theme("my-colors".into()) && w.desk().extra.color_theme() == Some("my-colors"));
     assert!(css::active().accent == nord.accent && label(&w, "Suggest for everyone") && label(&w, "Open file"));
     w.save("63-theme-page-new");
     // As long as it is as it began there is no second one.
@@ -3524,7 +3567,7 @@ async fn themes_are_a_page() {
     assert!(css::active().accent != Some(Color::hex(0xff8800)) && w.desk().route == Route::Themes);
     w.click("Default");
     w.wait().await;
-    assert!(w.desk().extra.theme.is_none() && css::active().accent == usual.accent);
+    assert!(w.desk().extra.color_theme().is_none() && css::active().accent == usual.accent);
     w.click("My colors");
     w.wait().await;
     w.click("Change colors");
@@ -3532,7 +3575,7 @@ async fn themes_are_a_page() {
     w.click("Remove theme");
     w.wait().await;
     assert!(!mine.exists() && folder.join("removed/my-colors.css").is_file(), "work of one's own is kept");
-    assert!(w.desk().route == Route::Themes && w.desk().extra.theme.is_none());
+    assert!(w.desk().route == Route::Themes && w.desk().extra.color_theme().is_none());
     w.wait().await;
     // A file from anywhere. Its name may be that of an official theme.
     let dropped = std::env::temp_dir().join(format!("rustify-drop-{}", std::process::id()));
@@ -3544,7 +3587,7 @@ async fn themes_are_a_page() {
         app.0.add_theme(&mut host.ctx, &file);
     }
     w.wait().await;
-    assert!(css::active().accent == Some(Color::hex(0x88aaff)) && w.desk().extra.theme.as_deref() == Some("spotify-2"));
+    assert!(css::active().accent == Some(Color::hex(0x88aaff)) && w.desk().extra.color_theme() == Some("spotify-2"));
     // One for a newer Rustify changes nothing. The same file with a byte order mark is still the same.
     let file = dropped.join("ivy.css");
     let drop = |w: &mut Walk, css: &str| {
@@ -3559,17 +3602,17 @@ async fn themes_are_a_page() {
     for _ in 0..2 {
         drop(&mut w, "\u{feff}/** @name Ivy */\r\n:root { --accent: #22ff44 }");
         w.wait().await;
-        assert!(css::active().accent == Some(Color::hex(0x22ff44)) && w.desk().extra.theme.as_deref() == Some("ivy"));
+        assert!(css::active().accent == Some(Color::hex(0x22ff44)) && w.desk().extra.color_theme() == Some("ivy"));
     }
     assert!(!folder.join("ivy-2.css").exists());
     // What once was a theme of somebody else brings its colors, and only those.
     drop(&mut w, "/** @name Ivy\n * @base spotify\n * @colors nord */\n:root { --radius: 3px }");
     w.wait().await;
-    assert!(w.desk().extra.theme.as_deref() == Some("ivy-2") && css::active().accent == nord.accent);
+    assert!(w.desk().extra.color_theme() == Some("ivy-2") && css::active().accent == nord.accent);
     assert!(w.desk().look == Look::usual(Skin::Spotify));
     drop(&mut w, "/** @name Sharp\n * @base spotify */\n:root { --radius: 3px }");
     w.wait().await;
-    assert!(w.desk().extra.theme.as_deref() == Some("ivy-2") && !folder.join("ivy-3.css").exists(), "there is no color in it");
+    assert!(w.desk().extra.color_theme() == Some("ivy-2") && !folder.join("ivy-3.css").exists(), "there is no color in it");
     let _ = std::fs::remove_dir_all(&dropped);
     // A new color theme changes nothing by itself.
     let shown = css::active();
@@ -3599,7 +3642,7 @@ async fn themes_are_a_page() {
     // The file is gone: the usual colors come back.
     std::fs::remove_file(folder.join("spotify-2.css")).unwrap();
     w.host.settle(&mut w.app, 4.);
-    assert!(w.desk().extra.theme.is_none());
+    assert!(w.desk().extra.color_theme().is_none());
     let mut w = Walk::playing(SMALL).await;
     w.adjust().await;
     w.save("63-appearance-small");
@@ -3613,8 +3656,18 @@ async fn themes_are_a_page() {
     let _ = std::fs::remove_dir_all(&folder);
     css::set_theme(Default::default(), false);
 }
-/// The pictures of the gallery: a playlist, Home and an artist in every theme. The Themes
-/// workflow publishes them. `LAB_OUT` gets `pictures/<theme>/<number>.jpg`.
+/// One JPEG of the theme in `LAB_OUT/pictures/<theme>/<number>.jpg`.
+fn save_theme_picture(w: &Walk, id: &str, n: usize) {
+    let folder = w.out.join("pictures").join(id);
+    std::fs::create_dir_all(&folder).unwrap();
+    let image = image::RgbaImage::from_raw(w.size.0, w.size.1, w.host.pixels()).expect("a full frame");
+    let mut file = std::io::BufWriter::new(std::fs::File::create(folder.join(format!("{n}.jpg"))).unwrap());
+    image::DynamicImage::from(image).to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 88)).unwrap();
+}
+
+/// The pictures of the gallery: a playlist, Home, an artist, the gallery of themes and their
+/// settings in every theme. The Themes workflow publishes them. `LAB_OUT` gets
+/// `pictures/<theme>/<number>.jpg`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn pictures_of_the_themes() {
@@ -3629,6 +3682,7 @@ async fn pictures_of_the_themes() {
         w.app.0.use_theme_named(&mut w.host.ctx, id);
         // A background is part of the theme here. Without one the cover is seen as always.
         let views = vec![(list("m_rain"), Pane::None), (Route::home(), Pane::None), (Route::item("spotify:artist:juno"), Pane::Queue)];
+        let count = views.len();
         for (n, (route, pane)) in views.into_iter().enumerate() {
             w.desk().extra.appearance = Appearance::Dark;
             w.go(route.clone()).await;
@@ -3639,15 +3693,101 @@ async fn pictures_of_the_themes() {
             w.at(Vec2::ZERO);
             w.wait().await;
             w.host.settle(&mut w.app, 1.);
-            let folder = w.out.join("pictures").join(id);
-            std::fs::create_dir_all(&folder).unwrap();
-            let image = image::RgbaImage::from_raw(w.size.0, w.size.1, w.host.pixels()).expect("a full frame");
-            let mut file = std::io::BufWriter::new(std::fs::File::create(folder.join(format!("{}.jpg", n + 1))).unwrap());
-            image::DynamicImage::from(image).to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 88)).unwrap();
+            save_theme_picture(&w, id, n + 1);
             w.desk().v.pane = Pane::None;
         }
+        // The page where themes and color themes are chosen.
+        w.desk().extra.appearance = Appearance::Dark;
+        w.desk().themes.adjusting = false;
+        w.go(Route::Themes).await;
+        w.scroll_up().await;
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        w.host.settle(&mut w.app, 1.);
+        save_theme_picture(&w, id, count + 1);
+        // The settings of the theme: corners and sizes.
+        w.adjust().await;
+        w.scroll_to("Corners of the panels", 230.).await;
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        w.host.settle(&mut w.app, 1.);
+        save_theme_picture(&w, id, count + 2);
         w.desk().extra.appearance = Default::default();
     }
+    css::set_theme(Default::default(), false);
+}
+/// The update offer and the release notes, dark.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn update_views_in_every_theme() {
+    for (appearance, mode) in [(Appearance::Dark, "dark")] {
+        let mut w = Walk::playing((1340, 844)).await;
+        w.desk().extra.appearance = appearance;
+        w.go(Route::home()).await;
+        w.desk().v.pane = Pane::None;
+        w.at(Vec2::ZERO);
+        w.desk().updater.preview_offer("0.2.2", 12_345_678);
+        w.frames(45);
+        w.host.settle(&mut w.app, 1.);
+        w.save(&format!("update-spotify-{mode}"));
+        w.desk().updater = Default::default();
+        w.desk().news = Some(crate::updater::News::preview());
+        w.frames(45);
+        w.host.settle(&mut w.app, 1.);
+        w.save(&format!("news-spotify-{mode}"));
+    }
+}
+
+/// The screenshots of the README: Home, the gallery of themes, their colors, their settings, an
+/// artist and the equalizer. `LAB_OUT` receives `<name>.png`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn screenshots_for_readme() {
+    let mut w = Walk::playing((1340, 844)).await;
+    w.desk().extra.appearance = Appearance::Dark;
+    w.desk().extra.set_color_theme(None);
+    w.desk().extra.theme_colors.clear();
+    w.desk().extra.theme_settings.clear();
+    w.desk().extra.shapes.clear();
+    w.desk().v.pane = Pane::None;
+    w.at(Vec2::ZERO);
+
+    w.go(Route::home()).await;
+    w.wait().await;
+    w.save("home");
+
+    w.go(Route::Themes).await;
+    w.scroll_up().await;
+    w.wait().await;
+    w.save("themes");
+
+    w.scroll_to("Colors", 150.).await;
+    w.at(Vec2::ZERO);
+    w.wait().await;
+    w.save("colors");
+
+    w.adjust().await;
+    w.scroll_to("Corners of the panels", 230.).await;
+    w.at(Vec2::ZERO);
+    w.wait().await;
+    w.save("appearance");
+
+    w.go(Route::item("spotify:artist:juno")).await;
+    w.desk().v.pane = Pane::None;
+    w.at(Vec2::ZERO);
+    w.wait().await;
+    w.save("artist");
+
+    w.desk().extra.eq_enabled = true;
+    w.desk().extra.eq_preset = EQ_CUSTOM;
+    w.desk().extra.eq_gains = [0., 0., -6., 0., 0., 0.];
+    w.desk().extra.eq_effect = 2;
+    w.go(Route::Settings).await;
+    w.scroll_to("Equalizer", 110.).await;
+    w.at(vec2(330., 40.));
+    w.wait().await;
+    w.save("equalizer");
+
     css::set_theme(Default::default(), false);
 }
 /// Songs that share a word in their names are no list to listen to: the other results of a search
@@ -4570,4 +4710,57 @@ async fn what_a_scroll_costs() {
             assert!(off <= Some(1), "{name}, {page}: {off:?} off");
         }
     }
+}
+
+/// A color theme with a picture makes the window see-through, and one whose picture is gone does not.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_theme_puts_a_picture_behind_the_window() {
+    let folder = themes::folder();
+    std::fs::create_dir_all(&folder).unwrap();
+    // The sun goes down behind three hills.
+    let evening = image::RgbImage::from_fn(1600, 900, |x, y| {
+        let (x, y) = (x as f32 / 900., y as f32 / 900.);
+        let mut c = Color::hex(0x141a3c).lerp(Color::hex(0xf08a5c), y.powf(1.6));
+        let sun = (x - 1.15).hypot(y - 0.42);
+        c = c.lerp(Color::hex(0xffe2a8), ((0.17 - sun) * 300.).clamp(0., 1.)).lerp(Color::hex(0xffb070), (0.45 - sun).max(0.));
+        for (n, hill) in [0x5a3a66, 0x35264f, 0x171330].into_iter().enumerate() {
+            let n = n as f32;
+            let top = 0.56 + n * 0.13 + 0.07 * (x * (3.1 + n) + n * 2.).sin() + 0.02 * (x * 11. + n).sin();
+            c = c.lerp(Color::hex(hill), ((y - top) * 500.).clamp(0., 1.))
+        }
+        image::Rgb([c.r, c.g, c.b].map(|v| (v * 255.) as u8))
+    });
+    evening.save(folder.join("evening.png")).unwrap();
+    let css = |name: &str| format!("/** @name {name} */ :root {{ --bg-image: url(\"{name}.png\"); --bg-top: #10101c; --bg-bottom: #10101c; --accent: #ffc49a; --play-bg: #c8643c; --play-color: #ffffff; --tag-bg: #5a3a66 }}");
+    for name in ["evening", "gone"] {
+        std::fs::write(folder.join(format!("{name}.css")), css(name)).unwrap()
+    }
+    for (tag, size) in [("wide", WIDE), ("small", SMALL)] {
+        let mut w = Walk::playing(size).await;
+        w.go(Route::Themes).await;
+        w.app.0.use_theme_named(&mut w.host.ctx, "gone");
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        w.wait().await;
+        assert!(css::active().bg_image == Some("gone.png") && !css::see_through(), "{tag}");
+        assert_eq!(css::active().panel, Some(css::PANEL), "solid panels without the picture");
+        w.save(&format!("picture-{tag}-gone"));
+        w.app.0.use_theme_named(&mut w.host.ctx, "evening");
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        w.wait().await;
+        assert!(css::see_through(), "{tag}");
+        for (name, route, pane) in [("liked", Route::item(LIKED), Pane::None), ("home", Route::home(), Pane::Queue), ("artist", Route::item("spotify:artist:juno"), Pane::Connect)] {
+            w.go(route).await;
+            w.desk().v.pane = pane;
+            w.at(Vec2::ZERO);
+            w.wait().await;
+            w.save(&format!("picture-{tag}-{name}"))
+        }
+        w.desk().v.pane = Pane::None;
+        w.app.0.leave_colors(&mut w.host.ctx)
+    }
+    for file in ["evening.png", "evening.css", "gone.css"] {
+        std::fs::remove_file(folder.join(file)).unwrap()
+    }
+    css::set_theme(Default::default(), false);
 }

@@ -867,8 +867,8 @@ impl Desk {
             let size = if flat { 12.5 } else { 12. };
             let a = sub(a, 0., 0., w, if flat { 32. } else { 26. });
             if flat {
+                ui.painter().fill(sub(a, 0., 31., w, 1.), 0., Color::white(0.1));
                 center(ui, sub(a, 0., 0., 42., 26.), "#", size, Weight::Regular, MUTED);
-                ui.painter().fill(sub(a, 0., 31., w, 1.), 0., Color::white(0.1))
             }
             text(ui, sub(a, if flat { 46. } else { text_x }, 0., 120., 26.), tr("Title"), size, Weight::Medium, MUTED);
             if tempo_w > 0. {
@@ -902,9 +902,12 @@ impl Desk {
         // Only rows in view are laid out, so three thousand cost the same as twenty.
         let first = ((ui.clip.top() - area.top()) / step).floor().max(0.) as usize;
         let last = (((ui.clip.bottom() - area.top()) / step).ceil().max(0.) as usize).min(n);
+        let shown = ui.opacity;
         for i in first..last {
             let src = list.order.map_or(i, |o| o.get(i).copied().unwrap_or(i));
             let Some(t) = ts.get(src) else { continue };
+            // Some songs are gone.
+            ui.opacity = shown * if t.is_playable() { 1. } else { 0.4 };
             let b = sub(area, 0., step * i as f32, w, if flat { h } else { h - 2. });
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let id = ui.make_id(("row", list.limit, i, &t.uri));
@@ -991,6 +994,10 @@ impl Desk {
             let later = (i + 1..n).filter(|_| mix && t.is_playable()).filter_map(|n| ts.get(list.order.map_or(n, |o| o[n])));
             if let Some(next) = later.into_iter().find(|t| t.is_playable() && !self.track_blocked(t)) {
                 self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, step * i as f32 + h, w - 46., mixer::GAP), list.uri, [t, next])
+            }
+            if mix && !t.is_playable() {
+                // Instead of a transition, as the mix passes over it.
+                text(ui, sub(area, if flat { 58. } else { 54. }, step * i as f32 + h + 4., w - 58., 28.), tr("Unavailable"), 13., Weight::Regular, MUTED);
             }
             if let Some(al) = t.album.as_ref().filter(|_| album) {
                 let a = mid(album_x, date_x - album_x - 14.);
@@ -1930,6 +1937,7 @@ impl Desk {
         if searching && !any {
             return;
         }
+        let mut palette = self.extra.palette().copied().unwrap_or_default();
         let mut changed = false;
         let draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
             macro_rules! row {
@@ -1959,7 +1967,7 @@ impl Desk {
         if searching {
             settings_mark();
             group(ui, tr("Element colors"));
-            draw_rows(ui, &mut self.extra.colors, all, &mut changed);
+            draw_rows(ui, &mut palette, all, &mut changed);
         } else {
             ui.space(10.);
             Collapsing::new(tr("Element colors")).show(ui, |ui| {
@@ -1967,11 +1975,12 @@ impl Desk {
                     ui,
                     tr("Pick colors for interface elements. They apply to the whole app; reset a color to return to the current version's default."),
                 );
-                draw_rows(ui, &mut self.extra.colors, true, &mut changed);
+                draw_rows(ui, &mut palette, true, &mut changed);
             });
         }
         if changed {
-            css::set_colors(self.extra.colors);
+            self.extra.set_palette(palette);
+            css::set_colors(palette);
             self.save();
             ui.ctx.request_repaint();
         }
@@ -1991,6 +2000,7 @@ pub fn search_cross(ui: &mut Ui, a: Rect, t: f32, on: bool) -> bool {
     let color = theme.icon_color.unwrap_or(muted_color()).lerp(text_color(), h);
     let mut p = ui.painter();
     p.fill(a.shrink(down * 2.), Corner::Capsule, ground);
+    picture::rim(&mut p, a.shrink(down * 2. + 2.), Corner::Capsule);
     // Both are drawn on the grid of the icons, 24 wide.
     let scale = a.width() * 0.56 / 24.;
     let at = |x: f32, y: f32| a.center() + vec2(x - 12., y - 12.) * scale;

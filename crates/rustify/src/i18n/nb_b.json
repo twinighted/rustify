@@ -835,5 +835,13 @@
  "Theme settings, zoom and performance": "Temainnstillinger, zoom og ytelse",
  "Theme settings": "Temainnstillinger",
  "Reset theme settings": "Tilbakestill temainnstillinger",
- "Color from the cover": "Farge fra omslaget"
+ "Color from the cover": "Farge fra omslaget",
+ "Listening activity": "Lytteaktivitet",
+ "Listening activity isn't available": "Lytteaktivitet er ikke tilgjengelig",
+ "Spotify didn't let this account read what friends are playing.": "Spotify lot ikke denne kontoen lese hva venner spiller.",
+ "Couldn't load listening activity": "Kunne ikke laste inn lytteaktivitet",
+ "Check your connection and try again.": "Sjekk tilkoblingen og prøv igjen.",
+ "No listening activity": "Ingen lytteaktivitet",
+ "What the people you follow play on Spotify shows here.": "Her vises det folk du følger spiller på Spotify.",
+ "now": "nå"
 }

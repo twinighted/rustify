@@ -17,6 +17,8 @@ pub struct CustomTheme {
     pub bg_glow: Option<Color>,
     pub wallpaper_opacity: Option<f32>,
     pub bg_overlay_opacity: Option<f32>,
+    /// The picture behind the window, by the name of its file next to the theme.
+    pub bg_image: Option<&'static str>,
 
     pub accent: Option<Color>,
     pub text: Option<Color>,
@@ -31,6 +33,8 @@ pub struct CustomTheme {
     pub button_border: Option<Color>,
     pub button_opacity: Option<f32>,
 
+    /// What the moods of the liked songs lie on.
+    pub tag_bg: Option<Color>,
     pub button_active_bg: Option<Color>,
     pub button_active_bg_bottom: Option<Color>,
     pub button_active_color: Option<Color>,
@@ -185,9 +189,9 @@ impl CustomTheme {
         macro_rules! merge {
             ($($field:ident)*) => { Self { $($field: self.$field.or(base.$field)),* } };
         }
-        merge!(bg_top bg_bottom bg_glow wallpaper_opacity bg_overlay_opacity accent text muted faint ink
+        merge!(bg_top bg_bottom bg_glow wallpaper_opacity bg_overlay_opacity bg_image accent text muted faint ink
             button_bg button_bg_bottom button_hover_bg button_color button_border button_opacity
-            button_active_bg button_active_bg_bottom button_active_color play_bg play_bg_bottom play_color
+            button_active_bg button_active_bg_bottom button_active_color tag_bg play_bg play_bg_bottom play_color
             icon_color icon_hover_bg panel surface_bg surface_bg_bottom surface_border surface_opacity
             glass_tint glass_opacity blur radius button_radius cover_radius gap library_width row_height
             cover_size cover_space refraction edge_light)
@@ -201,16 +205,25 @@ thread_local! {
     /// What was shown when the theme changed, and how much of the way to the new one is done.
     static FADE: Cell<Option<(CustomTheme, f32)>> = const { Cell::new(None) };
     static COLORS: RefCell<ThemeColors> = RefCell::new(ThemeColors::default());
+    /// Whether the picture of the theme cannot be read.
+    static PICTURE_MISSING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn active() -> CustomTheme {
     ACTIVE_THEME.with(|cell| *cell.borrow())
 }
 
-/// `own` colors over those of the Spotify design.
+/// `own` colors over those of the Spotify look.
 pub fn resolve_in(own: CustomTheme) -> CustomTheme {
     let mut theme = own.over(CustomTheme::spotify());
-    if let Some(color) = own.surface_bg {
+    if own.bg_image.is_some() {
+        // The picture is seen through all of it, so nothing is mixed with what is below.
+        theme.panel = own.surface_bg.or(Some(Color::white(0.02)));
+        theme.surface_bg = Some(Color::white(0.1));
+        theme.surface_bg_bottom = theme.surface_bg;
+        theme.button_bg = own.button_bg.or(theme.surface_bg);
+        theme.button_hover_bg = own.button_hover_bg.or(Some(Color::white(0.18)));
+    } else if let Some(color) = own.surface_bg {
         // The color is that of the panels. Cards on them stay as much apart from it as usual.
         let below = theme.bg_top.unwrap_or(Color::BLACK);
         let panel = below.lerp(Color { a: 1., ..color }, color.a);
@@ -227,9 +240,16 @@ pub fn resolve_in(own: CustomTheme) -> CustomTheme {
     theme
 }
 
+/// [`resolve_in`] for the window. Without its picture a theme has the same solid panels as any other.
+fn resolve_shown(own: CustomTheme) -> CustomTheme {
+    let there = own.bg_image.filter(|_| !PICTURE_MISSING.get());
+    CustomTheme { bg_image: own.bg_image, ..resolve_in(CustomTheme { bg_image: there, ..own }) }
+}
+
 fn refresh_active() {
+    // Element colors fill what the chosen color theme leaves open; the theme wins over them.
     let palette = COLORS.with(|cell| cell.borrow().to_theme());
-    let theme = resolve_in(palette.over(THEME.get()));
+    let theme = resolve_shown(THEME.get().over(palette));
     let shown = match FADE.get() {
         Some((from, t)) => from.toward(theme, t * t * (3. - 2. * t)),
         None => theme,
@@ -257,7 +277,7 @@ pub fn tick(ctx: &mut Context) {
 /// The theme without the element-color overrides, for showing the fallback color in the color
 /// settings.
 pub fn base_active() -> CustomTheme {
-    resolve_in(THEME.get())
+    resolve_shown(THEME.get())
 }
 
 pub fn set_colors(colors: ThemeColors) {
@@ -265,6 +285,20 @@ pub fn set_colors(colors: ThemeColors) {
     refresh_active();
 }
 
+/// The interface has one look, the Spotify one.
+pub fn spotify() -> bool {
+    true
+}
+
+/// Whether the theme puts a picture behind the window, so that the panels show it through.
+pub fn see_through() -> bool {
+    !PICTURE_MISSING.get() && active().bg_image.is_some()
+}
+pub fn set_picture_missing(on: bool) {
+    if PICTURE_MISSING.replace(on) != on {
+        refresh_active()
+    }
+}
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
@@ -577,6 +611,24 @@ fn find_matching_paren(s: &str) -> Option<usize> {
     None
 }
 
+/// The name in `url("name.jpg")`. A theme only names pictures that lie next to it.
+fn parse_picture(val: &str) -> Option<&'static str> {
+    thread_local!(static NAMES: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) });
+    let val = val.trim();
+    let name = val.strip_prefix("url(").and_then(|v| v.strip_suffix(')')).unwrap_or(val).trim().trim_matches(['"', '\'']);
+    if !crate::picture::is_name(name) {
+        return None;
+    }
+    // A style is copied everywhere, so its few names stay for as long as the app runs.
+    NAMES.with_borrow_mut(|all| {
+        Some(all.iter().find(|n| **n == name).copied().unwrap_or_else(|| {
+            let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+            all.push(name);
+            name
+        }))
+    })
+}
+
 fn split_top_level_comma(s: &str) -> (&str, Option<&str>) {
     let mut depth = 0usize;
     for (idx, ch) in s.char_indices() {
@@ -625,6 +677,12 @@ fn apply_var(t: &mut CustomTheme, name: &str, val: &str) -> bool {
         "--wallpaper-opacity" => {
             if let Some(v) = parse_opacity(val) {
                 t.wallpaper_opacity = Some(v);
+                return true;
+            }
+        }
+        "--bg-image" => {
+            if let Some(name) = parse_picture(val) {
+                t.bg_image = Some(name);
                 return true;
             }
         }
@@ -703,6 +761,12 @@ fn apply_var(t: &mut CustomTheme, name: &str, val: &str) -> bool {
         "--button-opacity" | "--btn-opacity" => {
             if let Some(v) = parse_opacity(val) {
                 t.button_opacity = Some(v);
+                return true;
+            }
+        }
+        "--tag-bg" => {
+            if let Some(c) = parse_color(val) {
+                t.tag_bg = Some(c);
                 return true;
             }
         }
@@ -1444,7 +1508,25 @@ mod tests {
     }
 
     #[test]
-    fn a_theme_comes_in_slowly_and_element_colors_lie_above_it() {
+    fn panels_are_solid_when_the_picture_of_a_theme_is_missing() {
+        let _active = ACTIVE_THEME_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_theme(CustomTheme::default(), false);
+        set_colors(ThemeColors::default());
+        set_theme(CustomTheme { bg_image: Some("wall.jpg"), ..Default::default() }, false);
+        assert!(see_through() && active().panel.unwrap().a < 0.1);
+        set_picture_missing(true);
+        assert!(!see_through());
+        assert_eq!((active().panel, active().surface_bg), (Some(PANEL), Some(CARD)));
+        assert_eq!(active().bg_image, Some("wall.jpg"));
+        set_picture_missing(false);
+        assert!(see_through() && active().panel.unwrap().a < 0.1);
+        set_theme(CustomTheme::default(), false);
+    }
+
+    #[test]
+    fn a_theme_comes_in_slowly_and_element_colors_fill_the_rest() {
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1453,7 +1535,7 @@ mod tests {
         set_colors(ThemeColors { accent: Some(0xff0000), ..Default::default() });
         let theme = CustomTheme { accent: Some(blue), text: Some(blue), bg_top: Some(red), ..Default::default() };
         set_theme(theme, false);
-        assert_eq!((active().accent, active().text, active().bg_top), (Some(red), Some(blue), Some(red)), "element colors win");
+        assert_eq!((active().accent, active().text, active().bg_top), (Some(blue), Some(blue), Some(red)), "theme colors win, element colors fill the rest");
 
         set_colors(ThemeColors::default());
         set_theme(CustomTheme::default(), true);
@@ -1480,7 +1562,7 @@ mod tests {
     }
 
     #[test]
-    fn element_colors_override_the_theme_until_reset() {
+    fn color_themes_win_over_element_colors_and_element_colors_fill_the_rest() {
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1499,13 +1581,15 @@ mod tests {
         assert_eq!(active().button_bg, Some(Color::hex(0x203040)));
         assert!(active().button_hover_bg.is_some());
 
+        // A chosen color theme decides its own colors; element colors fill only the rest.
         set_theme(CustomTheme {
             accent: Some(Color::hex(0xabcdef)),
             text: Some(Color::hex(0xeeeeee)),
             ..Default::default()
         }, false);
-        assert_eq!(active().accent, Some(Color::hex(0x112233)));
+        assert_eq!(active().accent, Some(Color::hex(0xabcdef)));
         assert_eq!(active().text, Some(Color::hex(0xeeeeee)));
+        assert_eq!(active().button_bg, Some(Color::hex(0x203040)));
 
         set_colors(ThemeColors::default());
         assert_eq!(active().accent, Some(Color::hex(0xabcdef)));

@@ -3,7 +3,7 @@
 | | What it is | Who gets it |
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify. Written in Rust, a part of the app | Everyone, with the next version of Rustify |
-| **A color theme** | One CSS file in this folder that only names colors. Goes with every theme | Everyone, in the gallery of the app |
+| **A color theme** | One CSS file in this folder that only names colors. Every theme keeps the color theme chosen for it | Everyone, in the gallery of the app |
 | **A change for yourself** | The settings of the theme in use, under **Themes > Appearance** | Only you |
 
 CSS does not make a theme. A file that gives Spotify other corners and colors stays with you, and a pull

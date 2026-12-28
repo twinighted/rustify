@@ -7,7 +7,7 @@ so find out first which one it is:
 | | What it is | Who gets it |
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. Spotify is the only theme at present. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
-| **A color theme** | One CSS file that only names colors. It goes with every theme. | Everyone, in the gallery, once its pull request is merged. [Part two](#part-two-a-color-theme) |
+| **A color theme** | One CSS file that only names colors. Every theme keeps the color theme chosen for it. | Everyone, in the gallery, once its pull request is merged. [Part two](#part-two-a-color-theme) |
 | **A change for oneself** | The settings of the theme in use, under **Themes > Appearance**, such as other corners and sizes. Or a color theme of one's own. | Only the person who made it. No pull request. [THEME_FILE.md](https://github.com/Davidonchik/rustify/blob/main/themes/THEME_FILE.md) |
 
 **CSS does not make a theme.** A file that gives Spotify other corners, sizes and colors is a change
@@ -220,7 +220,8 @@ Every variable may be left out, and then that part stays as the theme has it. Co
 | `--bg-color` | color or `linear-gradient(a, b)` | Both of them at once. |
 | `--bg-glow` | color | A soft light at the top right. |
 | `--wallpaper-opacity` | 0 to 1 | Kept for older files. It has no effect now. |
-| `--bg-overlay-opacity` | 0 to 1 | How much that cover is darkened, 1 is usual. |
+| `--bg-overlay-opacity` | 0 to 1 | How much black lies over the picture of `--bg-image`, 0.55 is usual. |
+| `--bg-image` | `url("name.jpg")` | A picture behind the whole window, JPEG, PNG or WebP, in the themes folder next to the file. The panels become clear over it. Only for oneself: a shared color theme may not have it. |
 | `--accent` | color | The current song, switches, sliders, whatever is on. |
 | `--text` | color | Titles and names. |
 | `--muted` | color | Second lines: artists, notes. |
@@ -237,6 +238,7 @@ Every variable may be left out, and then that part stays as the theme has it. Co
 | `--button-opacity` | 0 to 1 | Opacity of buttons. |
 | `--button-active-bg` | color or `linear-gradient(a, b)` | The main button of a page or dialog. |
 | `--button-active-color` | color | Words on it. |
+| `--tag-bg` | color | The moods above the liked songs, Spotify. |
 | `--play-bg` | color or `linear-gradient(a, b)` | The round play button. |
 | `--play-color` | color | The sign on it. |
 | `--icon-color` | color | Icons, `--muted` otherwise. |

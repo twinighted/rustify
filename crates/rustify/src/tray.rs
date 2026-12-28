@@ -5,6 +5,8 @@ pub enum Command {
     Show,
     Hide,
     Toggle,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    ToggleLike,
     Next,
     Previous,
     #[cfg_attr(windows, allow(dead_code))]
@@ -51,6 +53,10 @@ pub fn next() -> Option<Command> {
 
 pub fn status(tip: &str, playing: bool) {
     imp::status(tip, playing)
+}
+
+pub fn liked(liked: Option<bool>) {
+    imp::liked(liked)
 }
 
 pub fn set_visible(visible: bool) {
@@ -103,6 +109,7 @@ mod imp {
         None
     }
     pub fn status(_tip: &str, _playing: bool) {}
+    pub fn liked(_liked: Option<bool>) {}
     pub fn set_visible(_visible: bool) {}
     pub fn enabled() -> bool {
         false
@@ -496,6 +503,8 @@ mod imp {
         );
     }
 
+    pub fn liked(_liked: Option<bool>) {}
+
     pub fn status(t: &str, playing: bool) {
         let playing_changed = PLAYING.swap(playing, Ordering::Relaxed) != playing;
         let tip_changed = TIP
@@ -815,6 +824,8 @@ mod imp {
             }
         });
     }
+
+    pub fn liked(_liked: Option<bool>) {}
 
     pub fn status(tip: &str, playing: bool) {
         PLAYING.store(playing, Ordering::Relaxed);
@@ -1154,6 +1165,10 @@ mod imp {
 
     pub fn next() -> Option<Command> {
         QUEUE.lock().ok()?.pop_front()
+    }
+
+    pub fn liked(liked: Option<bool>) {
+        thumbnail::liked(liked);
     }
 
     pub fn status(tip: &str, playing: bool) {
