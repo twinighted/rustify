@@ -123,6 +123,11 @@ impl RemoteAbRepeat {
         self.pending = Some(Pending { receipt, at, acknowledged: None, target });
     }
 
+    /// How long until a pending seek is given up on, so a window without frames looks again then.
+    pub(crate) fn deadline(&self, now: Instant) -> Option<Duration> {
+        self.pending.as_ref().map(|p| SEEK_TIMEOUT.saturating_sub(now.saturating_duration_since(p.at)))
+    }
+
     /// At most one automatic seek is in flight. A rejected/expired seek disarms the
     /// loop rather than repeating requests or controlling a new playback occurrence.
     pub(crate) fn tick(

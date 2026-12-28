@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc, Arc, Condvar, Mutex, MutexGuard,
     },
     time::{Duration, SystemTime},
 };
@@ -575,6 +575,44 @@ fn file_signature(path: &Path) -> Option<(SystemTime, u64)> {
     Some((modified, meta.len()))
 }
 
+/// What the watcher thread rests on while custom CSS is off and between looks. The mutex makes a
+/// switch or a stop and the wait that follows it one step, so no wakeup is lost.
+#[derive(Default)]
+struct Watch {
+    stopped: AtomicBool,
+    enabled: AtomicBool,
+    lock: Mutex<()>,
+    wake: Condvar,
+}
+
+impl Watch {
+    fn stop(&self) {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.stopped.store(true, Ordering::Relaxed);
+        self.wake.notify_all();
+    }
+    fn set_enabled(&self, on: bool) {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.enabled.store(on, Ordering::Relaxed);
+        if on {
+            self.wake.notify_all();
+        }
+    }
+    /// Sleeps up to `wait` while enabled, or until custom CSS is switched on or the app closes while
+    /// it is off.
+    fn sleep(&self, wait: Duration) {
+        let guard: MutexGuard<'_, ()> = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        if self.enabled.load(Ordering::Relaxed) {
+            drop(self.wake.wait_timeout(guard, wait));
+        } else {
+            drop(self.wake.wait(guard));
+        }
+    }
+}
+
 /// Lazily loads `custom.css` on the first enabled poll and watches it for
 /// changes from a background thread. The file is never created or read while
 /// the feature is disabled; a missing file simply keeps the default theme.
@@ -587,8 +625,7 @@ pub struct CssWatcher {
     rx: mpsc::Receiver<CustomTheme>,
     tx: mpsc::Sender<CustomTheme>,
     window: Arc<Mutex<Option<Arc<Window>>>>,
-    stop: Arc<AtomicBool>,
-    watch_enabled: Arc<AtomicBool>,
+    watch: Arc<Watch>,
 }
 
 impl CssWatcher {
@@ -603,8 +640,7 @@ impl CssWatcher {
             rx,
             tx,
             window: Arc::new(Mutex::new(None)),
-            stop: Arc::new(AtomicBool::new(false)),
-            watch_enabled: Arc::new(AtomicBool::new(false)),
+            watch: Arc::new(Watch::default()),
         }
     }
 
@@ -634,19 +670,21 @@ impl CssWatcher {
         let path = self.path.clone();
         let tx = self.tx.clone();
         let window = self.window.clone();
-        let stop = self.stop.clone();
-        let enabled = self.watch_enabled.clone();
+        let watch = self.watch.clone();
         let _ = std::thread::Builder::new()
             .name("rustify-css-watch".into())
             .spawn(move || {
                 let mut pending: Option<(SystemTime, u64)> = None;
-                while !stop.load(Ordering::Relaxed) {
-                    if enabled.load(Ordering::Relaxed) {
+                loop {
+                    if watch.stopped.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if watch.enabled.load(Ordering::Relaxed) {
                         let sig = file_signature(&path);
-                        if sig != last_sig && enabled.load(Ordering::Relaxed) {
+                        if sig != last_sig && watch.enabled.load(Ordering::Relaxed) {
                             if sig.is_some() && pending != sig {
                                 pending = sig;
-                                std::thread::sleep(Duration::from_millis(180));
+                                watch.sleep(Duration::from_millis(180));
                                 continue;
                             }
                             pending = None;
@@ -657,7 +695,7 @@ impl CssWatcher {
                                 match theme.filter(|_| sig == file_signature(&path)) {
                                     Some(theme) => theme,
                                     None => {
-                                        std::thread::sleep(Duration::from_millis(180));
+                                        watch.sleep(Duration::from_millis(180));
                                         continue;
                                     }
                                 }
@@ -676,8 +714,12 @@ impl CssWatcher {
                         } else if sig == last_sig {
                             pending = None;
                         }
+                        // The file is looked at again in a moment; a switch wakes the thread at once.
+                        watch.sleep(Duration::from_millis(250));
+                    } else {
+                        // Nothing to watch while custom CSS is off.
+                        watch.sleep(Duration::from_secs(3600));
                     }
-                    std::thread::sleep(Duration::from_millis(180));
                 }
             });
     }
@@ -685,7 +727,7 @@ impl CssWatcher {
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
-            self.watch_enabled.store(enabled, Ordering::Relaxed);
+            self.watch.set_enabled(enabled);
             if !enabled {
                 self.theme = CustomTheme::default();
                 self.loaded = false;
@@ -725,7 +767,7 @@ impl CssWatcher {
 
 impl Drop for CssWatcher {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.watch.stop();
     }
 }
 
@@ -1841,7 +1883,7 @@ mod tests {
         let path = dir.join("custom.css");
         let mut watcher = CssWatcher::new(path.clone());
         assert!(!watcher.enabled);
-        assert!(!watcher.watch_enabled.load(Ordering::Relaxed));
+        assert!(!watcher.watch.enabled.load(Ordering::Relaxed));
         assert!(!watcher.poll());
         assert!(!watcher.started && !watcher.loaded);
         assert!(!dir.exists());

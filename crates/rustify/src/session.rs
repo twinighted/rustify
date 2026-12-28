@@ -393,6 +393,7 @@ impl Desk {
             }
         };
         let player = Player::spawn_with(s.clone(), cache);
+        player.set_waker(crate::tray::wake);
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.normalize(extra.normalized());
@@ -1501,9 +1502,21 @@ impl Desk {
                             self.v.connect_fetching.insert(uri.clone());
                         }
                         self.jobs.connect_tracks(uris);
+                    } else if !uris.is_empty() {
+                        // The next list of songs waits for its turn even when nothing else moves.
+                        ctx.request_repaint_after(Duration::from_secs_f64(self.v.connect_fetch_at + 0.8 - ctx.time));
                     }
                 }
             }
+        }
+        // Pending remote changes have deadlines that no answer may bring; look again then.
+        if let Some(rv) = self.v.connect_volume.as_ref() {
+            let send = (rv.sent_at + 0.06 - ctx.time).max(0.);
+            let expire = (rv.changed_at + 1.2 - ctx.time).max(0.);
+            ctx.request_repaint_after(Duration::from_secs_f64(send.min(expire)));
+        }
+        if let Some((_, at)) = self.v.connect_pending.as_ref() {
+            ctx.request_repaint_after(Duration::from_secs_f64((at + 8. - ctx.time).max(0.)));
         }
     }
     pub fn sleep_poll(&mut self, ctx: Option<&mut Context>) {
@@ -2001,6 +2014,9 @@ impl Desk {
             let receipt = self.connect.seek_ab(key, ms);
             self.v.remote_ab.requested(receipt, Instant::now(), ms);
         }
+        if let Some(wait) = self.v.remote_ab.deadline(Instant::now()) {
+            ctx.request_repaint_after(wait);
+        }
         let display = if !self.v.connect_remote.is_empty() {
             if let Some(cluster) = self.v.connect.cluster.as_ref() {
                 Arc::new(self.build_remote_state(cluster, local.as_ref(), now_ms()))
@@ -2475,11 +2491,22 @@ impl Desk {
         self.sync_canvas(ctx);
         self.resolve(ctx);
         if self.v.starts.is_some() {
-            // The page came in this frame, which shows the new song already.
             let display = self.with_start(self.audio.clone());
-            self.track_transition(ctx, &display);
-            self.audio = display;
-            ctx.request_repaint()
+            let changed = display.now_playing.as_ref().map(|t| &t.uri) != self.audio.now_playing.as_ref().map(|t| &t.uri)
+                || display.context_uri != self.audio.context_uri
+                || display.context_label != self.audio.context_label
+                || display.format_label != self.audio.format_label
+                || display.playing != self.audio.playing
+                || display.paused != self.audio.paused
+                || display.audio_loading != self.audio.audio_loading
+                || display.position_ms != self.audio.position_ms
+                || display.duration_ms != self.audio.duration_ms;
+            if changed {
+                // The page came in this frame, which shows the new song already.
+                self.track_transition(ctx, &display);
+                self.audio = display;
+                ctx.request_repaint()
+            }
         }
         if self.local.error_serial != self.v.error_serial {
             self.v.error_serial = self.local.error_serial;
@@ -2513,28 +2540,23 @@ impl Desk {
             || self.v.pending_play.is_some()
             || self.v.history_loading
             || self.audio.audio_loading;
-        let delay = if !ctx.input.keys.is_empty() || ctx.input.released {
-            Duration::from_millis(20)
-        } else if busy {
-            Duration::from_millis(if ctx.input.focused { 35 } else { 200 })
-        } else if self.audio.is_playing() {
-            // A song goes on by itself. The window only has to come back when what it shows changes.
-            playing_delay(ctx, self.audio.position_ms, self.audio.duration_ms, self.v.expanded)
-        } else {
-            // Nothing moves while it holds still. The window only looks in now and then, and every
-            // command, tray press or answer from the player wakes it at once.
-            Duration::from_millis(if ctx.input.focused { 1000 } else { 2000 })
-        };
+        let held = !ctx.input.keys.is_empty() || ctx.input.released;
+        let playing = self
+            .audio
+            .is_playing()
+            .then(|| playing_delay(ctx, self.audio.position_ms, self.audio.duration_ms, self.v.expanded));
         // A sleep timer has to see its moment while it can still act on it.
-        let delay = match &self.v.sleep {
-            Some(SleepTimer::Minutes { until, .. }) => delay.min(until.saturating_duration_since(Instant::now())),
-            Some(SleepTimer::EndOfTrack { .. }) if self.audio.is_playing() => {
+        let sleep = match &self.v.sleep {
+            Some(SleepTimer::Minutes { until, .. }) => Some(until.saturating_duration_since(Instant::now())),
+            Some(SleepTimer::EndOfTrack { .. }) if playing.is_some() => {
                 let left = self.audio.duration_ms.saturating_sub(self.audio.position_ms);
-                delay.min(Duration::from_millis(left.saturating_sub(850)))
+                Some(Duration::from_millis(left.saturating_sub(850)))
             }
-            _ => delay,
+            _ => None,
         };
-        ctx.request_repaint_after(delay)
+        if let Some(delay) = rest_delay(held, busy, ctx.input.focused, playing, sleep) {
+            ctx.request_repaint_after(delay)
+        }
     }
     fn sync_canvas(&mut self, ctx: &mut Context) {
         let uri = self
@@ -2614,6 +2636,29 @@ impl Desk {
         self.v.whole_screen = w.fullscreen().is_some()
     }
 }
+/// How long the window can rest after this frame, or `None` when nothing needs a timer: input,
+/// worker answers and the player wake it, and a moving song uses [`playing_delay`].
+fn rest_delay(
+    held: bool,
+    busy: bool,
+    focused: bool,
+    playing: Option<Duration>,
+    sleep: Option<Duration>,
+) -> Option<Duration> {
+    if held {
+        return Some(Duration::from_millis(20));
+    }
+    if busy {
+        // Spinners and fades ask for their own frames; this only looks at what the workers do not wake.
+        return Some(Duration::from_millis(if focused { 75 } else { 300 }));
+    }
+    // A song goes on by itself, and a sleep timer has to see its moment while it can still act on it.
+    match (playing, sleep) {
+        (Some(play), Some(sleep)) => Some(play.min(sleep)),
+        (play, sleep) => play.or(sleep),
+    }
+}
+
 /// How long the window can rest while a song plays: until the elapsed text or the edge of a
 /// progress bar shows something else. Both are worked out with what the window draws, so that a
 /// step that looks the same is skipped and none is missed.
@@ -2644,8 +2689,26 @@ fn playing_delay(ctx: &Context, pos_ms: u64, duration_ms: u64, wide: bool) -> Du
 
 #[cfg(test)]
 mod tests {
-    use super::{iso, merge_search_history, playing_delay, restore_for_account, same_folder, seek_target, RecentItem};
+    use super::{iso, merge_search_history, playing_delay, rest_delay, restore_for_account, same_folder, seek_target, RecentItem};
     use rust_glass::{context::Context, geometry::rect};
+
+    #[test]
+    fn nothing_needs_a_frame_while_nothing_moves() {
+        use std::time::Duration;
+        let ms = |n| Some(Duration::from_millis(n));
+        // Idle with nothing playing: no timer at all. Input, workers and the player wake the window.
+        assert_eq!(rest_delay(false, false, true, None, None), None);
+        assert_eq!(rest_delay(false, false, false, None, None), None);
+        // A moving song and a sleep timer each keep their own moment; the earlier one wins.
+        assert_eq!(rest_delay(false, false, true, ms(130), None), ms(130));
+        assert_eq!(rest_delay(false, false, true, None, ms(30_000)), ms(30_000));
+        assert_eq!(rest_delay(false, false, true, ms(130), ms(30_000)), ms(130));
+        assert_eq!(rest_delay(false, false, true, ms(1000), ms(80)), ms(80));
+        // While work is on its way the window looks more often, less so when nobody watches.
+        assert_eq!(rest_delay(false, true, true, None, None), ms(75));
+        assert_eq!(rest_delay(false, true, false, None, None), ms(300));
+        assert_eq!(rest_delay(true, true, true, ms(130), ms(50)), ms(20));
+    }
 
     #[test]
     fn the_window_rests_until_the_bar_or_the_second_changes() {

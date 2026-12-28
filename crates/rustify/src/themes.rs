@@ -741,6 +741,10 @@ impl Desk {
     pub fn themes_tick(&mut self, ctx: &mut Context) {
         css::tick(ctx);
         self.save_draft(ctx);
+        if self.extra.theme.is_some() {
+            // The file of the chosen color theme can change on disk any time; look again in a moment.
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
         if ctx.time - self.themes.checked < 0.5 {
             return;
         }

@@ -921,9 +921,52 @@ enum Stream {
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
     Device {
-        _stream: cpal::Stream,
+        /// The stream and whether it is paused by us while nothing sounds.
+        stream: Mutex<(cpal::Stream, bool)>,
         _device: cpal::Device,
     },
+}
+
+impl Stream {
+    /// Stops the device asking for sound while nothing plays, so a paused window costs no audio work.
+    fn suspend(&self) {
+        match self {
+            Self::Device { stream, .. } => {
+                if let Ok(mut guard) = stream.lock() {
+                    let (stream, paused) = &mut *guard;
+                    if !*paused {
+                        let _ = stream.pause();
+                        *paused = true;
+                    }
+                }
+            }
+            #[allow(unreachable_patterns)]
+            _ => {}
+        }
+    }
+    /// Lets the device ask for sound again. False when it will not play any more.
+    fn resume(&self) -> bool {
+        match self {
+            Self::Device { stream, .. } => match stream.lock() {
+                Ok(mut guard) => {
+                    let (stream, paused) = &mut *guard;
+                    if !*paused {
+                        return true;
+                    }
+                    match stream.play() {
+                        Ok(()) => {
+                            *paused = false;
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                }
+                Err(_) => false,
+            },
+            #[allow(unreachable_patterns)]
+            _ => true,
+        }
+    }
 }
 
 // Only a sound server resamples for us and wants to know what plays.
@@ -1049,7 +1092,7 @@ impl Output {
                 };
                 stream.play().map_err(|e| format!("play stream: {e}"))?;
                 Ok(Stream::Device {
-                    _stream: stream,
+                    stream: Mutex::new((stream, false)),
                     _device: device,
                 })
             }
@@ -1684,33 +1727,54 @@ impl Player {
         }
     }
 
-    pub fn toggle_pause(&self) -> bool {
+    fn stream(&self) -> &Stream {
         match &self.inner {
-            PlayerInner::Full(f) => {
-                let now = !f.playing.load(Ordering::Relaxed);
-                f.playing.store(now, Ordering::Relaxed);
-                now
-            }
-            PlayerInner::Stream(s) => {
-                let now = !s.shared.playing.load(Ordering::Relaxed);
-                s.shared.playing.store(now, Ordering::Relaxed);
-                now
-            }
+            PlayerInner::Full(f) => &f.stream,
+            PlayerInner::Stream(s) => &s.stream,
         }
+    }
+
+    fn playing(&self) -> &AtomicBool {
+        match &self.inner {
+            PlayerInner::Full(f) => &f.playing,
+            PlayerInner::Stream(s) => &s.shared.playing,
+        }
+    }
+
+    /// True when nothing sounds any more: the stream is paused and the fade to silence is done.
+    pub fn faded(&self) -> bool {
+        let gain = match &self.inner {
+            PlayerInner::Full(f) => f.gain.load(Ordering::Relaxed),
+            PlayerInner::Stream(s) => s.shared.gain.load(Ordering::Relaxed),
+        };
+        !self.playing().load(Ordering::Relaxed) && f32::from_bits(gain) <= 0.001
+    }
+
+    /// Stops the device calling for sound while nothing plays.
+    pub fn suspend(&self) {
+        self.stream().suspend();
+    }
+
+    pub fn toggle_pause(&self) -> bool {
+        let now = !self.playing().load(Ordering::Relaxed);
+        if now && !self.stream().resume() {
+            // The next look sees the loss and opens the output again.
+            self.lost.store(true, Ordering::Relaxed);
+        }
+        self.playing().store(now, Ordering::Relaxed);
+        now
     }
 
     pub fn pause(&self) {
-        match &self.inner {
-            PlayerInner::Full(f) => f.playing.store(false, Ordering::Relaxed),
-            PlayerInner::Stream(s) => s.shared.playing.store(false, Ordering::Relaxed),
-        }
+        self.playing().store(false, Ordering::Relaxed);
     }
 
     pub fn resume(&self) {
-        match &self.inner {
-            PlayerInner::Full(f) => f.playing.store(true, Ordering::Relaxed),
-            PlayerInner::Stream(s) => s.shared.playing.store(true, Ordering::Relaxed),
+        if !self.stream().resume() {
+            // The next look sees the loss and opens the output again.
+            self.lost.store(true, Ordering::Relaxed);
         }
+        self.playing().store(true, Ordering::Relaxed);
     }
 
     /// Fades the current output to silence without cutting the waveform, then

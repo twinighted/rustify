@@ -86,9 +86,9 @@ async fn resolve_track_uri(sp: &SpClient, uri: &str) -> String {
     }
     uri.to_string()
 }
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -340,12 +340,102 @@ pub fn is_speech(t: &Track) -> bool {
     t.uri.starts_with("spotify:episode:")
 }
 
+/// Wakes the window when what the player shows changes. A moved position while a song plays is not
+/// one of them: the window keeps its own pace from the progress bar there.
+#[derive(Default)]
+pub struct Wake {
+    call: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// The last state published while playing, or None while nothing played.
+    last: Mutex<Option<u64>>,
+}
+
+impl Wake {
+    pub fn set(&self, call: impl Fn() + Send + Sync + 'static) {
+        let _ = self.call.set(Box::new(call));
+    }
+    fn published(&self, state: &PlayerState) {
+        if state.is_playing() {
+            let key = wake_key(state);
+            let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+            if *last == Some(key) {
+                return;
+            }
+            *last = Some(key);
+        } else {
+            *self.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        if let Some(call) = self.call.get() {
+            call();
+        }
+    }
+}
+
+/// A number for everything a resting window shows that does not move by itself.
+fn wake_key(state: &PlayerState) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut put = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    put(state.paused as u64);
+    put(state.audio_loading as u64);
+    put(state.mixing as u64);
+    put(state.context_revision);
+    put(state.playback_generation);
+    put(state.finished_serial);
+    put(state.empty_next_serial);
+    put(state.error_serial);
+    put(state.volume.to_bits() as u64);
+    put(state.pace.to_bits() as u64);
+    put(state.song_pace.to_bits() as u64);
+    // The DJ mark's level moves the panel's own animation, so it is not news for a resting window.
+    put(state.ab_repeat_available as u64);
+    put(state.duration_ms);
+    put(state.context_index as u64);
+    put(state.context_len as u64);
+    put(state.shuffle as u64);
+    put(state.smart_shuffle as u64);
+    put(state.repeat as u64);
+    put(state.auto_advance as u64);
+    put(state.autoplay as u64);
+    put(state.mix_preview.map_or(0, |p| (p.to_bits() as u64) << 1 | 1));
+    put(state.clip.map_or(0, |p| (p.to_bits() as u64) << 1 | 1));
+    match state.ab_repeat {
+        AbRepeat::Off => put(0),
+        AbRepeat::Start(start) => {
+            put(1);
+            put(start);
+        }
+        AbRepeat::Active { start_ms, end_ms } => {
+            put(2);
+            put(start_ms);
+            put(end_ms);
+        }
+    }
+    // New arcs come with a changed queue or suggestions.
+    put(Arc::as_ptr(&state.upcoming) as usize as u64);
+    put(Arc::as_ptr(&state.suggested) as usize as u64);
+    for b in state.context_uri.bytes() {
+        put(b as u64);
+    }
+    if let Some(t) = &state.now_playing {
+        put(1);
+        for b in t.uri.bytes() {
+            put(b as u64);
+        }
+    } else {
+        put(0);
+    }
+    h
+}
+
 /// A handle to the background player service.
 #[derive(Clone)]
 pub struct Player {
     eq: Arc<EqShared>,
     tx: Sender<PlayerCommand>,
     shared: Arc<Mutex<Arc<PlayerState>>>,
+    wake: Arc<Wake>,
 }
 
 impl Player {
@@ -359,6 +449,8 @@ impl Player {
     pub fn spawn_with(session: AuthSession, cache: AudioCache) -> Self {
         let (tx, rx) = mpsc::channel::<PlayerCommand>();
         let shared = Arc::new(Mutex::new(Arc::new(PlayerState::default())));
+        let wake = Arc::new(Wake::default());
+        let engine_wake = wake.clone();
         let shared2 = shared.clone();
         let eq = Arc::new(EqShared::new());
         let output_eq = eq.clone();
@@ -374,10 +466,15 @@ impl Player {
             };
             let sp = loader.sp.clone();
             loader.spawn(async move { sp.warm_up().await });
-            let engine = Engine::new(shared2, rx, loader, cache, output_eq);
+            let engine = Engine::new(shared2, rx, loader, cache, output_eq, engine_wake);
             engine.run();
         });
-        Self { tx, shared, eq }
+        Self { tx, shared, eq, wake }
+    }
+
+    /// Calls `wake` when what the window shows changes, so it can rest between changes.
+    pub fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.wake.set(wake);
     }
 
     /// Cheap snapshot of the full player state.
@@ -1287,6 +1384,9 @@ enum ComingStage {
 struct Engine {
     output: Option<String>,
     shared: Arc<Mutex<Arc<PlayerState>>>,
+    /// Commands that arrived while the loop rested on the channel.
+    deferred: VecDeque<PlayerCommand>,
+    wake: Arc<Wake>,
     rx: Receiver<PlayerCommand>,
     loader: Loader,
     /// The download behind the current track, if it did not come from the cache.
@@ -1334,6 +1434,7 @@ impl Engine {
         loader: Loader,
         cache: AudioCache,
         eq: Arc<EqShared>,
+        wake: Arc<Wake>,
     ) -> Self {
         let state = PlayerState {
             auto_advance: true,
@@ -1342,6 +1443,8 @@ impl Engine {
         Self {
             output: None,
             shared,
+            deferred: VecDeque::new(),
+            wake,
             rx,
             loader,
             active: None,
@@ -1660,8 +1763,9 @@ impl Engine {
 
     fn publish(&self) {
         let song_pace = self.state.now_playing.as_ref().map_or(1., |t| self.paces.pace(t));
-        let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Arc::new(PlayerState { song_pace, ..self.state.clone() });
+        let state = Arc::new(PlayerState { song_pace, ..self.state.clone() });
+        *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = state.clone();
+        self.wake.published(&state);
     }
 
     fn sync_queue_state(&mut self) {
@@ -2649,14 +2753,17 @@ impl Engine {
         loop {
             // Drain pending commands.
             loop {
-                let cmd = match self.rx.try_recv() {
-                    Ok(cmd) => cmd,
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        self.stop_preview();
-                        self.fade_player();
-                        return;
-                    }
+                let cmd = match self.deferred.pop_front() {
+                    Some(cmd) => cmd,
+                    None => match self.rx.try_recv() {
+                        Ok(cmd) => cmd,
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            self.stop_preview();
+                            self.fade_player();
+                            return;
+                        }
+                    },
                 };
                 self.before_command(&cmd);
                 if self.follow_blend() {
@@ -2998,11 +3105,48 @@ impl Engine {
             if changed {
                 self.publish();
             }
+            if self.can_rest() {
+                if let Some(player) = self.player.as_ref() {
+                    // Nothing sounds any more, so the device has nothing to ask for until the next command.
+                    player.suspend();
+                }
+                match self.rx.recv() {
+                    Ok(cmd) => self.deferred.push_back(cmd),
+                    Err(_) => {
+                        self.stop_preview();
+                        self.fade_player();
+                        return;
+                    }
+                }
+                continue;
+            }
             // The sound is made in its own thread. What is shown here only has to be fresh enough for
             // the words, the levels and the next song; a repeated span needs the shorter step.
-            let step = if self.state.ab_repeat == AbRepeat::Off && !self.state.mixing { 50 } else { 25 };
+            let step = if self.state.paused || (self.state.ab_repeat == AbRepeat::Off && !self.state.mixing) { 50 } else { 25 };
             std::thread::sleep(Duration::from_millis(step));
         }
+    }
+
+    /// Nothing has to be looked at until the next command arrives.
+    fn can_rest(&self) -> bool {
+        self.state.paused
+            && !self.state.audio_loading
+            && self.preview.is_none()
+            && self.clip.is_none()
+            && self.picks.is_none()
+            && self.autoplay.is_none()
+            && !self.blend_needs_look()
+            && self.player.as_ref().is_some_and(AudioOutput::faded)
+    }
+
+    /// A paused blend whose next song is not open yet still has to be prepared while it is close
+    /// enough to the end. Once the output has it, or it is far away, the loop can rest.
+    fn blend_needs_look(&self) -> bool {
+        matches!(
+            &self.coming,
+            Some(ComingSong { blend, stage: ComingStage::Fetching, .. })
+                if blend.leave_ms.saturating_sub(self.state.position_ms) <= BLEND_OPEN_MS
+        )
     }
 
     /// Continues on the device that is there now after the output was unplugged
@@ -3958,7 +4102,7 @@ mod blends {
         let dir = std::env::temp_dir().join(format!("rustify-engine-{}", std::process::id()));
         let cache = AudioCache::new(dir, 1 << 20);
         let loader = Loader::new(ApiClient::new("test"), cache.clone()).unwrap();
-        let engine = Engine::new(Default::default(), rx, loader, cache, Arc::new(EqShared::new()));
+        let engine = Engine::new(Default::default(), rx, loader, cache, Arc::new(EqShared::new()), Arc::new(Wake::default()));
         (engine, tx)
     }
 
@@ -4189,5 +4333,39 @@ mod blends {
         assert_eq!(engine.pending.as_ref().unwrap().title, "a");
         assert_eq!(engine.pending_seek, Some(1500));
         assert!(!engine.pending_auto && !engine.pending_paused);
+    }
+
+    #[test]
+    fn a_resting_window_hears_of_changes_but_not_of_every_step_of_a_song() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let wake = Wake::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        wake.set(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        let mut s = PlayerState { playing: true, now_playing: Some(track("a")), position_ms: 1000, ..Default::default() };
+        wake.published(&s);
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "a song that starts is news");
+        s.position_ms += 50;
+        wake.published(&s);
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "a step of the clock is not");
+        s.volume = 0.5;
+        wake.published(&s);
+        assert_eq!(calls.load(Ordering::Relaxed), 2, "a change beside the clock is");
+        s.paused = true;
+        s.playing = false;
+        wake.published(&s);
+        assert_eq!(calls.load(Ordering::Relaxed), 3, "pausing is");
+        s.position_ms += 500;
+        wake.published(&s);
+        assert_eq!(calls.load(Ordering::Relaxed), 4, "a seek in silence is");
+        s.paused = false;
+        s.playing = true;
+        wake.published(&s);
+        assert_eq!(calls.load(Ordering::Relaxed), 5, "playing again is");
+        s.position_ms += 50;
+        wake.published(&s);
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
     }
 }

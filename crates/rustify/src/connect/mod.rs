@@ -840,6 +840,7 @@ pub struct Receiver {
 fn set_status(tx: &watch::Sender<ConnectState>, status: &str) {
     if tx.borrow().status != status {
         tx.send_modify(|s| s.status = status.into());
+        crate::tray::wake();
     }
 }
 
@@ -848,6 +849,7 @@ fn set_error(tx: &watch::Sender<ConnectState>, error: &str) {
         s.error_seq = s.error_seq.wrapping_add(1);
         s.error = Some(error.into());
     });
+    crate::tray::wake();
 }
 
 fn publish_cluster(
@@ -867,12 +869,14 @@ fn publish_cluster(
         s.cluster = Some(view);
         s.revision = s.revision.wrapping_add(1);
     });
+    crate::tray::wake();
     remote
 }
 
 fn optimistic_command(tx: &watch::Sender<ConnectState>, target: &str, cmd: &Value) {
     let endpoint = cmd["endpoint"].as_str().unwrap_or_default();
     let now = timestamp();
+    let mut changed = false;
     tx.send_modify(|s| {
         let Some(cluster) = s.cluster.as_mut() else {
             return;
@@ -915,13 +919,18 @@ fn optimistic_command(tx: &watch::Sender<ConnectState>, target: &str, cmd: &Valu
                 return;
             }
         }
+        changed = true;
         s.revision = s.revision.wrapping_add(1);
     });
+    if changed {
+        crate::tray::wake();
+    }
 }
 
 fn optimistic_volume(tx: &watch::Sender<ConnectState>, target: &str, raw: u32) {
+    let mut changed = false;
     tx.send_modify(|s| {
-        let changed = s
+        changed = s
             .cluster
             .as_mut()
             .and_then(|c| c.devices.iter_mut().find(|d| d.id == target))
@@ -933,6 +942,9 @@ fn optimistic_volume(tx: &watch::Sender<ConnectState>, target: &str, raw: u32) {
             s.revision = s.revision.wrapping_add(1);
         }
     });
+    if changed {
+        crate::tray::wake();
+    }
 }
 
 impl Receiver {
@@ -964,6 +976,7 @@ impl Receiver {
                         s.status = "Off".into();
                         s.cluster = None;
                     });
+                    crate::tray::wake();
                     if flag.changed().await.is_err() {
                         break;
                     }
@@ -978,6 +991,7 @@ impl Receiver {
                         s.connected = false;
                         s.status = "Connecting…".into();
                     });
+                    crate::tray::wake();
                     let opened = tokio::select! {
                         biased;
                         _ = flag.changed() => break,
@@ -1011,6 +1025,7 @@ impl Receiver {
                         s.connected = false;
                         s.status = err.into();
                     });
+                    crate::tray::wake();
                     if matches!(err, "Rate limited" | "Connect access denied") {
                         delay = 120;
                     }
@@ -1054,6 +1069,7 @@ impl Receiver {
         #[cfg(feature = "lab")]
         let on = on && !lab::fixture::active();
         self.enabled.send_replace(on);
+        crate::tray::wake();
     }
     /// The next state sent to Spotify carries the change, a moment later.
     pub fn set_private(&self, on: bool) {

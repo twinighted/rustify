@@ -816,6 +816,7 @@ mod macos {
                     if res_tx.send((url, bytes)).is_err() {
                         break;
                     }
+                    crate::tray::wake();
                 }
             });
         (spawned.ok().map(|_| req_tx), res_rx)
@@ -1377,6 +1378,7 @@ impl Media {
                     if res_tx.send((uri, url, bytes)).is_err() {
                         break;
                     }
+                    crate::tray::wake();
                 }
             })
             .ok();

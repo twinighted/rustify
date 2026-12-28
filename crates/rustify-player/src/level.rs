@@ -82,7 +82,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let cache = AudioCache::new(&dir, 1 << 20);
         let loader = Loader::new(ApiClient::new("test"), cache.clone()).unwrap();
-        (Engine::new(Default::default(), mpsc::channel().1, loader, cache, Arc::new(EqShared::new())), dir)
+        (Engine::new(Default::default(), mpsc::channel().1, loader, cache, Arc::new(EqShared::new()), Arc::new(Wake::default())), dir)
     }
 
     #[test]
