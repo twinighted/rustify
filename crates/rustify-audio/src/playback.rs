@@ -134,7 +134,7 @@ impl Splice {
 }
 
 /// Which frame of the song is heard now. The output takes frames long before their turn, on Windows
-/// 100 ms, and lyrics would run ahead of the voice by as much.
+/// 100 ms, and a position shown for the frames in it would run ahead of the voice by as much.
 #[derive(Clone, Copy, Default)]
 struct Heard {
     /// The frame after the last one the output has, and when its turn is. Without a time it is now.
@@ -991,6 +991,7 @@ impl Output {
             .and_then(|id| host.device_by_id(&id))
             .or_else(|| host.default_output_device())
             .ok_or("audio output device unavailable")?;
+        #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
         let mut config = device
             .default_output_config()
             .map_err(|e| format!("default output config: {e}"))?
@@ -1798,7 +1799,7 @@ impl Player {
     }
 
     pub fn seek_ms(&self, ms: u64) -> Result<(), String> {
-        // Not the frame before it, or the line of lyrics before this one would show up.
+        // Round up, so a seek to `ms` never lands before it.
         let frames = |ms: u64, rate: u32| (ms * rate as u64).div_ceil(1000);
         match &self.inner {
             PlayerInner::Full(f) => {

@@ -18,13 +18,11 @@ pub enum Action {
     Mute,
     Shuffle,
     Repeat,
-    Lyrics,
     Queue,
     Search,
     Back,
     Forward,
     FullScreen,
-    MiniPlayer,
     Larger,
     Smaller,
     UsualSize,
@@ -39,7 +37,7 @@ pub enum Action {
     GlobalSeekAhead,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 28] = [
+const ACTIONS: [(Action, &str, &str); 26] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -50,13 +48,11 @@ const ACTIONS: [(Action, &str, &str); 28] = [
     (Action::Mute, "Mute", "M"),
     (Action::Shuffle, "Shuffle", "Ctrl+S"),
     (Action::Repeat, "Repeat", "Ctrl+R"),
-    (Action::Lyrics, "Lyrics", "L"),
     (Action::Queue, "Queue", "Q"),
     (Action::Search, "Search", "Ctrl+K"),
     (Action::Back, "Back", "Alt+Left"),
     (Action::Forward, "Forward", "Alt+Right"),
     (Action::FullScreen, "Full screen", "F11"),
-    (Action::MiniPlayer, "Mini player", "Ctrl+Shift+M"),
     (Action::Larger, "Zoom in", "Ctrl++"),
     (Action::Smaller, "Zoom out", "Ctrl+-"),
     (Action::UsualSize, "Default size", "Ctrl+0"),
@@ -319,8 +315,6 @@ impl Desk {
             Action::Shuffle | Action::Repeat if self.audio.context_uri == rustify_core::dj::URI => (),
             Action::Shuffle => self.toggle_shuffle_active(),
             Action::Repeat => self.cycle_repeat_active(),
-            Action::Lyrics if self.v.expanded => self.show_mode(if self.v.stage.mode == 1 { 0 } else { 1 }),
-            Action::Lyrics => self.flip(Pane::Lyrics),
             Action::Queue => self.flip(Pane::Queue),
             Action::Search => {
                 // The big player hides the field.
@@ -340,7 +334,6 @@ impl Desk {
                 ctx.close_popups();
                 self.full_screen()
             }
-            Action::MiniPlayer => self.v.mini_requested |= self.can_mini_player(),
             Action::Larger => self.rescale(ctx, 1),
             Action::Smaller => self.rescale(ctx, -1),
             Action::UsualSize => self.rescale(ctx, 0),
@@ -597,7 +590,7 @@ mod tests {
         }
         assert_eq!(pressed(Key::Char('f'), CTRL), Some(Action::Search));
         assert_eq!(pressed(Key::Char('m'), NONE), Some(Action::Mute));
-        assert_eq!(pressed(Key::Char('m'), shift), Some(Action::MiniPlayer));
+        assert_eq!(pressed(Key::Char('m'), shift), None, "the mini player is gone");
         assert_eq!(pressed(Key::Char('m'), CTRL), None);
         assert_eq!(pressed(Key::Char('m'), Modifiers { system: true, ..NONE }), None, "it is for the system");
     }
@@ -617,6 +610,19 @@ mod tests {
         // Something unreadable, or from a later version.
         let odd: Shortcuts = serde_json::from_str(r#"{"Play":"Hyper+?!","Dance":"D"}"#).unwrap();
         assert_eq!(odd.action(Shortcut::new(Key::Space, NONE)), Some(Action::Play));
+        // An old file with the mini player shortcut still loads, and its keys do nothing now.
+        let old: Shortcuts = serde_json::from_str(r#"{"MiniPlayer":"Ctrl+Shift+M","Play":"Space"}"#).unwrap();
+        let shift = Modifiers { shift: true, ..CTRL };
+        let mut i = input(&[(Key::Char('m'), shift)]);
+        assert_eq!(old.take(&mut i, false, |_| true), None);
+        assert_eq!(i.keys.len(), 1, "the keys stay for other things");
+        assert_eq!(old.action(Shortcut::new(Key::Space, NONE)), Some(Action::Play));
+        // The same for one that opened the lyrics.
+        let old: Shortcuts = serde_json::from_str(r#"{"Lyrics":"L","Play":"Space"}"#).unwrap();
+        let mut i = input(&[(Key::Char('l'), NONE)]);
+        assert_eq!(old.take(&mut i, false, |_| true), None);
+        assert_eq!(i.keys.len(), 1, "the keys stay for other things");
+        assert_eq!(old.action(Shortcut::new(Key::Space, NONE)), Some(Action::Play));
     }
     #[test]
     fn usual_keys_are_not_kept_as_changes() {

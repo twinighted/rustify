@@ -4,13 +4,12 @@
 use super::*;
 use changes::Change;
 use menus::Menu;
-use playback::Movie;
 use rust_glass::{
     animation::{Spring, Tuning},
     geometry::lerp,
     paint::Feather,
 };
-use rustify_core::feed::{FeedLink, FeedTag, Preview};
+use rustify_core::feed::{FeedTag, Preview};
 
 /// How many songs before the last one the next ones are asked for.
 const AHEAD: usize = 5;
@@ -73,13 +72,13 @@ impl Pull {
     }
 }
 
-/// Where a picture lies that is `d` songs below the middle, from there, and how large it is. In a window
-/// `h` high. Those of videos only move. Covers are smaller in the middle and lie next to it at the edges.
-fn place(d: f32, tall: bool, h: f32) -> (f32, Vec2) {
+/// Where a cover lies that is `d` songs below the middle, from there, and how large it is. In a window
+/// `h` high. Covers are smaller in the middle and lie next to it at the edges.
+fn place(d: f32, h: f32) -> (f32, Vec2) {
     let full = vec2(h * PLACE * 9. / 16., h * PLACE);
     let away = d.abs().min(1.);
-    let size = if tall { full } else { Vec2::splat(full.x * lerp(SMALL, 1., away)) };
-    let next = full.y * 0.5 + h * BETWEEN + if tall { full.y } else { full.x } * 0.5;
+    let size = Vec2::splat(full.x * lerp(SMALL, 1., away));
+    let next = full.y * 0.5 + h * BETWEEN + full.x * 0.5;
     let more = (d.abs() - 1.).max(0.) * h * (PLACE + BETWEEN);
     (d.signum() * (next * away + more), size)
 }
@@ -112,7 +111,6 @@ pub struct Feed {
     /// That was seen paused, so when it plays now the listener wanted it.
     quiet: bool,
     pull: Pull,
-    movie: Movie,
 }
 impl Feed {
     fn preview(&self) -> Option<&Preview> {
@@ -176,22 +174,6 @@ fn waves(ui: &mut Ui, cover: Rect, playing: bool, shown: f32) {
 }
 
 impl Desk {
-    /// The button for previews in the glass at the top of a page: a small cover in a frame, taller than
-    /// wide, as in Spotify.
-    pub fn feed_button(&mut self, ui: &mut Ui, a: Rect, art: &ImageSet, label: &str) -> bool {
-        let (r, h) = hit(ui, "previews", a, label);
-        let d = press(ui, &r);
-        let frame = Rect::from_center_size(a.center(), vec2(21., 27.) * (1. - 0.05 * d));
-        ui.painter().stroke(frame, 6., 1.4, Color::white(lerp(0.62, 1., h)));
-        let picture = frame.shrink(2.6);
-        self.cropped(ui, picture, art, 3.8, 1.);
-        ui.painter().fill(picture, 3.8, Color::black(lerp(0.34, 0.2, h)));
-        ui.painter().icon(picture.center() + vec2(0.5, 0.), 10., Icon::Play, Color::WHITE);
-        if r.hovered {
-            tooltip(ui.ctx, r.id, a, label)
-        }
-        r.clicked()
-    }
     /// The middle of a picture over all of `a`, whatever shape that has.
     fn cropped(&mut self, ui: &mut Ui, a: Rect, art: &ImageSet, corner: f32, alpha: f32) {
         ui.painter().fill(a, corner, Color::white(0.08 * alpha));
@@ -207,38 +189,6 @@ impl Desk {
         ui.painter().image(a, corner, id, uv, Color::WHITE.fade(alpha * seen))
     }
 
-    pub fn open_feed(&mut self, link: &FeedLink, title: &str, now: f64) {
-        let resume = self.audio.is_on();
-        if resume {
-            self.toggle()
-        }
-        let mut movie = Movie::default();
-        // Its answers are told from those for the player by their numbers.
-        movie.token = 1 << 32;
-        self.jobs.feed(link.uri.clone(), 0, Vec::new());
-        self.v.feed = Some(Feed {
-            uri: link.uri.clone(),
-            route: self.route.clone(),
-            title: title.to_owned(),
-            songs: Vec::new(),
-            next: None,
-            asked: Some(0),
-            error: None,
-            at: 0,
-            from: 0,
-            moved: f64::NEG_INFINITY,
-            roll: Spring::new(0.),
-            opened: now,
-            closing: None,
-            muted: false,
-            clips: HashMap::new(),
-            heard: None,
-            resume,
-            quiet: !resume,
-            pull: Pull::default(),
-            movie,
-        })
-    }
     pub fn close_feed(&mut self, now: f64) {
         if let Some(mut f) = self.v.feed.take() {
             self.end_feed(&mut f, now, true);
@@ -276,16 +226,9 @@ impl Desk {
             f.clips.insert(url, Some(Arc::new(data.unwrap_or_default())));
         }
     }
-    /// The frames of a video, if it is the one that is seen here.
-    pub fn feed_movie(&mut self, uri: &str, token: u64, now: f64, frames: &mut Vec<Arc<Vec<u8>>>) {
-        if let Some(m) = self.v.feed.as_mut().map(|f| &mut f.movie).filter(|m| m.uri == uri && m.token == token && m.task.is_some()) {
-            m.task = None;
-            if frames.is_empty() { m.video_failed(now) } else { m.video_loaded(now, std::mem::take(frames)) }
-        }
-    }
 
     /// Loads what the song and the one after it need, and plays its sound.
-    fn feed_plays(&mut self, ctx: &mut Context, f: &mut Feed) {
+    fn feed_plays(&mut self, f: &mut Feed) {
         if let (Some(next), None, true) = (f.next, f.asked, f.at + AHEAD >= f.songs.len()) {
             f.asked = Some(next);
             self.jobs.feed(f.uri.clone(), next, f.seen())
@@ -312,16 +255,6 @@ impl Desk {
                 self.player.send(PlayerCommand::PlayClip { data: data.clone(), muted: f.muted })
             }
         }
-        if f.movie.uri != p.track.uri {
-            f.movie.clear(ctx);
-            f.movie.uri = p.track.uri.clone();
-            f.movie.info = p.canvas.clone().filter(|c| c.kind.starts_with("VIDEO"))
-        }
-        let wanted = !ctx.software_renderer() && (!cfg!(windows) || self.extra.canvas);
-        if let (Some(info), true) = (f.movie.info.clone(), wanted && f.movie.frames.is_empty() && f.movie.task.is_none() && f.movie.video_due(ctx.time)) {
-            let token = f.movie.next_token();
-            f.movie.task = Some(self.jobs.movie(p.track.uri.clone(), info, token))
-        }
     }
 
     pub fn feed_window(&mut self, ctx: &mut Context) {
@@ -344,7 +277,7 @@ impl Desk {
         }
         .clamp(0., 1.);
         if closing && t <= 0.001 {
-            return f.movie.clear(ctx);
+            return;
         }
         if t < 1. {
             ctx.request_repaint()
@@ -354,7 +287,7 @@ impl Desk {
         let need = w / 1.6 * SWIPE;
         let covered = self.v.menu.is_some() || self.v.credits.is_some() || self.v.cover_view.is_some() || self.v.artist_modal.is_some();
         if !closing {
-            self.feed_plays(ctx, &mut f);
+            self.feed_plays(&mut f);
             if !covered {
                 let mut step = f.pull.step(ctx.input.scroll.y, now, need);
                 step += ctx.input.take_key(Key::Down) as isize - ctx.input.take_key(Key::Up) as isize;
@@ -451,28 +384,21 @@ impl Desk {
         self.v.feed = Some(f)
     }
 
-    /// The picture of a song: the video, a still of it, or the cover.
+    /// The cover of a song.
     fn feed_picture(&mut self, ui: &mut Ui, f: &mut Feed, n: usize, a: Rect) {
         let Some(p) = f.songs.get(n).cloned() else { return };
-        let video = n == f.at && !f.movie.frames.is_empty();
-        let tall = video || !p.still.sources.is_empty();
         let d = n as f32 - f.roll.value;
-        let (y, size) = place(d, tall, a.height());
+        let (y, size) = place(d, a.height());
         let b = Rect::from_center_size(vec2(a.left() + a.width() * 0.65, a.center().y + y), size);
         if !b.intersects(&a) {
             return;
         }
         let near = 1. - d.abs().min(1.);
-        if !tall && n == f.at {
+        if n == f.at {
             let playing = !f.muted && self.player_clip().is_some();
             waves(ui, b, playing, ((near - 0.7) / 0.3).clamp(0., 1.))
         }
-        ui.painter().shadow(b.translate(vec2(0., 4.)), 12., 30., Color::black(0.5 * near));
-        if video {
-            f.movie.draw(ui, b, 12., true)
-        } else {
-            self.cropped(ui, b, if tall { &p.still } else { &p.track.art }, 12., 1.)
-        }
+        self.cropped(ui, b, &p.track.art, 12., 1.);
         ui.painter().stroke(b, 12., 1., Color::white(0.1))
     }
 
@@ -499,13 +425,12 @@ impl Desk {
         let room = whole.min(mid - wide * SMALL * 0.88 - left_edge);
         let size = (a.width() * 0.031).clamp(19., 38.);
         let share = self.player_clip();
-        let thumb = 54.;
 
         // The title stands on the line of the artist, with room for two lines, so that one does not move the other.
         let title = clamp(ui, &p.track.title, size, Weight::Bold, room, 3);
         let two = ui.layout_text("A\nA", &TextStyle::new(size).weight(Weight::Bold)).size.y;
         let high = ui.ctx.animate(ui.make_id("title-high"), title.size.y.max(two), Tuning::SMOOTH);
-        let base = a.center().y - (high + 6. + 22. + 18. + thumb) * 0.5 + high;
+        let base = a.center().y - (high + 6. + 22. + 18.) * 0.5 + high;
         let base = (base * ui.ctx.pixels_per_point).round() / ui.ctx.pixels_per_point;
         let shown = ui.opacity;
         if x < 1. {
@@ -547,19 +472,9 @@ impl Desk {
         by(ui, &p.track, if same { 0. } else { -up * 11. * (1. - x) }, true);
         ui.opacity = shown;
 
-        // The cover, where the picture is that of a video, and how far the preview is.
+        // How far the preview is.
         let y = y + 22. + 18.;
-        let small = |p: &Preview| !p.still.sources.is_empty();
-        let beside = ui.ctx.animate_bool(ui.make_id("beside"), small(&p), Tuning::SMOOTH).clamp(0., 1.);
-        for (p, k) in [(&old, gone), (&p, seen)] {
-            if small(p) && k > 0. {
-                ui.opacity = shown * k;
-                self.cropped(ui, rect(left_edge, y, thumb, thumb), &p.track.art, 6., 1.)
-            }
-        }
-        ui.opacity = shown;
-        let from = left_edge + (thumb + 14.) * beside;
-        let line = rect(from, y + lerp(2., thumb * 0.5, beside) - 2., (room - (from - left_edge)).min(318. - (from - left_edge)), 4.);
+        let line = rect(left_edge, y, room.min(318.), 4.);
         if p.audio.is_some() {
             ui.painter().fill(line, Corner::Capsule, Color::white(0.22));
             if let Some(share) = share {
@@ -605,7 +520,7 @@ impl Desk {
         }
         ui.opacity = shown;
         if let Some(tag) = picked {
-            self.feed_tag(ui.ctx, f, &tag)
+            self.feed_tag(f, &tag)
         }
         left
     }
@@ -638,10 +553,8 @@ impl Desk {
         left
     }
     /// Goes over to the previews of a genre, in the same window.
-    fn feed_tag(&mut self, ctx: &mut Context, f: &mut Feed, tag: &FeedTag) {
+    fn feed_tag(&mut self, f: &mut Feed, tag: &FeedTag) {
         self.player.send(PlayerCommand::StopClip);
-        f.movie.clear(ctx);
-        f.movie.uri.clear();
         self.jobs.feed(tag.uri.clone(), 0, Vec::new());
         (f.uri, f.title) = (tag.uri.clone(), format!("#{}", tag.title));
         f.songs.clear();
@@ -681,15 +594,6 @@ impl Desk {
 mod tests {
     use super::*;
 
-    /// `RUSTIFY_REAL` is a video of Spotify.
-    #[test]
-    #[ignore = "needs a file of Spotify"]
-    fn real_videos_can_be_played() {
-        let bytes = std::fs::read(std::env::var("RUSTIFY_REAL").unwrap()).unwrap();
-        let since = Instant::now();
-        let frames = native::decode_canvas(bytes).expect("a video");
-        println!("video: {} frames in {:?}", frames.len(), since.elapsed());
-    }
     #[test]
     fn a_swipe_goes_one_song_on() {
         const NEED: f32 = 170.;
@@ -710,17 +614,15 @@ mod tests {
     #[test]
     fn covers_grow_toward_the_edges_and_never_touch() {
         let h = 700.;
-        let (y, size) = place(0., false, h);
+        let (y, size) = place(0., h);
         assert!(y == 0. && (size.x - h * PLACE * 9. / 16. * SMALL).abs() < 0.01);
         // The next one looks in from the edge.
-        let (y, size) = place(1., false, h);
+        let (y, size) = place(1., h);
         assert!(y - size.y * 0.5 < h * 0.5 - 20. && (size.x - h * PLACE * 9. / 16.).abs() < 0.01);
-        for (one, two) in [(false, false), (false, true), (true, false), (true, true)] {
-            for k in 0..=20 {
-                let d = k as f32 / 20.;
-                let ((a, s), (b, t)) = (place(-d, one, h), place(1. - d, two, h));
-                assert!(b - t.y * 0.5 - (a + s.y * 0.5) >= h * BETWEEN - 0.01, "{one} {two} {d}")
-            }
+        for k in 0..=20 {
+            let d = k as f32 / 20.;
+            let ((a, s), (b, t)) = (place(-d, h), place(1. - d, h));
+            assert!(b - t.y * 0.5 - (a + s.y * 0.5) >= h * BETWEEN - 0.01, "{d}")
         }
     }
 }

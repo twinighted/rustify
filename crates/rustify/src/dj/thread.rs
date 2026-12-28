@@ -252,9 +252,6 @@ fn fly(ui: &mut Ui, paint: &Paint, from: Rect, to: Rect, l: &Rc<TextLayout>, s: 
     let one_line = to.height() <= LINE + 0.5;
     let color = |c: Color| Color::hex(0x35383f).fade(smoothstep(0., 0.05, go)).lerp(c, smoothstep(0.04, 0.32, go));
     let mut p = ui.painter();
-    if lift > 0.01 {
-        p.shadow(a.translate(vec2(0., 7. * lift)), LINE * 0.5, 4. + 9. * lift, Color::black(0.34 * lift))
-    }
     p.gradient(a, LINE * 0.5, color(paint.yours[0]), color(paint.yours[1]), vec2(0., 1.));
     // One line goes on where it stood in the field. More of them are only laid out on the way.
     let words = if one_line { 1. } else { smoothstep(0.2, 0.7, go) };

@@ -320,7 +320,7 @@ async fn audit(a: &mut Audit, size: (u32, u32)) {
         w.scroll_up().await;
     }
     if part(a, "panes") {
-        for (name, pane) in [("queue", Pane::Queue), ("lyrics", Pane::Lyrics), ("details", Pane::Details), ("devices", Pane::Connect), ("output", Pane::AudioOutput)] {
+        for (name, pane) in [("queue", Pane::Queue), ("details", Pane::Details), ("devices", Pane::Connect), ("output", Pane::AudioOutput)] {
             w.go(list("m_road")).await;
             w.desk().v.pane = pane;
             w.wait().await;
@@ -334,9 +334,6 @@ async fn audit(a: &mut Audit, size: (u32, u32)) {
         w.desk().expand_player();
         w.wait().await;
         a.look(&mut w, "stage");
-        w.tap(Key::Char('l'));
-        w.wait().await;
-        a.look(&mut w, "stage-lyrics");
         w.tap(Key::Escape);
         w.wait().await;
         w.desk().v.expanded = false;
@@ -583,44 +580,4 @@ pub(crate) fn screen_in_all_languages(tag: &str, mut draw: impl FnMut() -> Headl
     }
     i18n::set(i18n::Language::English);
     std::fs::write(out.join(format!("audit-{tag}.txt")), text).expect("a writable folder");
-}
-
-/// The mini player, and what comes before the app itself.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn audit_of_small_windows() {
-    let mut found = BTreeMap::<(&'static str, String), (String, BTreeSet<String>)>::new();
-    let mut note = |tag: &str, language: i18n::Language, all: Vec<Fault>, usual: &mut HashSet<(&'static str, String)>| {
-        for f in all {
-            if language == i18n::Language::English {
-                usual.insert((f.kind, f.key.clone()));
-            } else if usual.contains(&(f.kind, f.key.clone())) {
-                continue;
-            }
-            found.entry((f.kind, format!("{tag}: {}", f.key))).or_insert_with(|| (f.seen, BTreeSet::new())).1.insert(format!("{language:?}"));
-        }
-    };
-    let words: Vec<_> = i18n::Language::ALL.into_iter().map(|l| (l, Words::of(l))).collect();
-    for (_, name) in Skin::ALL {
-        for (size, open, tag) in [((320, 420), false, "cover"), ((420, 150), false, "line"), ((380, 620), true, "lyrics")] {
-            let mut w = Walk::playing(size).await;
-            w.wait().await;
-            let (glow, mut usual) = (w.app.1, HashSet::new());
-            for (language, words) in &words {
-                i18n::set(*language);
-                w.host.settle(&mut Small(&mut w.app.0, glow, open), 1.);
-                note(&format!("mini {name} {tag}"), *language, faults(&w.host.ctx, words, &[]), &mut usual);
-                if *language == i18n::Language::Russian {
-                    w.save(&format!("au-mini-{name}-{tag}"))
-                }
-            }
-            i18n::set(i18n::Language::English);
-        }
-    }
-    let out = PathBuf::from(std::env::var("LAB_OUT").unwrap_or("target/ui-lab/shots".into()));
-    let mut text = String::new();
-    for ((kind, key), (seen, languages)) in &found {
-        let _ = writeln!(text, "{kind}  [{key}]  {seen:?}\n    {}", languages.iter().cloned().collect::<Vec<_>>().join(", "));
-    }
-    std::fs::write(out.join("audit-small.txt"), text).expect("a writable folder");
 }

@@ -24,12 +24,10 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
         glow: Some(glow(&mut host.ctx)),
         login_since: None,
         proxy: None,
-        css: css::CssWatcher::new(css::default_css_path()),
         display: None,
         display_at: 0.,
         stored_zoom: 0,
         stored_reduce: false,
-        mini: mini::MiniWindow::default(),
     }
 }
 
@@ -275,7 +273,6 @@ async fn live_memory_navigation() {
             if start.elapsed().as_millis() > 900
                 && app.0.loading.is_empty()
                 && app.0.art.idle()
-                && !app.0.movie.busy()
                 && !app.0.audio.audio_loading
             {
                 break;
@@ -287,7 +284,6 @@ async fn live_memory_navigation() {
     host.ctx.theme.dark = true;
     let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
     desk.v.restore = None;
-    desk.extra.canvas = true;
     desk.player.set_auto_advance(false);
     desk.player.set_volume(0.);
     let mut app = Demo(desk, glow(&mut host.ctx));
@@ -338,7 +334,6 @@ async fn live_memory_navigation() {
         app.0.player.play_track(song);
         settle(&mut host, &mut app).await;
         assert!(app.0.audio.is_playing() && app.0.audio.position_ms > 200);
-        assert!(app.0.movie.frames.is_empty());
     }
     for (label, route) in [
         ("liked", liked),
@@ -364,20 +359,8 @@ async fn live_memory_navigation() {
     }
     app.0.v.pane = Pane::Details;
     settle(&mut host, &mut app).await;
-    eprintln!("details frames={}", app.0.movie.frames.len());
-    if app.0.movie.frames.is_empty() {
-        // Tracks without a Canvas still exercise texture upload and cleanup.
-        app.0.movie.available = Some(true);
-        let size = (worker::VW * worker::VH * 3 / 2) as usize;
-        app.0.movie.frames.push(Arc::new(vec![128; size]));
-        host.step(&mut app, 0.05, &[]);
-    }
-    let frame = Arc::downgrade(&app.0.movie.frames[0]);
     app.0.v.pane = Pane::None;
     settle(&mut host, &mut app).await;
-    settle(&mut host, &mut app).await;
-    assert!(frame.upgrade().is_none());
-    assert!(app.0.movie.frames.is_empty() && !app.0.movie.busy());
     app.0.player.stop();
     settle(&mut host, &mut app).await;
     eprintln!("idle");
@@ -672,18 +655,6 @@ async fn live_catalog() {
         .ok()
         .expect("episode");
     assert!(!ep.show_uri.is_empty());
-    let info = canvas::load_canvas(&pf, "spotify:track:3zOYmiNOuyDL0ClxJcEJ0T")
-        .await
-        .ok()
-        .flatten()
-        .expect("canvas");
-    let bytes = canvas::download_canvas(&api, &info)
-        .await
-        .ok()
-        .expect("clip");
-    let frames = native::decode_canvas(bytes).expect("decoder");
-    println!("{} frames", frames.len());
-    assert!(frames.len() > 5 && frames[0] != frames[5]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

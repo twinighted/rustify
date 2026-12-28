@@ -8,7 +8,7 @@ so find out first which one it is:
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. Spotify is the only theme at present. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
 | **A color theme** | One CSS file that only names colors. It goes with every theme. | Everyone, in the gallery, once its pull request is merged. [Part two](#part-two-a-color-theme) |
-| **A change for oneself** | The settings of the theme in use, under **Themes > Appearance**, such as other corners and sizes. Or Custom CSS, which lies over every theme. | Only the person who made it. No pull request. [CUSTOM_CSS.md](https://github.com/Davidonchik/rustify/blob/main/themes/CUSTOM_CSS.md) |
+| **A change for oneself** | The settings of the theme in use, under **Themes > Appearance**, such as other corners and sizes. Or a color theme of one's own. | Only the person who made it. No pull request. [THEME_FILE.md](https://github.com/Davidonchik/rustify/blob/main/themes/THEME_FILE.md) |
 
 **CSS does not make a theme.** A file that gives Spotify other corners, sizes and colors is a change
 for oneself, however good it looks. It is not taken into the project, a test turns it down, and the app only
@@ -111,10 +111,10 @@ let haze = self.extra.theme_number("haze") / 100.;
 ### What a theme has to do
 
 1. **All of the app works in it**: Home, search, playlists, albums, artists, profiles, the library, local
-   files, the queue, lyrics, devices, DJ, Mix with its editor, the equalizer, settings, menus, dialogs, the
-   big player, full screen and the mini player.
+   files, the queue, devices, DJ, Mix with its editor, the equalizer, settings, menus, dialogs, the
+   big player and full screen.
 2. **The other themes stay as they are.** Take the same pictures before and after, and compare them.
-3. **Color themes and Custom CSS go on working.** Take colors from `css::active()`, `accent_color()`,
+3. **Color themes go on working.** Take colors from `css::active()`, `accent_color()`,
    `text_color()` and `muted_color()`, never as fixed numbers in a page.
 4. Text is easy to read, at least 4.5:1, and everything works at the smallest size of the window, with the
    keyboard and in every language. New text needs a translation in every language.
@@ -126,7 +126,7 @@ let haze = self.extra.theme_number("haze") / 100.;
 - **One pull request with the theme and nothing else.** New features, fixes and other changes that came up
   on the way get their own. A theme is large enough to read as it is.
 - **Title**: `Theme: Night Drive`.
-- **Description**: what it is about in a few sentences, pictures of Home, a playlist, the lyrics, the queue
+- **Description**: what it is about in a few sentences, pictures of Home, a playlist, the queue
   and the settings, what does not work yet, on which systems you tried it, and that an assistant wrote it,
   if one did.
 - `cargo test --locked --workspace` passes, and so does the **Test** workflow on all three systems.
@@ -198,8 +198,8 @@ Save the file in the themes folder. It appears on the Themes page at once, and a
 then on the app changes with every save. The pencil on its card leads to its page, which lists lines without
 effect and colors that are hard to read. Nothing may be left there.
 
-Then look at these, in every color theme: **Home**, a **playlist** with a song playing, the **lyrics**,
-the **queue**, a **menu** by right click and the **settings**. Ask yourself:
+Then look at these, in every color theme: **Home**, a **playlist** with a song playing, the **queue**,
+a **menu** by right click and the **settings**. Ask yourself:
 
 - Is every line of text easy to read, the grey ones too?
 - Does the song that is playing stand out in its list?
@@ -219,7 +219,7 @@ Every variable may be left out, and then that part stays as the theme has it. Co
 | `--bg-bottom` | color | Bottom of the window. Spotify has only `--bg-top`. |
 | `--bg-color` | color or `linear-gradient(a, b)` | Both of them at once. |
 | `--bg-glow` | color | A soft light at the top right. |
-| `--wallpaper-opacity` | 0 to 1 | How much of the blurred cover is seen over the background. Not used by Spotify. |
+| `--wallpaper-opacity` | 0 to 1 | Kept for older files. It has no effect now. |
 | `--bg-overlay-opacity` | 0 to 1 | How much that cover is darkened, 1 is usual. |
 | `--accent` | color | The current song, switches, sliders, whatever is on. |
 | `--text` | color | Titles and names. |
@@ -241,7 +241,7 @@ Every variable may be left out, and then that part stays as the theme has it. Co
 | `--play-color` | color | The sign on it. |
 | `--icon-color` | color | Icons, `--muted` otherwise. |
 | `--icon-hover-bg` | color | The circle behind an icon under the pointer. |
-| `--glass-tint` | 0 to 1 | From clear to milky glass, 0.22 is usual. Kept for older files. `--glass-opacity` is an older name for it. |
+| `--glass-tint` | 0 to 1 | Kept for older files. It has no effect now. `--glass-opacity` is an older name for it. |
 
 Other names are fine when `var()` uses them, such as `--pink: #ff7ab8; --accent: var(--pink);`.
 
@@ -262,8 +262,6 @@ And some advice:
   bright one for `--accent`, and maybe a second bright one for `--play-bg`.
 - Give `--muted` and `--faint` a touch of the color of the background instead of plain grey.
 - Keep `--bg-bottom` darker than `--bg-top`, and `--bg-glow` below 0.35.
-- Leave `--wallpaper-opacity` out, or keep it at 0.1 or less. Covers have any color, and more of them
-  hides the colors of the theme.
 - Set `--bg-top`, `--bg-bottom`, `--accent`, `--text`, `--muted`, `--ink`, `--surface-bg`,
   `--button-active-bg`, `--button-active-color`, `--play-bg` and `--play-color`. That is enough.
 

@@ -29,8 +29,6 @@ pub(crate) enum MixAction {
     Panel(Pane),
     ExpandPlayer,
     FullScreen,
-    /// Another theme, for the other version of the interface.
-    UseTheme(String),
     Switch(String, Box<[Track; 2]>),
     Toggle(String),
     Shuffle,
@@ -209,8 +207,6 @@ pub struct Mixer {
     pub(crate) editor: Option<Editor>,
     pub(crate) confirm: Option<MixAction>,
     pub(crate) panel_width: Option<f32>,
-    /// Wakes the app while there is something to plan, see [`App::woken`].
-    ticking: Option<tokio::task::JoinHandle<()>>,
     /// A channel of its own, because a minimized window reads no other events.
     pub(crate) tx: mpsc::Sender<Loaded>,
     pub(crate) rx: mpsc::Receiver<Loaded>,
@@ -218,14 +214,7 @@ pub struct Mixer {
 impl Default for Mixer {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { tempos: HashMap::new(), asked: HashSet::new(), grids: HashMap::new(), retry: None, sent: None, editor: None, confirm: None, panel_width: None, ticking: None, tx, rx }
-    }
-}
-impl Drop for Mixer {
-    fn drop(&mut self) {
-        if let Some(t) = self.ticking.take() {
-            t.abort()
-        }
+        Self { tempos: HashMap::new(), asked: HashSet::new(), grids: HashMap::new(), retry: None, sent: None, editor: None, confirm: None, panel_width: None, tx, rx }
     }
 }
 /// Name Spotify shows for a transition, `Auto` when nothing is stored for the pair.
@@ -259,7 +248,6 @@ pub fn mix_play(ui: &mut Ui, a: Rect, playing: bool, loading: bool) -> bool {
     let (r, h) = hit(ui, "context", a, if playing { tr("Pause") } else { tr("Play") });
     let b = PressEffect::update(ui.ctx, &r, 1.).rect.expand(1.2 * h);
     let mut p = ui.painter();
-    p.shadow(b, Corner::Capsule, 12., Color::black(0.35));
     p.fill(b, Corner::Capsule, accent_color());
     p.fill(b.shrink(3.), Corner::Capsule, Color::BLACK);
     p.gradient(b.shrink(5.), Corner::Capsule, Color::hex(0x282828), Color::hex(0x737373), vec2(0.4, 1.));
@@ -440,19 +428,6 @@ impl Desk {
         let blends = blend.iter().map(|([a, b], blend)| ((a.clone(), b.clone()), *blend)).collect();
         self.player.send(PlayerCommand::SetMix { context_uri: context.clone(), blends });
         self.mixer.sent = blend.map(|(songs, blend)| (context.clone(), songs, blend));
-        let m = &mut self.mixer;
-        if m.sent.is_none() {
-            if let Some(t) = m.ticking.take() {
-                t.abort()
-            }
-        } else if m.ticking.is_none() {
-            m.ticking = Some(tokio::spawn(async {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    crate::tray::wake()
-                }
-            }))
-        }
     }
 
     // ----- in the playlist -----

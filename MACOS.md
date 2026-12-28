@@ -93,6 +93,4 @@ expected and protects your Spotify tokens from being read by other apps.
 
 ## Limitations (same as Linux)
 
-- Canvas video (MP4) is not decoded on macOS yet (stub instead of Windows
-  Media Foundation);
 - Widevine / MP4 video tracks are not supported.

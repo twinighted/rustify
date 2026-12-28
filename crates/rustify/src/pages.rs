@@ -206,10 +206,6 @@ fn playing_now(items: &[RecentItem], song: &str, list: &str) -> Option<usize> {
     last(song).or_else(|| last(list))
 }
 
-/// The buttons at the ends of a shelf in the Apple Music version, and how far they are from its edge.
-pub const PADDLE: Vec2 = vec2(26., 48.);
-pub const PADDLE_EDGE: f32 = 20.;
-
 /// What the page of a shelf of an artist is called.
 pub fn shelf_title(shelf: ArtistShelf, name: &str) -> String {
     match shelf {
@@ -221,7 +217,7 @@ pub fn shelf_title(shelf: ArtistShelf, name: &str) -> String {
 
 impl Desk {
     pub fn page(&mut self, ui: &mut Ui, route: &Route, p: Option<&Page>) {
-        let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::User(_) | Page::Cards(_) | Page::Records(_) | Page::Genre(_))));
+        let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::User(_) | Page::Cards(_) | Page::Genre(_))));
         let draw = |ui: &mut Ui| match (route, p) {
             (Route::Settings, _) => self.settings(ui),
             (Route::Themes, _) => self.themes_page(ui),
@@ -237,7 +233,6 @@ impl Desk {
                 Page::Episode(e) => self.episode(ui, e),
                 Page::User(u) => self.user(ui, route, u),
                 Page::Cards(c) => self.cards_page(ui, route, c),
-                Page::Records(_) => (),
                 Page::Genre(g) => self.genre_page(ui, g),
                 Page::Files(ts) => self.files(ui, ts),
                 _ => (),
@@ -442,10 +437,7 @@ impl Desk {
                 order = order.map(|o| self.in_mood(&l.tracks, o))
             }
         }
-        if let Page::Album(a) = p {
-            order = self.album_order(a)
-        }
-        let Some(mut h) = Head::of(p) else { return };
+        let Some(h) = Head::of(p) else { return };
         ui.spacing = 0.;
         self.head(ui, &h, order.as_deref());
         ui.space(12.);
@@ -607,8 +599,7 @@ impl Desk {
         match album.as_ref().and_then(|r| self.pages.get(r).cloned()).as_deref() {
             Some(Page::Album(a)) if a.tracks.len() > 1 => {
                 section_title(ui, &tf("From {title}", &[("title", &a.title)]));
-                let order = self.album_order(a);
-                self.rows(ui, Rows { name: &a.title, uri: &a.uri, tracks: &a.tracks, order: order.as_deref(), own: None, limit: usize::MAX, art: false })
+                self.rows(ui, Rows { name: &a.title, uri: &a.uri, tracks: &a.tracks, order: None, own: None, limit: usize::MAX, art: false })
             }
             _ => {
                 // Wait for the album page instead of briefly flashing the
@@ -754,7 +745,7 @@ impl Desk {
             };
             let icon_only = a.width() >= x + 44. + 40. + 4.;
             if icon_only {
-                // Slightly larger in Liquid Glass so it sits evenly beside the other actions.
+                // Sits evenly beside the other actions.
                 let dl = if flat { side } else { side + 4. };
                 let pressed = download_button(ui, "download", mid(x - (dl - side) * 0.5, dl, dl), state);
                 if pressed {
@@ -1983,28 +1974,6 @@ impl Desk {
         if x > 0. {
             let x = if x >= end - 1. { max } else { (x * pitch / old).min(max) };
             restore_scroll_offset(ui, "strip", vec2(x, 0.))
-        }
-    }
-    /// Lets a row whose columns are `pitch` apart come to rest at the start of one of them after a swipe.
-    pub fn strip_settles(&self, ui: &mut Ui, pitch: f32, max: f32) {
-        let id = ui.make_id("strip-swipe");
-        let (was, way, at): (f32, f32, f64) = ui.ctx.get(id);
-        let (x, now) = (scroll_offset(ui, "strip").x, ui.ctx.time);
-        let moved = ui.ctx.input.scroll.x != 0. && (x - was).abs() > 0.01;
-        if moved {
-            ui.ctx.set(id, (x, x - was, now));
-            ui.ctx.request_repaint_after(Duration::from_millis(100))
-        } else if way != 0. && now - at < 0.09 {
-            ui.ctx.request_repaint_after(Duration::from_millis(100))
-        } else if way != 0. {
-            // It goes on to the next one unless it was only touched.
-            let n = x / pitch.max(1.);
-            let n = if way > 0. { (n + 0.8).floor() } else { (n - 0.8).ceil() };
-            let to = (n * pitch).clamp(0., max);
-            scroll_to(ui, "strip", vec2(to, 0.));
-            ui.ctx.set(id, (to, 0f32, now))
-        } else {
-            ui.ctx.set(id, (x, 0f32, now))
         }
     }
     /// A titled row of tiles that scrolls sideways. `bleed` lets it run past the column on both sides.

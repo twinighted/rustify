@@ -1,20 +1,14 @@
-use crate::ui_kit::{ACCENT, FAINT, INK, MUTED, WHITE};
-use rust_glass::{prelude::*, winit::window::Window};
-use rustify_core::user_data;
+use crate::ui_kit::WHITE;
+use rust_glass::prelude::*;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Condvar, Mutex, MutexGuard,
-    },
-    time::{Duration, SystemTime},
+    path::Path,
 };
 
 /// Panels of the Spotify version, and the cards on them.
 pub const PANEL: Color = Color::hex(0x121212);
-pub const CARD: Color = Color::hex(0x1f1f1f);
+pub const CARD: Color = Color::hex(0x282828);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CustomTheme {
@@ -71,17 +65,16 @@ pub struct CustomTheme {
 
 type Size = (&'static str, fn(&mut CustomTheme) -> &mut Option<f32>, f32, f32);
 /// What a style changes about the shape of the interface, with the least and the most.
-pub const SIZES: [Size; 10] = [
+/// The corners of buttons and the glass variables are not here: buttons are always pills, and the
+/// glass ones are still read from older files without an effect.
+pub const SIZES: [Size; 7] = [
     ("--radius", |t| &mut t.radius, 0., 42.),
-    ("--button-radius", |t| &mut t.button_radius, 0., 24.),
     ("--cover-radius", |t| &mut t.cover_radius, 0., 40.),
     ("--gap", |t| &mut t.gap, 4., 28.),
     ("--library-width", |t| &mut t.library_width, 240., 420.),
     ("--row-height", |t| &mut t.row_height, 38., 72.),
     ("--cover-size", |t| &mut t.cover_size, 110., 260.),
     ("--cover-space", |t| &mut t.cover_space, 8., 40.),
-    ("--refraction", |t| &mut t.refraction, 0., 2.),
-    ("--edge-light", |t| &mut t.edge_light, 0., 2.),
 ];
 
 /// User-chosen colors for common interface elements, stored as `0xRRGGBB`.
@@ -146,9 +139,6 @@ impl CustomTheme {
         }
         Self { blur: None, ..self }
     }
-    pub fn has_custom_bg(&self) -> bool {
-        self.bg_top.is_some() || self.bg_bottom.is_some()
-    }
     /// Colors of the Spotify desktop app.
     fn spotify() -> Self {
         let gray = |hex| Some(Color::hex(hex));
@@ -206,9 +196,7 @@ impl CustomTheme {
 
 thread_local! {
     static ACTIVE_THEME: RefCell<CustomTheme> = RefCell::new(CustomTheme::default());
-    /// What the listener's own file says, without the colors of the version below it.
-    static OWN: Cell<CustomTheme> = Cell::new(CustomTheme::default());
-    /// The chosen theme, below that file.
+    /// The chosen theme.
     static THEME: Cell<CustomTheme> = Cell::new(CustomTheme::default());
     /// What was shown when the theme changed, and how much of the way to the new one is done.
     static FADE: Cell<Option<(CustomTheme, f32)>> = const { Cell::new(None) };
@@ -241,7 +229,7 @@ pub fn resolve_in(own: CustomTheme) -> CustomTheme {
 
 fn refresh_active() {
     let palette = COLORS.with(|cell| cell.borrow().to_theme());
-    let theme = resolve_in(palette.over(OWN.get()).over(THEME.get()));
+    let theme = resolve_in(palette.over(THEME.get()));
     let shown = match FADE.get() {
         Some((from, t)) => from.toward(theme, t * t * (3. - 2. * t)),
         None => theme,
@@ -257,11 +245,6 @@ pub fn set_theme(theme: CustomTheme, fade: bool) {
     }
 }
 
-/// Whether the theme has a background of its own.
-pub fn theme_has_bg() -> bool {
-    THEME.get().has_custom_bg()
-}
-
 /// Moves on from the theme before.
 pub fn tick(ctx: &mut Context) {
     let Some((from, t)) = FADE.get() else { return };
@@ -271,15 +254,10 @@ pub fn tick(ctx: &mut Context) {
     ctx.request_repaint()
 }
 
-/// The active skin and custom CSS without the element-color overrides, for
-/// showing the fallback color in the color settings.
+/// The theme without the element-color overrides, for showing the fallback color in the color
+/// settings.
 pub fn base_active() -> CustomTheme {
-    resolve_in(OWN.get().over(THEME.get()))
-}
-
-pub fn set_active(theme: CustomTheme) {
-    OWN.set(theme);
-    refresh_active();
+    resolve_in(THEME.get())
 }
 
 pub fn set_colors(colors: ThemeColors) {
@@ -290,100 +268,11 @@ pub fn set_colors(colors: ThemeColors) {
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
-    ctx.theme.control_corner = t.button_radius.map_or(Corner::Capsule, Corner::Radius);
+    ctx.theme.control_corner = Corner::Capsule;
     // Menus and dialogs of the Spotify design go with the panels of a theme.
     if t.panel.is_some_and(|c| c != PANEL) && ctx.theme.flat.is_some() {
         ctx.theme.flat = t.surface_bg.map(|c| Color { a: 1., ..c }.lerp(Color::WHITE, 0.03))
     }
-}
-
-pub fn default_css_path() -> PathBuf {
-    user_data::data_dir().join("custom.css")
-}
-
-const TEMPLATE_CSS: &str = r#"/* Rustify Custom CSS — changes apply immediately (hot-reload)
- *
- * Examples:
- *
- * :root {
- *   --bg-top: #121212;
- *   --bg-bottom: #000000;
- *   --accent: #1ed760;
- *   --text-color: #ffffff;
- *   --muted-color: #b3b3b3;
- *   --radius: 14px;
- *   --cover-radius: 10px;
- * }
- *
- * body {
- *   background: linear-gradient(#1c1c1c, #000000);
- * }
- *
- * button {
- *   background-color: #2a2a2a;
- *   color: #ffffff;
- *   opacity: 1.0;
- * }
- *
- * button:hover {
- *   background-color: #3a3a3a;
- * }
- *
- * button.primary {
- *   background-color: #1ed760;
- *   color: #000000;
- * }
- *
- * .surface {
- *   background-color: rgba(255, 255, 255, 0.08);
- *   opacity: 1.0;
- * }
- */
-"#;
-
-pub fn ensure_template(path: &Path) {
-    if !path.exists() {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(path, TEMPLATE_CSS);
-    }
-}
-
-/// Shows the folder of the listener's own style, which is made if it is not there yet.
-pub fn open_folder(path: &Path) {
-    ensure_template(path);
-    show_folder(path)
-}
-
-/// Shows a folder, or the one that a file is in.
-pub fn show_folder(path: &Path) {
-    use std::process::Command;
-
-    let parent = if path.is_dir() { Some(path) } else { path.parent() };
-    let Some(parent) = parent else { return };
-    #[cfg(windows)]
-    {
-        let mut explorer = Command::new("explorer.exe");
-        if path.is_file() {
-            explorer.arg(format!("/select,{}", path.display()));
-        } else {
-            explorer.arg(parent);
-        }
-        let _ = explorer.spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let mut open = Command::new("open");
-        if path.is_file() {
-            open.arg("-R").arg(path);
-        } else {
-            open.arg(parent);
-        }
-        launch(&mut open)
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    launch(Command::new("xdg-open").arg(parent))
 }
 
 /// Starts a program and waits for it on the side. Without that it stays in the process list until
@@ -397,7 +286,6 @@ fn launch(command: &mut std::process::Command) {
 
 /// Open a local file with the system default application.
 pub fn open_file(path: &Path) {
-    ensure_template(path);
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -433,208 +321,6 @@ pub fn open_file(path: &Path) {
     launch(std::process::Command::new("open").arg(path));
     #[cfg(all(unix, not(target_os = "macos")))]
     launch(std::process::Command::new("xdg-open").arg(path));
-}
-
-fn file_signature(path: &Path) -> Option<(SystemTime, u64)> {
-    let meta = std::fs::metadata(path).ok()?;
-    let modified = meta.modified().ok()?;
-    Some((modified, meta.len()))
-}
-
-/// What the watcher thread rests on while custom CSS is off and between looks. The mutex makes a
-/// switch or a stop and the wait that follows it one step, so no wakeup is lost.
-#[derive(Default)]
-struct Watch {
-    stopped: AtomicBool,
-    enabled: AtomicBool,
-    lock: Mutex<()>,
-    wake: Condvar,
-}
-
-impl Watch {
-    fn stop(&self) {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.stopped.store(true, Ordering::Relaxed);
-        self.wake.notify_all();
-    }
-    fn set_enabled(&self, on: bool) {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.enabled.store(on, Ordering::Relaxed);
-        if on {
-            self.wake.notify_all();
-        }
-    }
-    /// Sleeps up to `wait` while enabled, or until custom CSS is switched on or the app closes while
-    /// it is off.
-    fn sleep(&self, wait: Duration) {
-        let guard: MutexGuard<'_, ()> = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.stopped.load(Ordering::Relaxed) {
-            return;
-        }
-        if self.enabled.load(Ordering::Relaxed) {
-            drop(self.wake.wait_timeout(guard, wait));
-        } else {
-            drop(self.wake.wait(guard));
-        }
-    }
-}
-
-/// Lazily loads `custom.css` on the first enabled poll and watches it for
-/// changes from a background thread. The file is never created or read while
-/// the feature is disabled; a missing file simply keeps the default theme.
-pub struct CssWatcher {
-    path: PathBuf,
-    enabled: bool,
-    loaded: bool,
-    started: bool,
-    theme: CustomTheme,
-    rx: mpsc::Receiver<CustomTheme>,
-    tx: mpsc::Sender<CustomTheme>,
-    window: Arc<Mutex<Option<Arc<Window>>>>,
-    watch: Arc<Watch>,
-}
-
-impl CssWatcher {
-    pub fn new(path: PathBuf) -> Self {
-        let (tx, rx) = mpsc::channel();
-        Self {
-            path,
-            enabled: false,
-            loaded: false,
-            started: false,
-            theme: CustomTheme::default(),
-            rx,
-            tx,
-            window: Arc::new(Mutex::new(None)),
-            watch: Arc::new(Watch::default()),
-        }
-    }
-
-    pub fn set_window(&self, w: Arc<Window>) {
-        if let Ok(mut guard) = self.window.lock() {
-            *guard = Some(w);
-        }
-    }
-
-    pub fn clear_window(&self) {
-        if let Ok(mut guard) = self.window.lock() {
-            *guard = None;
-        }
-    }
-
-    /// `None` when the file can't be read right now, as while another program saves it.
-    fn read_theme(path: &Path) -> Option<CustomTheme> {
-        let raw = std::fs::read(path).ok()?;
-        Some(parse_css_with_stats(&String::from_utf8_lossy(&raw)).0)
-    }
-
-    fn ensure_watcher(&mut self, mut last_sig: Option<(SystemTime, u64)>) {
-        if self.started {
-            return;
-        }
-        self.started = true;
-        let path = self.path.clone();
-        let tx = self.tx.clone();
-        let window = self.window.clone();
-        let watch = self.watch.clone();
-        let _ = std::thread::Builder::new()
-            .name("rustify-css-watch".into())
-            .spawn(move || {
-                let mut pending: Option<(SystemTime, u64)> = None;
-                loop {
-                    if watch.stopped.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    if watch.enabled.load(Ordering::Relaxed) {
-                        let sig = file_signature(&path);
-                        if sig != last_sig && watch.enabled.load(Ordering::Relaxed) {
-                            if sig.is_some() && pending != sig {
-                                pending = sig;
-                                watch.sleep(Duration::from_millis(180));
-                                continue;
-                            }
-                            pending = None;
-                            let theme = if sig.is_some() {
-                                // A save can truncate the file before writing it, or keep it
-                                // locked. The last style stays until this one is read whole.
-                                let theme = Self::read_theme(&path);
-                                match theme.filter(|_| sig == file_signature(&path)) {
-                                    Some(theme) => theme,
-                                    None => {
-                                        watch.sleep(Duration::from_millis(180));
-                                        continue;
-                                    }
-                                }
-                            } else {
-                                CustomTheme::default()
-                            };
-                            last_sig = sig;
-                            if tx.send(theme).is_err() {
-                                break;
-                            }
-                            if let Ok(guard) = window.lock() {
-                                if let Some(w) = guard.as_ref() {
-                                    w.request_redraw();
-                                }
-                            }
-                        } else if sig == last_sig {
-                            pending = None;
-                        }
-                        // The file is looked at again in a moment; a switch wakes the thread at once.
-                        watch.sleep(Duration::from_millis(250));
-                    } else {
-                        // Nothing to watch while custom CSS is off.
-                        watch.sleep(Duration::from_secs(3600));
-                    }
-                }
-            });
-    }
-
-    pub fn set_enabled(&mut self, enabled: bool) {
-        if self.enabled != enabled {
-            self.enabled = enabled;
-            self.watch.set_enabled(enabled);
-            if !enabled {
-                self.theme = CustomTheme::default();
-                self.loaded = false;
-            }
-            self.sync_active();
-        }
-    }
-
-    pub fn poll(&mut self) -> bool {
-        if self.enabled && !self.loaded {
-            while self.rx.try_recv().is_ok() {}
-            let sig = file_signature(&self.path);
-            let theme = if sig.is_some() { Self::read_theme(&self.path) } else { Some(CustomTheme::default()) };
-            self.loaded = theme.is_some();
-            self.ensure_watcher(sig.filter(|_| self.loaded));
-            self.theme = theme.unwrap_or(self.theme);
-        }
-        let mut changed = false;
-        while let Ok(theme) = self.rx.try_recv() {
-            if self.enabled {
-                self.theme = theme;
-                changed = true;
-            }
-        }
-        self.sync_active();
-        changed
-    }
-
-    pub fn sync_active(&self) {
-        if self.enabled {
-            set_active(self.theme);
-        } else {
-            set_active(CustomTheme::default());
-        }
-    }
-}
-
-impl Drop for CssWatcher {
-    fn drop(&mut self) {
-        self.watch.stop();
-    }
 }
 
 type Rule = (Vec<String>, Vec<(String, String)>);
@@ -1107,6 +793,13 @@ fn apply_var(t: &mut CustomTheme, name: &str, val: &str) -> bool {
         "--blur" | "--glass-blur" => {
             if let Some(v) = parse_px(val) {
                 t.blur = Some(v);
+                return true;
+            }
+        }
+        // Buttons are always pills and there is no glass any more. Older files still name these,
+        // and load without a fault; they change nothing.
+        "--button-radius" | "--refraction" | "--edge-light" => {
+            if parse_px(val).is_some() {
                 return true;
             }
         }
@@ -1735,133 +1428,12 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_is_lazy_until_opened() {
-        let _active = ACTIVE_THEME_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = std::env::temp_dir().join(format!(
-            "rustify-css-lazy-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let path = dir.join("custom.css");
-        let mut watcher = CssWatcher::new(path.clone());
-        assert!(!watcher.enabled);
-        assert!(!watcher.watch.enabled.load(Ordering::Relaxed));
-        assert!(!watcher.poll());
-        assert!(!watcher.started && !watcher.loaded);
-        assert!(!dir.exists());
-        watcher.set_enabled(true);
-        watcher.poll();
-        assert!(!path.exists());
-        assert_eq!(active(), CustomTheme::spotify());
-        ensure_template(&path);
-        assert!(path.exists());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn hot_reloads_on_file_change() {
-        let _active = ACTIVE_THEME_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = std::env::temp_dir().join(format!(
-            "rustify-css-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("custom.css");
-        std::fs::write(&path, "body { background-color: #101010; }").unwrap();
-
-        let mut watcher = CssWatcher::new(path.clone());
-        assert!(!watcher.poll());
-        assert_eq!(active(), CustomTheme::spotify());
-        watcher.set_enabled(true);
-        watcher.poll();
-        assert_eq!(active().bg_top, Some(Color::hex(0x101010)));
-
-        let tmp = dir.join("custom.css.tmp");
-        std::fs::write(&tmp, "body { background-color: #203040; } button { opacity: 0.6; }")
-            .unwrap();
-        std::fs::rename(&tmp, &path).unwrap();
-
-        let mut reloaded = false;
-        for _ in 0..40 {
-            watcher.poll();
-            if active().bg_top == Some(Color::hex(0x203040)) {
-                reloaded = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(reloaded, "expected CssWatcher to hot-reload modified CSS");
-        assert_eq!(active().bg_top, Some(Color::hex(0x203040)));
-        assert_eq!(active().button_opacity, Some(0.6));
-
-        watcher.set_enabled(false);
-        assert_eq!(active(), CustomTheme::spotify());
-
-        drop(watcher);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_locked_file_keeps_the_last_style_until_it_can_be_read() {
-        use std::{io::Write, os::windows::fs::OpenOptionsExt};
-        let _active = ACTIVE_THEME_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = std::env::temp_dir().join(format!("rustify-css-lock-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("custom.css");
-        std::fs::write(&path, "body { background-color: #101010; }").unwrap();
-        let mut watcher = CssWatcher::new(path.clone());
-        watcher.set_enabled(true);
-        watcher.poll();
-
-        let mut locked = std::fs::OpenOptions::new().write(true).truncate(true).share_mode(0).open(&path).unwrap();
-        // Another length: both can be written within one tick of the file time.
-        locked.write_all(b"body { background-color: #203040; }\n").unwrap();
-        locked.sync_all().unwrap();
-        for _ in 0..20 {
-            std::thread::sleep(Duration::from_millis(50));
-            watcher.poll();
-            assert_eq!(active().bg_top, Some(Color::hex(0x101010)));
-        }
-        drop(locked);
-        let read = (0..60).any(|_| {
-            std::thread::sleep(Duration::from_millis(50));
-            watcher.poll();
-            active().bg_top == Some(Color::hex(0x203040))
-        });
-        assert!(read, "it is read as soon as it can be");
-        watcher.set_enabled(false);
-
-        // The same for the first read.
-        let locked = std::fs::OpenOptions::new().write(true).share_mode(0).open(&path).unwrap();
-        watcher.set_enabled(true);
-        watcher.poll();
-        assert_eq!(active().bg_top, None);
-        drop(locked);
-        watcher.poll();
-        assert_eq!(active().bg_top, Some(Color::hex(0x203040)));
-        watcher.set_enabled(false);
-        drop(watcher);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn the_color_of_panels_fills_the_panels() {
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        set_active(CustomTheme::default());
+        set_theme(CustomTheme::default(), false);
+        set_colors(ThemeColors::default());
         assert_eq!((active().panel, active().surface_bg), (Some(PANEL), Some(CARD)));
         set_colors(ThemeColors { panels: Some(0x203040), ..Default::default() });
         assert_eq!(active().panel, Some(Color::hex(0x203040)));
@@ -1872,16 +1444,18 @@ mod tests {
     }
 
     #[test]
-    fn a_theme_lies_below_the_listeners_own_style_and_comes_in_slowly() {
+    fn a_theme_comes_in_slowly_and_element_colors_lie_above_it() {
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (red, blue) = (Color::hex(0xff0000), Color::hex(0x0000ff));
+        set_theme(CustomTheme::default(), false);
+        set_colors(ThemeColors { accent: Some(0xff0000), ..Default::default() });
         let theme = CustomTheme { accent: Some(blue), text: Some(blue), bg_top: Some(red), ..Default::default() };
-        set_active(CustomTheme { accent: Some(red), ..Default::default() });
         set_theme(theme, false);
-        assert_eq!((active().accent, active().text, active().bg_top), (Some(red), Some(blue), Some(red)));
+        assert_eq!((active().accent, active().text, active().bg_top), (Some(red), Some(blue), Some(red)), "element colors win");
 
+        set_colors(ThemeColors::default());
         set_theme(CustomTheme::default(), true);
         assert_eq!(active().text, Some(blue), "nothing jumps");
         let mut ctx = Context::default();
@@ -1893,7 +1467,7 @@ mod tests {
             tick(&mut ctx)
         }
         assert_eq!((active().text, active().bg_top), (Some(Color::WHITE), Some(Color::hex(0))));
-        set_active(CustomTheme::default());
+        set_theme(CustomTheme::default(), false);
     }
 
     #[test]
@@ -1903,15 +1477,14 @@ mod tests {
         let all = unknown(css);
         assert_eq!(all, ["--shadow: 3px", "--accent: soft", "button { margin: 4px }", ".cover { opacity: 0.5 }"]);
         assert_eq!(unknown(":root { --text: #fff; "), ["{ }"]);
-        assert!(unknown(TEMPLATE_CSS).is_empty());
     }
 
     #[test]
-    fn element_colors_override_skin_and_css_until_reset() {
+    fn element_colors_override_the_theme_until_reset() {
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        set_active(CustomTheme::default());
+        set_theme(CustomTheme::default(), false);
         set_colors(ThemeColors {
             accent: Some(0x112233),
             background: Some(0x101010),
@@ -1923,14 +1496,14 @@ mod tests {
         assert_eq!(active().bg_bottom, Some(Color::hex(0x101010)));
         assert_eq!(active().panel, Some(PANEL));
         assert_eq!(active().surface_bg, CustomTheme::spotify().surface_bg);
-        assert!(active().button_bg.is_some());
+        assert_eq!(active().button_bg, Some(Color::hex(0x203040)));
         assert!(active().button_hover_bg.is_some());
 
-        set_active(CustomTheme {
+        set_theme(CustomTheme {
             accent: Some(Color::hex(0xabcdef)),
             text: Some(Color::hex(0xeeeeee)),
             ..Default::default()
-        });
+        }, false);
         assert_eq!(active().accent, Some(Color::hex(0x112233)));
         assert_eq!(active().text, Some(Color::hex(0xeeeeee)));
 
@@ -1939,6 +1512,6 @@ mod tests {
         assert_eq!(active().button_bg, Some(Color::hex(0x2a2a2a)));
         assert_eq!(active().bg_top, Some(Color::hex(0)));
 
-        set_active(CustomTheme::default());
+        set_theme(CustomTheme::default(), false);
     }
 }

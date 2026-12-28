@@ -1,6 +1,4 @@
 use super::*;
-use artist_modal::SHEET_PAD;
-use rust_glass::context::HostCommand;
 
 #[derive(Clone, Default)]
 pub struct Modal {
@@ -65,13 +63,7 @@ impl Desk {
             block,
             Sense::Click,
         );
-        {
-            let mut p = ctx.painter(block, screen);
-            if !reduce && t > 0.01 {
-                p.blur(screen, 0., 16. * t);
-            }
-            p.fill(screen, 0., Color::black(0.44 * t));
-        }
+        ctx.painter(block, screen).fill(screen, 0., Color::black(0.44 * t));
         let outside = !closing && ctx.pressed_outside(area);
         let escape = ctx.input.take_key(Key::Escape);
         let mut close = outside || escape;
@@ -265,77 +257,6 @@ impl Desk {
             m.closing = Some(ctx.time);
         }
         self.v.credits = Some(m);
-    }
-    /// The song and who made it, laid out like the facts about an artist. Returns the artist who was
-    /// clicked, and whether to ask once more.
-    fn credits_text(&mut self, ui: &mut Ui, m: &Modal) -> (Option<String>, bool) {
-        let wide = ui.available_width() - 2. * SHEET_PAD;
-        let (mut open, mut retry) = (None, false);
-        let title = clamp(ui, item_title(&m.track.uri, &m.track.title), 26., Weight::Bold, wide, 2);
-        let b = row(ui, title.size.y + 4.);
-        ui.painter().text(vec2(b.left() + SHEET_PAD, b.top()), &title, text_color());
-        let b = row(ui, 22.);
-        text(ui, sub(b, SHEET_PAD, 0., wide, 22.), i18n::label(&m.track.artist_names), 15., Weight::Regular, MUTED);
-        ui.space(24.);
-        let say = |ui: &mut Ui, s: &str| {
-            let b = row(ui, 60.);
-            center(ui, b, s, 15., Weight::Regular, MUTED)
-        };
-        match &m.data {
-            _ if !m.track.uri.starts_with("spotify:track:") => say(ui, tr("Credits are available for Spotify tracks.")),
-            None if m.error => {
-                say(ui, tr("Credits unavailable"));
-                let b = row(ui, 40.);
-                retry = pill(ui, "credits-retry", Rect::from_center_size(b.center(), vec2(112., 36.)), tr("Retry"), Some(Icon::Refresh), false)
-            }
-            None => {
-                let b = row(ui, 90.);
-                spinner(ui, b.center(), 1.)
-            }
-            Some(data) if data.groups.is_empty() => say(ui, tr("No credits available")),
-            Some(data) => {
-                for (n, group) in data.groups.iter().enumerate() {
-                    let b = row(ui, 32.);
-                    if b.intersects(&ui.clip) {
-                        text(ui, sub(b, SHEET_PAD, 0., wide, 22.), &group.name, 17., Weight::Bold, WHITE);
-                    }
-                    for (i, (name, roles, uri)) in by_name(&group.people).into_iter().enumerate() {
-                        let b = row(ui, 44.);
-                        // A long song can have hundreds of names: only the rows in view are drawn.
-                        if !b.intersects(&ui.clip.expand(44.)) {
-                            continue;
-                        }
-                        let place = sub(b, SHEET_PAD, 0., wide, 20.);
-                        match uri.filter(|u| performs(&m.track, u)) {
-                            Some(uri) => {
-                                if link_text_ex(ui, ("credit", n, i), place, name, 15., Weight::Medium, WHITE).0 {
-                                    open = Some(uri.to_owned())
-                                }
-                            }
-                            None => text(ui, place, name, 15., Weight::Medium, WHITE),
-                        }
-                        text(ui, sub(b, SHEET_PAD, 19., wide, 18.), &roles, 13., Weight::Regular, MUTED)
-                    }
-                    ui.space(14.)
-                }
-                if !data.sources.is_empty() {
-                    let line = tf("Source: {sources}", &[("sources", &data.sources.join(" · "))]);
-                    let l = ui.layout_text(&line, &TextStyle::new(13.).wrap(wide));
-                    let b = row(ui, l.size.y);
-                    if b.intersects(&ui.clip) {
-                        ui.painter().text(b.min + vec2(SHEET_PAD, 0.), &l, MUTED);
-                    }
-                    ui.space(16.)
-                }
-                let label = tr("Report error");
-                let w = ui.ctx.measure(label, 13., Weight::Semibold).x + 28.;
-                let b = row(ui, 32.);
-                if b.intersects(&ui.clip) && chip(ui, "credits-report", sub(b, SHEET_PAD, 0., w.min(wide), 32.), label, 13., false) {
-                    ui.ctx.host_commands.push(HostCommand::OpenUrl("https://support.spotify.com/artists/article/song-credits/".into()))
-                }
-            }
-        }
-        (open, retry)
     }
 }
 

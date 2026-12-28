@@ -149,12 +149,6 @@ impl Desk {
         }
         self.shortcuts(ctx)
     }
-    /// Ends the motion of a pane that was closed at once.
-    pub fn drop_pane(&mut self, ctx: &mut Context) {
-        if std::mem::take(&mut self.v.pane_at_once) && self.v.pane == Pane::None {
-            ctx.set(Id::new("inspector"), rust_glass::animation::Spring::new(0.))
-        }
-    }
     /// Makes the interface a step larger or smaller, or with 0 as large as usual.
     pub fn rescale(&mut self, ctx: &mut Context, by: i8) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
@@ -377,7 +371,6 @@ impl Desk {
         }
         let transition = self.v.transition;
         let reveal = matches!(transition, Transition::Reveal);
-        let waits = p.is_none() && self.loading.contains_key(&self.route);
         if reveal && self.v.entered < 0. {
             self.v.entered = ctx.time;
         }

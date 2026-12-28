@@ -6,4 +6,4 @@ mod report;
 mod tune;
 #[cfg(test)]
 pub(crate) mod walk;
-pub use tune::{look, Lab};
+pub use tune::Lab;

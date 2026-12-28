@@ -53,15 +53,6 @@ const PLAYLISTS: &[(&str, &str, &str, &str)] = &[
     ("m_gym", "No skips, no drops", "Loop Collective", "Forty minutes at 132 BPM."),
     ("m_late", "Past midnight", "Spotify", "For when the building has gone quiet."),
 ];
-const LYRICS: &[&str] = &[
-    "The kettle clicks, the windows shine", "I leave the hallway light behind", "The road is thin, the hour is late",
-    "The river doesn't mind the wait", "", "It's a long way down to water", "A long way down to you",
-    "I count the steps, I lose the number", "And start again from two", "", "Your coat still hangs behind the door",
-    "The salt has drawn a map on the floor", "I fold it small and take it along", "In case the tide has got it wrong", "",
-    "It's a long way down to water", "A long way down to you", "And every lamp along the harbour", "Is burning halfway through",
-    "", "So leave the gate, I know the way", "I've walked it every night this year",
-];
-
 fn dir() -> Option<PathBuf> {
     std::env::var_os("RUSTIFY_FIXTURE").map(PathBuf::from)
 }
@@ -192,15 +183,13 @@ fn library() -> LibraryV3 {
 fn feed(kind: &str, id: &str) -> Option<rustify_core::feed::FeedLink> {
     Some(rustify_core::feed::FeedLink { uri: format!("spotify:watch-feed:{kind}:{id}"), art: ImageSet::default() })
 }
-/// Six songs at first and three more behind them. Every second one has a picture of a video.
+/// Six songs at first and three more behind them.
 pub fn previews(offset: u64) -> (Vec<rustify_core::feed::Preview>, Option<u64>) {
     let all = all_tracks().into_iter().step_by(3).enumerate().map(|(n, track)| {
         let face = track.artists.first().and_then(|a| ARTISTS.iter().find(|f| a.uri.ends_with(f.0)));
         rustify_core::feed::Preview {
             audio: Some(format!("fixture:{n}")),
-            canvas: None,
             tags: ["shoegaze", "alternative rock", "dreamo"][n % 4..].iter().map(|t| rustify_core::feed::FeedTag { title: t.to_string(), uri: format!("spotify:watch-feed:discovery-feed:{t}") }).collect(),
-            still: if n % 2 == 1 { track.art.clone() } else { ImageSet::default() },
             lead: face.map(|f| rustify_core::feed::FeedArtist { artist: artist_ref(f.0), art: art(f.2), listeners: Some(f.3) }),
             track,
         }
@@ -340,16 +329,6 @@ pub fn credits(uri: &str) -> rustify_core::catalog::TrackCredits {
         sources: vec!["Small Hours Records".into()],
     }
 }
-/// An hour of two people.
-pub fn transcript() -> podcast::Transcript {
-    let lines = ["Добрый вечер, это «Город говорит».", "Сегодня говорим о том, что мы слышим каждый день и давно не замечаем. Начнём с самого простого: как звучит двор, в котором никого нет.", "Он никогда не бывает пустым. Всегда есть лифт, вентиляция, чей-то телевизор."];
-    let parts = (0..600).map(|n| podcast::Said {
-        start_ms: n * 6000,
-        text: if n % 5 == 0 { format!("Спикер {}", n / 5 % 2 + 1) } else { lines[n as usize % 3].into() },
-        is_speaker: n % 5 == 0,
-    });
-    podcast::Transcript { by_author: false, parts: parts.collect() }
-}
 /// What the search field offers while one types.
 pub fn suggestions(q: &str) -> Option<rustify_core::catalog::Suggestions> {
     let q_low = q.to_lowercase();
@@ -418,17 +397,6 @@ fn recents() -> Page {
     }
     Page::Recent(RecentsPage { total_count: items.len() as u64, items, next_offset: None })
 }
-fn words(uri: &str) -> Page {
-    let timed = uri.ends_with("water1");
-    let line = |(i, w): (usize, &&str)| {
-        let start_ms = 9_000 + i as u64 * 5_400;
-        let begins = w.char_indices().filter(|(at, _)| *at == 0 || w[..*at].ends_with(' '));
-        let syllables = begins.enumerate().filter(|_| timed).map(|(n, (start, _))| lyrics::Syllable { start, start_ms: start_ms + n as u64 * 560, end_ms: None }).collect();
-        lyrics::LyricLine { start_ms, words: w.to_string(), syllables, ..Default::default() }
-    };
-    let lines = LYRICS.iter().enumerate().map(line).collect();
-    Page::Lyrics(lyrics::Lyrics { sync_type: if timed { "LINE_SYNCED" } else { "UNSYNCED" }.into(), lines, provider_display_name: Some("Rustify fixtures".into()), ..Default::default() })
-}
 fn build(r: &Route) -> Option<Page> {
     let item = |u: &str| -> Option<Page> {
         let id = u.rsplit(':').next()?;
@@ -474,13 +442,8 @@ fn build(r: &Route) -> Option<Page> {
         }
         Route::Section(_) => Some(Page::Cards(CardPage { title: "Whole shelf".into(), cards: ALBUMS.iter().map(album_card).chain(PLAYLISTS.iter().map(list_card)).collect(), ..Default::default() })),
         Route::Shelf(_, shelf) => Some(Page::Cards(CardPage { title: pages::shelf_title(*shelf, "Vera Lund"), cards: ARTISTS.iter().map(artist_card).collect(), ..Default::default() })),
-        Route::Records(u) => match item(u) {
-            Some(Page::Artist(a)) => Some(Page::Records(a)),
-            _ => None,
-        },
         Route::Recents(_) => Some(recents()),
         Route::Profile | Route::Settings => Some(Page::Profile(actions::UserProfile { uri: "spotify:user:mira".into(), username: "mira".into(), display_name: "Mira".into(), avatar: art("avatar"), ..Default::default() })),
-        Route::Lyrics(u) => Some(words(u)),
         Route::User(u) => Some(Page::User(UserProfileView {
             uri: u.clone(),
             username: "loop".into(),

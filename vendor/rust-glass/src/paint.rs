@@ -108,7 +108,6 @@ const RRECT: u32 = 0;
 const GLYPH: u32 = 1;
 const SPRITE: u32 = 2;
 const IMAGE: u32 = 3;
-const NV12: u32 = 7;
 const WAVES: u32 = 8;
 pub(crate) const LEANING: u32 = 9;
 pub(crate) const SOFT_IMAGE: u32 = 10;
@@ -287,8 +286,8 @@ impl Paint {
 /// Marks a shape that does not care which image is bound.
 pub(crate) const ANY_IMAGE: ImageId = ImageId(u32::MAX);
 
-/// The largest corner radius of glass drawn as a plain surface.
-pub(crate) const FLAT_RADIUS: f32 = 8.0;
+/// The corner radius of floating surfaces (menus, dialogs) drawn as plain surfaces.
+pub(crate) const FLAT_RADIUS: f32 = 12.0;
 
 /// Draws shapes, text, images and glass into one layer. Get one from
 /// [`Ui::painter`](crate::Ui::painter) or
@@ -398,7 +397,7 @@ impl Painter<'_> {
             return;
         }
         #[cfg(feature = "marks")]
-        if matches!(s.kind, RRECT | IMAGE | NV12 | SOFT_IMAGE) && s.stroke == 0.0 && s.soft == 0.0 {
+        if matches!(s.kind, RRECT | IMAGE | SOFT_IMAGE) && s.stroke == 0.0 && s.soft == 0.0 {
             let [x0, y0, x1, y1] = s.rect.map(|v| v / self.paint.ppp);
             self.mark(Painted::Cover, Rect { min: vec2(x0, y0), max: vec2(x1, y1) }, s.color[3].max(s.color2[3]));
         }
@@ -550,14 +549,6 @@ impl Painter<'_> {
         s.uv = [0., 0., 1., 1.];
         s.color2 = motion;
         self.push(s, ANY_IMAGE);
-    }
-
-    /// Display only the visible luma rectangle of a streamed NV12 surface.
-    pub fn video_nv12(&mut self, rect: Rect, image: ImageId, width: u32, height: u32) {
-        let mut s = self.base(rect, Color::WHITE);
-        s.uv = [0., 0., width as f32, height as f32];
-        s.kind = NV12;
-        self.push(s, image);
     }
 
     /// Draws the part `uv` (0 to 1 on both axes) of an image into `rect`,
@@ -817,7 +808,6 @@ impl Painter<'_> {
 
     /// Glass as a plain surface, see [`Theme::flat`](crate::Theme::flat).
     fn flat_glass(&mut self, g: &Glass, face: Color) {
-        const RADIUS: f32 = FLAT_RADIUS;
         let m = &g.material;
         let there = g.presence * g.opacity;
         // A lens only bends what is painted already. Without a color of its own nothing is left of it.
@@ -830,11 +820,8 @@ impl Painter<'_> {
                 None if lens => continue,
                 None => face,
             };
-            let corner = match sh.corner {
-                Corner::Radius(r) => Corner::Radius(r.min(RADIUS)),
-                corner => corner,
-            };
-            // Controls lie flat, only what floats over the content casts a shadow.
+            let corner = sh.corner;
+            // Controls lie flat; floating surfaces cast no shadow.
             if m.shadow > 0.2 {
                 let under = sh.rect.translate(vec2(0.0, m.shadow_y * 0.5));
                 self.shadow(under, corner, m.shadow_radius, Color::black(0.5 * there));

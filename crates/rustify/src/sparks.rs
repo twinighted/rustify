@@ -51,23 +51,6 @@ fn other(i: Icon) -> Option<(Icon, bool)> {
     })
 }
 
-/// Begins, if this symbol does anything when it is pressed.
-pub fn start(ctx: &mut Context, id: Id, from: Icon) {
-    if other(from).is_some() && !ctx.theme.reduce_motion {
-        let at = ctx.time;
-        ctx.set(id.with("sparks"), Pressed { at, from });
-        ctx.request_repaint()
-    }
-}
-/// The same for a switch that is also changed from elsewhere, with the symbol it has `now`.
-pub fn when_changed(ctx: &mut Context, id: Id, now: Icon, on: bool) {
-    let was = id.with("sparks-was");
-    if let Some((from, _)) = ctx.try_get::<(Icon, bool)>(was).filter(|w| *w != (now, on)) {
-        start(ctx, id, from)
-    }
-    ctx.set(was, (now, on))
-}
-
 /// A curve of CSS.
 fn bezier([x1, y1, x2, y2]: [f32; 4], x: f32) -> f32 {
     let x = x.clamp(0., 1.);

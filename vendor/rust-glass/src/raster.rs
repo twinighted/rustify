@@ -67,6 +67,7 @@ impl Raster {
             }
         }
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn draw(&mut self, ctx: &Context, w: usize, h: usize) -> &[u8] {
         let d = &ctx.paint.data;
         self.frame.resize(w * h * 4, 0);
@@ -121,6 +122,7 @@ impl Raster {
         &self.frame
     }
 }
+#[cfg_attr(not(windows), allow(dead_code))]
 fn bgra(c: [f32; 4]) -> [u8; 4] {
     [
         (255. * c[2]) as u8,
@@ -129,9 +131,11 @@ fn bgra(c: [f32; 4]) -> [u8; 4] {
         255,
     ]
 }
+#[cfg_attr(not(windows), allow(dead_code))]
 fn edge(d: f32) -> f32 {
     (0.5 - d).clamp(0., 1.)
 }
+#[cfg_attr(not(windows), allow(dead_code))]
 fn distance(r: [f32; 4], radius: [f32; 2], x: f32, y: f32) -> f32 {
     let dx = (r[0] - x).max(x - r[2]);
     let dy = (r[1] - y).max(y - r[3]);
@@ -144,6 +148,7 @@ fn distance(r: [f32; 4], radius: [f32; 2], x: f32, y: f32) -> f32 {
     let ry = b / radius[1];
     ((rx * rx + ry * ry).sqrt() - 1.) * radius[0].min(radius[1])
 }
+#[cfg_attr(not(windows), allow(dead_code))]
 fn mask_alpha(mut id: u32, masks: &[MaskInst], x: f32, y: f32) -> f32 {
     let mut alpha = 1.;
     while id != 0 && alpha > 0. {
@@ -170,6 +175,7 @@ fn mask_alpha(mut id: u32, masks: &[MaskInst], x: f32, y: f32) -> f32 {
     }
     alpha
 }
+#[cfg_attr(not(windows), allow(dead_code))]
 fn paint(
     dst: &mut [u8],
     w: usize,

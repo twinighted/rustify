@@ -347,7 +347,7 @@ impl Picker {
         }
         let selected = letter(path);
         let mut choice = None;
-        let plain = Material { tint: Some(Color::hex(0x282828)), shadow: 14., ..Material::REGULAR };
+        let plain = Material { tint: Some(Color::hex(0x282828)), shadow: 0., ..Material::REGULAR };
         Panel::new("drive-list", area)
             .order(Order::Popup)
             .presence(t)
@@ -537,7 +537,7 @@ impl Drive {
 
 fn meter(ui: &mut Ui, a: Rect, fraction: f32, used: f32) {
     let color = if used >= 0.95 {
-        PINK
+        DANGER
     } else if used >= 0.9 {
         Color::hex(0xffbf63)
     } else {

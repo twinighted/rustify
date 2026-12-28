@@ -32,13 +32,13 @@ Where these guidelines conflict with this repo's rules, the repo wins:
   `cargo test --offline --workspace`. Dependencies are locked/vendored, so avoid adding
   crates casually and keep `.github/workflows/test.yml` passing on Linux, Windows and macOS.
 - **Crate boundaries:** `crates/rustify/src` is UI/controller code. The single audio engine
-  is `rustify_player::Player`; catalog/auth/`SpClient`/lyrics/DJ live in `rustify-core`;
+  is `rustify_player::Player`; catalog/auth/`SpClient`/DJ live in `rustify-core`;
   decoding/cpal/EQ live in `rustify-audio`; GraphQL/protobuf protocol definitions live in
   `rustify-proto`. Do not replace decoders with ffmpeg/external processes.
 - **UI, languages, tests, pull requests:** the [rustify skill](../rustify/SKILL.md) has the
   rules. They win over the ones here.
 - **Platform code:** Windows-specific code is gated with `#[cfg(windows)]`; macOS/Linux
-  branches must keep compiling. Canvas/video decode is platform-gated.
+  branches must keep compiling.
 - **Style match:** this codebase uses `use super::*` in UI modules and has existing
   formatting; match surrounding code rather than reformatting unrelated lines. Localized
   `unsafe` blocks for Windows/FFI must keep clear safety invariants.

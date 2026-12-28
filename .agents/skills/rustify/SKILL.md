@@ -16,7 +16,7 @@ in Rust, so what is here goes for it too. A color theme is one CSS file and need
 | `crates/rustify` | Desktop app |
 | `crates/rustify-player` | The only audio engine: queue, playback, loading of songs |
 | `crates/rustify-audio` | Decoding, output, equalizer and effects |
-| `crates/rustify-core` | Sign-in, requests to Spotify, caches, lyrics, local files |
+| `crates/rustify-core` | Sign-in, requests to Spotify, caches, local files |
 | `crates/rustify-proto` | Definitions of Spotify's messages |
 | `crates/rustify-cli` | Command line client, also for live checks |
 | `vendor/rust-glass` | UI library: windows, drawing, widgets, text. Change it for a missing part or a bug, not for the look of one page |

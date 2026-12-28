@@ -1058,13 +1058,7 @@ impl Updater {
             layer,
             Sense::Click,
         );
-        {
-            let mut p = ctx.painter(layer, screen);
-            if !reduce && t > 0.01 {
-                p.blur(screen, 0., 16. * t);
-            }
-            p.fill(screen, 0., Color::black(0.48 * t));
-        }
+        ctx.painter(layer, screen).fill(screen, 0., Color::black(0.48 * t));
         let panel_rect = area.scale_from_center(1. - 0.05 * (1. - t), 1. - 0.05 * (1. - t));
         let mut clicked_primary = false;
         let mut clicked_secondary = false;
@@ -1412,13 +1406,7 @@ impl News {
         let top = chrome::top_inset(36.);
         let body = sub(screen, 0., top, screen.width(), screen.height() - top);
         ctx.interact(Id::new("news-block"), body, screen, layer, Sense::Click);
-        let blur = !ctx.theme.reduce_motion && ctx.quality != Quality::Low;
-        let mut p = ctx.painter(layer, screen);
-        if blur && t > 0.01 {
-            p.blur(body, 0., 6. * t);
-        }
-        p.fill(body, 0., Color::black(0.42 * t));
-        drop(p);
+        ctx.painter(layer, screen).fill(body, 0., Color::black(0.42 * t));
         let mut done = ctx.input.take_key(Key::Escape)
             || ctx.input.take_key(Key::Enter)
             || ctx.input.take_key(Key::Space);

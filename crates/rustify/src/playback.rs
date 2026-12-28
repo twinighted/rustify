@@ -1,13 +1,9 @@
 use super::*;
 use menus::Menu;
-use rust_glass::widgets::popup::{popup_cover, popup_progress, PopupFrom};
+use rust_glass::widgets::popup::{popup_cover, popup_progress};
 use rustify_player::{UpcomingItem, UpcomingSource};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
-/// Where the cover is in a line of the queue.
-pub fn queue_cover(b: Rect) -> Rect {
-    sub(b, 4., 5., 38., 38.)
-}
 /// A line of the queue by where its song is in the list that came from the player. The line holds no
 /// copy of the song: the list is the same for as long as it did not change.
 struct QueueEntry {
@@ -24,19 +20,6 @@ struct QueueList(Arc<Vec<UpcomingItem>>);
 impl PartialEq for QueueList {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-use worker::{FPS, VH, VW};
-const CANVAS_RETRY_DELAYS: [f64; 3] = [1.5, 4., 10.];
-pub fn localized_format(label: &str) -> String {
-    let (base, rate) = match label.split_once(" · ") {
-        Some((base, rate)) => (base, Some(rate)),
-        None => (label, None),
-    };
-    let base = tr(base);
-    match rate {
-        Some(rate) => format!("{base} · {rate}"),
-        None => base.to_owned(),
     }
 }
 pub fn stream_badge(format_label: &str) -> Option<&'static str> {
@@ -80,137 +63,12 @@ pub fn stream_name(format_label: &str) -> Option<&'static str> {
         None
     }
 }
-fn canvas_retry_delay(failures: u32) -> f64 {
-    CANVAS_RETRY_DELAYS[(failures.saturating_sub(1) as usize).min(CANVAS_RETRY_DELAYS.len() - 1)]
-}
-#[derive(Default)]
-pub struct Movie {
-    pub uri: String,
-    pub available: Option<bool>,
-    pub info: Option<canvas::CanvasInfo>,
-    pub meta_task: Option<tokio::task::JoinHandle<()>>,
-    pub task: Option<tokio::task::JoinHandle<()>>,
-    pub frames: Vec<Arc<Vec<u8>>>,
-    pub start: f64,
-    pub last_visible: f64,
-    pub token: u64,
-    pub meta_retry_at: f64,
-    pub meta_failures: u32,
-    pub video_retry_at: f64,
-    pub video_failures: u32,
-    tex: Option<ImageId>,
-    last: usize,
-}
-impl Movie {
-    pub fn busy(&self) -> bool {
-        self.meta_task.is_some() || self.task.is_some()
-    }
-    pub fn clear(&mut self, ctx: &mut Context) {
-        if let Some(t) = self.meta_task.take() {
-            t.abort()
-        }
-        self.release_video(ctx);
-        let token = self.token;
-        *self = Self::default();
-        self.token = token;
-    }
-    pub fn release_video(&mut self, ctx: &mut Context) {
-        if let Some(t) = self.task.take() {
-            t.abort()
-        }
-        if let Some(id) = self.tex.take() {
-            ctx.remove_image(id)
-        }
-        self.frames.clear();
-        self.last = 0;
-        self.video_retry_at = 0.;
-        self.video_failures = 0;
-    }
-    pub fn next_token(&mut self) -> u64 {
-        self.token = self.token.wrapping_add(1).max(1);
-        self.token
-    }
-    pub fn meta_due(&self, now: f64) -> bool {
-        now >= self.meta_retry_at
-    }
-    pub fn video_due(&self, now: f64) -> bool {
-        now >= self.video_retry_at
-    }
-    pub fn meta_loaded(&mut self, info: canvas::CanvasInfo) {
-        self.info = Some(info);
-        self.available = Some(true);
-        self.meta_failures = 0;
-        self.meta_retry_at = 0.;
-    }
-    pub fn meta_missing(&mut self) {
-        self.info = None;
-        self.available = Some(false);
-        self.meta_failures = 0;
-        self.meta_retry_at = 0.;
-    }
-    pub fn meta_failed(&mut self, now: f64) {
-        self.info = None;
-        self.available = None;
-        self.meta_failures = self.meta_failures.saturating_add(1);
-        self.meta_retry_at = now + canvas_retry_delay(self.meta_failures);
-    }
-    pub fn video_loaded(&mut self, now: f64, frames: Vec<Arc<Vec<u8>>>) {
-        self.frames = frames;
-        self.available = Some(true);
-        self.video_failures = 0;
-        self.video_retry_at = 0.;
-        self.start = now;
-        self.last = 0;
-    }
-    pub fn video_failed(&mut self, now: f64) {
-        self.frames.clear();
-        self.last = 0;
-        self.video_failures = self.video_failures.saturating_add(1);
-        if self.video_failures >= 3 {
-            self.available = Some(false);
-            self.video_retry_at = f64::INFINITY;
-        } else {
-            self.video_retry_at = now + canvas_retry_delay(self.video_failures);
-        }
-    }
-    pub fn draw(&mut self, ui: &mut Ui, a: Rect, corner: f32, playing: bool) {
-        if self.frames.is_empty() {
-            return;
-        }
-        // The video moves only in the window that is in use.
-        let playing = playing && ui.ctx.input.focused;
-        if playing {
-            let dt = (ui.ctx.time - self.start) * FPS;
-            ui.ctx.request_repaint_after(Duration::from_secs_f64(
-                ((1. - dt.fract()) / FPS).max(0.005),
-            ))
-        } else {
-            self.start = ui.ctx.time - self.last as f64 / FPS
-        }
-        let idx = if playing {
-            ((ui.ctx.time - self.start) * FPS) as usize % self.frames.len()
-        } else {
-            self.last
-        };
-        if idx != self.last || self.tex.is_none() {
-            self.tex = ui
-                .ctx
-                .upload_nv12(self.tex, VW, VH, self.frames[idx].clone());
-            self.last = idx
-        }
-        if let Some(id) = self.tex {
-            let mut p = ui.painter();
-            let mask = p.add_mask(a, corner, false, Default::default());
-            p.with_mask(mask, |p| p.video_nv12(a, id, VW, VH))
-        }
-    }
-}
 fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> f32 {
     if let Some(seek) = seek {
         return seek.clamp(0., 1.);
     }
-    // Match the normal 8 Hz playback tick so a 60 fps lyric sweep does not
-    // redraw the distant progress bar and its glass every frame.
+    // Match the normal 8 Hz playback tick, so the distant progress bar redraws
+    // no more often than its position changes.
     let ms = position_ms / 125 * 125;
     (ms as f32 / duration_ms.max(1) as f32).clamp(0., 1.)
 }
@@ -221,12 +79,6 @@ pub(crate) fn shown_progress(position_ms: u64, duration_ms: u64) -> f32 {
 /// The second that the elapsed text shows, as `format_ms` prints it.
 pub(crate) fn shown_second(shown: f32, duration_ms: u64) -> u64 {
     (duration_ms.max(1) as f32 * shown) as u64 / 1000
-}
-pub fn active_line(l: &lyrics::Lyrics, ms: u64) -> Option<usize> {
-    if l.sync_type == "UNSYNCED" {
-        return None;
-    }
-    l.lines.partition_point(|x| x.start_ms <= ms).checked_sub(1)
 }
 /// Small tempo and key beside the current track, as on Spotify's player bar.
 const BPM_SIZE: f32 = 11.;
@@ -366,6 +218,7 @@ impl TempoBlock {
 /// A narrower player puts the seek line on a row of its own.
 pub const SMALL_BAR: f32 = 640.;
 /// The buttons at the right end of the player.
+#[cfg_attr(not(feature = "lab"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tool {
     More,
@@ -373,11 +226,11 @@ enum Tool {
     Details,
     Devices,
     Queue,
-    Lyrics,
     Dj,
 }
+#[cfg_attr(not(feature = "lab"), allow(dead_code))]
 impl Tool {
-    const FROM_THE_RIGHT: [Self; 7] = [Self::More, Self::Volume, Self::Details, Self::Devices, Self::Queue, Self::Lyrics, Self::Dj];
+    const FROM_THE_RIGHT: [Self; 6] = [Self::More, Self::Volume, Self::Details, Self::Devices, Self::Queue, Self::Dj];
     fn width(self) -> f32 {
         match self {
             Self::Volume => 104.,
@@ -389,7 +242,7 @@ impl Tool {
     fn fitting(room: f32, dj: bool) -> (Vec<Self>, f32) {
         let mut left = room;
         let mut out = Vec::new();
-        for tool in [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Volume, Self::Devices, Self::Details] {
+        for tool in [Self::More, Self::Queue, Self::Dj, Self::Volume, Self::Devices, Self::Details] {
             if tool.width() <= left && (dj || tool != Self::Dj) {
                 left -= tool.width();
                 out.push(tool)
@@ -569,9 +422,6 @@ impl Desk {
         self.v.expanded ^= true;
         if !self.v.expanded {
             self.v.fullscreen = false
-        } else if self.v.pane == Pane::Lyrics {
-            // The lyrics that were open in the inspector move into the big player.
-            self.show_mode(1)
         }
     }
     /// How far the change to the current track has come, from 0 to 1.
@@ -604,10 +454,6 @@ impl Desk {
         let mid = a.center() + vec2(side * a.width() * 0.10 * angle.sin(), 0.);
         let b = Rect::from_center_size(mid, vec2(a.width() * angle.cos().max(0.03), a.height() * (1. - 0.05 * angle.sin())));
         self.cover_squashed(ui, b, &old.unwrap_or(t).art, false, Icon::Music, 1., angle.sin() * 0.4)
-    }
-    /// Title over artists for the current track. Without one it offers Liked Songs.
-    pub fn track_line(&mut self, ui: &mut Ui, a: Rect, size: f32) {
-        self.track_line_with(ui, a, size, None, false)
     }
     /// [`Self::track_line`] with Spotify's tempo and key beside the title.
     pub fn track_line_tempo(&mut self, ui: &mut Ui, a: Rect, size: f32, tempo: Option<&rustify_core::mix::Tempo>) {
@@ -826,6 +672,7 @@ impl Desk {
         }
     }
     /// The player under the page. `small` puts the seek line on a row of its own.
+    #[cfg_attr(not(feature = "lab"), allow(dead_code))]
     pub fn player_bar(&mut self, ui: &mut Ui, a: Rect, small: bool) {
         let w = a.width();
         let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
@@ -896,11 +743,11 @@ impl Desk {
                 Tool::Details => pane(ui, self, Icon::TrackDetails, "Song details", Pane::Details),
                 Tool::Devices => pane(ui, self, Icon::Connect, "Devices", Pane::Connect),
                 Tool::Queue => pane(ui, self, Icon::MusicQueue, "Queue", Pane::Queue),
-                Tool::Lyrics => pane(ui, self, Icon::Lyrics, "Lyrics", Pane::Lyrics),
                 Tool::Dj => self.dj_button(ui, sub(a, x, 24., 36., 36.)),
             }
         }
     }
+    #[cfg_attr(not(feature = "lab"), allow(dead_code))]
     fn steps(&mut self, ui: &mut Ui, mid: Vec2) {
         let busy = self.audio.audio_loading || self.v.pending_play.is_some();
         if icon(ui, "prev", Rect::from_center_size(mid - vec2(40., 0.), vec2(34., 34.)), Icon::Backward, tr("Previous"), false) {
@@ -915,16 +762,6 @@ impl Desk {
     }
     /// Opens `pane` in the inspector, or closes it when it is open already.
     pub fn flip(&mut self, pane: Pane) {
-        if pane == Pane::Lyrics && self.song_first() && !self.v.expanded {
-            // The sheet has some of the lyrics already, so here they get the whole window.
-            if let Some(t) = &self.audio.now_playing {
-                self.errors.remove(&Route::Lyrics(t.uri.clone()));
-            }
-            self.v.pane = Pane::None;
-            self.show_mode(1);
-            self.v.expanded = true;
-            return;
-        }
         self.v.pane = if self.v.pane == pane { Pane::None } else { pane };
         match self.v.pane {
             Pane::Connect => self.connect.refresh(),
@@ -970,7 +807,7 @@ impl Desk {
         let id = Self::more_id();
         let (mut close, mut song, mut key, mut tempo) = (false, false, false, false);
         let volume = self.v.more_has_volume;
-        let [mini, full] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen].map(|a| self.extra.shortcuts.label(a));
+        let full = self.extra.shortcuts.label(shortcuts::Action::FullScreen);
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
@@ -1007,13 +844,11 @@ impl Desk {
                     (close, tempo) = (true, true)
                 }
             }
-            if width < SMALL_BAR {
-                for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
-                    if ui.add(MenuItem::new(tr(label)).icon(i).checked(self.v.pane == pane)).clicked() {
-                        self.flip(pane);
-                        close = true
-                    }
-                }
+            if width < SMALL_BAR
+                && ui.add(MenuItem::new(tr("Queue")).icon(Icon::MusicQueue).checked(self.v.pane == Pane::Queue)).clicked()
+            {
+                self.flip(Pane::Queue);
+                close = true
             }
             for (i, label, pane) in [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Speaker, "Audio output", Pane::AudioOutput)] {
                 // In the Spotify version the edge of the window opens the song.
@@ -1024,16 +859,6 @@ impl Desk {
                     self.flip(pane);
                     close = true
                 }
-            }
-            if self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Video).checked(self.extra.canvas)).clicked() {
-                self.extra.canvas ^= true;
-                self.save()
-            }
-            if self.can_mini_player()
-                && ui.add(MenuItem::new(tr("Mini player")).icon(Icon::MiniPlayer).shortcut(&mini)).clicked()
-            {
-                self.v.mini_requested = true;
-                close = true
             }
             let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
             if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut(&full)).clicked() {
@@ -1065,71 +890,11 @@ impl Desk {
             self.v.search_history_open = false;
             self.dj.open = false;
             self.dj.editing = false;
-            if self.v.pane == Pane::Lyrics {
-                self.show_mode(1)
-            }
             self.v.pane = Pane::None;
             self.v.expanded = true;
             // The window grows already, which is one motion. Two of them looked torn in halves.
             (self.v.player_at_once, self.v.player_rests) = (true, 0)
         }
-    }
-    /// The column on the right: queue, lyrics, song details, devices, audio output.
-    pub fn inspector(&mut self, ui: &mut Ui) {
-        ui.spacing = 12.;
-        let pane = self.v.last_pane;
-        let a = row(ui, 36.);
-        let tabs = [Pane::Queue, Pane::Lyrics, Pane::Details];
-        let w = a.width() - 44.;
-        if let Some(at) = tabs.iter().position(|p| *p == pane) {
-            let mut n = at;
-            let tab_labels = [tr("Queue|tab"), tr("Lyrics|tab"), tr("Details|tab")];
-            let natural: f32 = tab_labels.iter().map(|l| ui.ctx.measure(l, 12.8, Weight::Semibold).x + 36.).sum();
-            let scale = (w / natural.max(1.)).min(1.);
-            ui.in_rect("tabs", sub(a, 0., 1., w, 34.), |ui| {
-                ui.add(Segmented::new(&mut n, &tab_labels).width(w).scale(scale))
-            });
-            if n != at && self.v.pane != Pane::None {
-                self.v.pane = tabs[n]
-            }
-        } else {
-            text(ui, sub(a, 4., 0., w, 36.), if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") }, 17., Weight::Bold, WHITE)
-        }
-        if icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
-            self.v.pane = Pane::None
-        }
-        match pane {
-            Pane::Queue => self.queue(ui),
-            Pane::Details => self.details(ui),
-            Pane::Connect => self.connect_pane(ui),
-            Pane::AudioOutput => self.devices(ui),
-            _ => match self.audio.now_playing.clone() {
-                Some(t) => self.verse(ui, ui.available(), &t, self.audio.position_ms, false),
-                None => {
-                    state(ui, Icon::Lyrics, tr("No lyrics yet"), tr("They appear when a song plays"), None);
-                }
-            },
-        }
-    }
-    /// A song in the queue or the history: cover, title, artists and what is written at the end. `h` is how
-    /// much of the pointer is on it, and then come whether it is picked and whether it plays.
-    #[allow(clippy::too_many_arguments)]
-    pub fn queue_row(&mut self, ui: &mut Ui, _id: Id, b: Rect, i: &RecentItem, explicit: bool, end: &str, h: f32, (picked, _on): (bool, bool)) {
-        let negative = if picked { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
-        let muted = if picked { Color::white(0.8) } else { MUTED };
-        ui.painter().fill(b, 12., Color::white(0.085 * h));
-        self.cover(ui, queue_cover(b), &i.art, false, Icon::Music);
-        if self.audio.is_suggested(&i.uri) {
-            suggested_badge(ui, queue_cover(b))
-        }
-        let room = if end.is_empty() { 8. } else { 54. };
-        let title = if i.title.is_empty() { tr("Untitled") } else { item_title(&i.uri, &i.title) };
-        text(ui, sub(b, 54., 4., b.width() - 54. - room, 22.), title, 14.5, Weight::Semibold, WHITE);
-        let x = if explicit { 54. + explicit_badge(ui, sub(b, 54., 25., 17., 18.)) } else { 54. };
-        let by = sub(b, x, 25., (b.width() - x - room + 2.).max(10.), 18.);
-        text(ui, by, i18n::label(&strip_html(&i.subtitle)), 13.5, Weight::Regular, muted);
-        right(ui, sub(b, b.width() - 52., 0., 46., 48.), end, 13.5, Weight::Regular, muted);
-        ui.ctx.set_negative(negative);
     }
     fn queue_group(
         &mut self,
@@ -1155,7 +920,7 @@ impl Desk {
         let before: Vec<usize> = entries.iter().map(|e| e.snapshot).collect();
         let old_keys: Vec<Rc<str>> = entries.iter().map(|e| e.key.clone()).collect();
         // The names of artists in the lines, which lie below what drags a line.
-        let mut names: Vec<(Rc<str>, Rect, ArtistRef)> = Vec::new();
+        let names: Vec<(Rc<str>, Rect, ArtistRef)> = Vec::new();
         let (changed, responses) = ui.reorder_with_responses(id, entries, |ui, entry| {
             let b = row(ui, sidebar::ROW_HEIGHT);
             if !b.intersects(&ui.clip) {
@@ -1249,17 +1014,6 @@ impl Desk {
             }
         }
     }
-    /// What comes next. The current track stays out, the player already shows it.
-    pub fn queue(&mut self, ui: &mut Ui) {
-        if self.audio.upcoming.is_empty() {
-            state(ui, Icon::Queue, tr("Nothing up next"), tr("Right-click a song to queue it"), None);
-            return;
-        }
-        ScrollArea::new().id("next").fade(6., 28.).show(ui, |ui| {
-            ui.spacing = 2.;
-            self.queue_groups(ui)
-        })
-    }
     /// What comes next, with songs already where they were just dragged to.
     fn queue_shown(&mut self, ctx: &mut Context) -> Arc<Vec<UpcomingItem>> {
         let real = self.audio.upcoming.clone();
@@ -1333,69 +1087,11 @@ impl Desk {
 mod tests {
     use super::*;
     #[test]
-    fn lyric_boundaries() {
-        let mut l = lyrics::Lyrics::default();
-        l.lines = vec![
-            lyrics::LyricLine {
-                start_ms: 600,
-                ..Default::default()
-            },
-            lyrics::LyricLine {
-                start_ms: 1400,
-                ..Default::default()
-            },
-        ];
-        assert_eq!(active_line(&l, 501), None);
-        assert_eq!(active_line(&l, 600), Some(0));
-        assert_eq!(active_line(&l, 1400), Some(1));
-        l.sync_type = "UNSYNCED".into();
-        assert_eq!(active_line(&l, 1400), None)
-    }
-    #[test]
     fn progress_updates_once_per_playback_tick() {
         assert_eq!(displayed_progress(124, 1000, None), 0.);
         assert_eq!(displayed_progress(125, 1000, None), 0.125);
         assert_eq!(displayed_progress(999, 1000, None), 0.875);
         assert_eq!(displayed_progress(999, 1000, Some(0.42)), 0.42);
-    }
-    #[test]
-    fn canvas_metadata_errors_are_retried_not_cached_missing() {
-        let mut m = Movie::default();
-        m.meta_failed(10.);
-        assert_eq!(m.available, None);
-        assert!(!m.meta_due(11.4));
-        assert!(m.meta_due(12.));
-        m.meta_failed(12.);
-        assert!(!m.meta_due(15.9));
-        assert!(m.meta_due(16.));
-        m.meta_loaded(canvas::CanvasInfo::default());
-        assert_eq!(m.available, Some(true));
-        assert!(m.info.is_some());
-        assert!(m.meta_due(0.));
-        m.meta_missing();
-        assert_eq!(m.available, Some(false));
-        assert!(m.info.is_none());
-    }
-    #[test]
-    fn canvas_tokens_and_video_failures_keep_canvas_known() {
-        let mut m = Movie::default();
-        let first = m.next_token();
-        let second = m.next_token();
-        assert!(second > first);
-        m.meta_loaded(canvas::CanvasInfo::default());
-        m.video_failed(5.);
-        assert_eq!(m.available, Some(true));
-        assert!(!m.video_due(6.4));
-        assert!(m.video_due(6.5));
-        m.video_failed(7.);
-        assert_eq!(m.available, Some(true));
-        m.video_failed(12.);
-        assert_eq!(m.available, Some(false));
-        assert!(!m.video_due(100.));
-        m.video_loaded(20., vec![Arc::new(vec![0; 16])]);
-        assert_eq!(m.available, Some(true));
-        assert_eq!(m.frames.len(), 1);
-        assert!(m.video_due(20.));
     }
     #[test]
     fn tempo_label_is_rounded_bpm() {

@@ -2,7 +2,7 @@
 //! every theme. A theme names its settings in a list. They are drawn here, and kept under its name.
 use super::*;
 use crate::pages::TEXT;
-use library::{setting_row, settings_hit_any, settings_mark, slider_in, toggle_in};
+use library::{setting_row, settings_hit_any, settings_mark, slider_in};
 use serde_json::Value;
 
 /// One setting of a theme. All words are in English, and translated where they are shown.
@@ -15,29 +15,11 @@ pub struct Setting {
     pub kind: Kind,
 }
 pub enum Kind {
-    /// Whether it is on before anybody touches it.
-    Switch(bool),
-    /// One of a few words. The first one is usual.
-    Choice(&'static [&'static str]),
     Slider { least: f32, most: f32, usual: f32, unit: &'static str },
-    /// Anything else. It draws its lines itself, and keeps what they change.
-    Own(fn(&mut Desk, &mut Ui)),
 }
 impl Setting {
-    pub const fn switch(key: &'static str, label: &'static str, on: bool) -> Self {
-        Self { key, label, note: "", kind: Kind::Switch(on) }
-    }
-    pub const fn choice(key: &'static str, label: &'static str, words: &'static [&'static str]) -> Self {
-        Self { key, label, note: "", kind: Kind::Choice(words) }
-    }
     pub const fn slider(key: &'static str, label: &'static str, (least, most): (f32, f32), usual: f32, unit: &'static str) -> Self {
         Self { key, label, note: "", kind: Kind::Slider { least, most, usual, unit } }
-    }
-    pub const fn own(key: &'static str, label: &'static str, draw: fn(&mut Desk, &mut Ui)) -> Self {
-        Self { key, label, note: "", kind: Kind::Own(draw) }
-    }
-    pub const fn note(self, note: &'static str) -> Self {
-        Self { note, ..self }
     }
 }
 /// What a theme lets people change, in the order it is shown in. Corners and sizes come below that by
@@ -54,17 +36,6 @@ impl Extras {
     fn theme_setting(&self, key: &str) -> Option<(&'static Kind, Option<&Value>)> {
         let setting = settings_of(self.skin.unwrap_or_default()).iter().find(|s| s.key == key)?;
         Some((&setting.kind, self.theme_settings.get(self.worn()).and_then(|all| all.get(key))))
-    }
-    /// Whether this switch of the theme in use is on. One that only other themes have is off.
-    pub fn theme_switch(&self, key: &str) -> bool {
-        let Some((Kind::Switch(usual), kept)) = self.theme_setting(key) else { return false };
-        kept.and_then(Value::as_bool).unwrap_or(*usual)
-    }
-    /// The word that is chosen, in English.
-    pub fn theme_choice(&self, key: &str) -> &'static str {
-        let Some((Kind::Choice(words), kept)) = self.theme_setting(key) else { return "" };
-        let kept = kept.and_then(Value::as_str);
-        words.iter().find(|w| Some(**w) == kept).or(words.first()).copied().unwrap_or("")
     }
     pub fn theme_number(&self, key: &str) -> f32 {
         let Some((Kind::Slider { least, most, usual, .. }, kept)) = self.theme_setting(key) else { return 0. };
@@ -145,45 +116,20 @@ impl Desk {
         }
     }
     fn theme_line(&mut self, ui: &mut Ui, s: &'static Setting) {
-        if let Kind::Own(draw) = s.kind {
-            return draw(self, ui);
-        }
         if !self.finds(&[s.label, s.note]) {
             return;
         }
         let label = tr(s.label);
-        let (mut new, mut done) = (None, true);
-        match s.kind {
-            Kind::Switch(_) => {
-                let on = self.extra.theme_switch(s.key);
-                let a = setting_row(ui, label, 52.);
-                new = toggle_in(ui, a, label, on).then(|| Some(Value::from(!on)))
-            }
-            Kind::Choice(words) => {
-                let labels: Vec<_> = words.iter().map(|w| tr(w)).collect();
-                let size = library::choice_width(ui, &labels);
-                let b = setting_row(ui, label, size);
-                let chosen = self.extra.theme_choice(s.key);
-                let mut at = words.iter().position(|w| *w == chosen).unwrap_or(0);
-                if ui.in_rect(s.key, b, |ui| ui.add(Segmented::new(&mut at, &labels).width(b.width()))).changed() {
-                    new = words.get(at).map(|w| Some(Value::from(*w)))
-                }
-            }
-            Kind::Slider { least, most, usual, unit } => {
-                let b = setting_row(ui, label, library::control_width(ui));
-                let now = self.extra.theme_number(s.key);
-                let (value, ended) = slider_in(ui, b, s.key, label, now, least..=most, unit, now != usual);
-                (new, done) = (value.map(|v| v.map(Value::from)), ended)
-            }
-            Kind::Own(_) => (),
-        }
+        let Kind::Slider { least, most, usual, unit } = s.kind;
+        let b = setting_row(ui, label, library::control_width(ui));
+        let now = self.extra.theme_number(s.key);
+        let (value, done) = slider_in(ui, b, s.key, label, now, least..=most, unit, now != usual);
         self.say(ui, tr(s.note));
-        let changed = new.is_some();
-        if let Some(value) = new {
-            self.extra.set_theme_setting(s.key, value);
+        if let Some(value) = value {
+            self.extra.set_theme_setting(s.key, value.map(Value::from));
             ui.ctx.request_repaint()
         }
-        if done && (changed || matches!(s.kind, Kind::Slider { .. })) {
+        if done {
             self.save()
         }
     }
@@ -276,12 +222,7 @@ mod tests {
                 let mut words = vec![s.label];
                 words.extend(Some(s.note).filter(|n| !n.is_empty()));
                 match s.kind {
-                    Kind::Choice(all) => {
-                        assert!(all.len() > 1, "{theme}: {}", s.key);
-                        words.extend(all)
-                    }
                     Kind::Slider { least, most, usual, .. } => assert!(least <= usual && usual <= most, "{theme}: {}", s.key),
-                    _ => (),
                 }
                 for (word, language) in words.iter().flat_map(|w| Language::ALL.into_iter().skip(1).map(move |l| (w, l))) {
                     assert!(lookup(language, word).is_some(), "{theme}: {word:?} has no translation, {language:?}")

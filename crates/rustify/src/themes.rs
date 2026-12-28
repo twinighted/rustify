@@ -18,7 +18,7 @@ const SHARE: &str = "https://github.com/Davidonchik/rustify/new/main/themes";
 /// What people hand to an assistant that makes a theme or a color theme with them, for everyone.
 const GUIDE: &str = include_str!("../../../themes/AGENTS.md");
 /// The same for a change of their own.
-const STYLE_GUIDE: &str = include_str!("../../../themes/CUSTOM_CSS.md");
+const THEME_FILE: &str = include_str!("../../../themes/THEME_FILE.md");
 const MOST_BYTES: u64 = 64 << 10;
 const MOST_THEMES: usize = 500;
 /// Seconds until the gallery is loaded again, which is how long GitHub hands out an old one, and until
@@ -145,7 +145,7 @@ impl Theme {
     fn pale(&self, colors: CustomTheme) -> Vec<(&'static str, f32, f32)> {
         let mut out: Vec<(&'static str, f32, f32)> = Vec::new();
         let on = |ground: Color, c: Color| ground.lerp(Color { a: 1., ..c }, c.a);
-        for (skin, _) in Skin::ALL.into_iter().filter(|s| self.base.is_none_or(|b| b == s.0)) {
+        for _ in Skin::ALL.into_iter().filter(|s| self.base.is_none_or(|b| b == s.0)) {
             let t = css::resolve_in(colors);
             let top = t.bg_top.unwrap_or(Color::BLACK);
             let panel = t.panel.map_or(top, |c| on(top, c));
@@ -271,32 +271,6 @@ fn shape(e: &Extras) -> CustomTheme {
 fn outfit(e: &Extras, colors: Option<Theme>) -> CustomTheme {
     colors.map_or_else(Default::default, |c| c.colors.over(named(&c.palette)).colors_only()).over(shape(e))
 }
-/// Up to 0.2.1 a style sheet could stand among the themes and change one of them. Its shape becomes
-/// what the listener changed about that theme, and its colors are a color theme. The file stays as it is.
-pub fn convert(e: &mut Extras) {
-    // These belonged to the designs that were removed.
-    let _ = (std::mem::take(&mut e.plain), std::mem::take(&mut e.theme_background), std::mem::take(&mut e.spotify_panel));
-    if let Some(old) = e.custom.take().as_deref().and_then(open) {
-        take_apart(e, old)
-    }
-}
-fn take_apart(e: &mut Extras, old: Theme) {
-    let base = said(&old.css, "base", 16).to_lowercase();
-    let Some((id, skin, usual)) = OFFICIAL.into_iter().find(|o| said(o.2, "base", 16) == base) else { return };
-    let usual = Theme::read(id, usual).colors;
-    e.skin = Some(skin);
-    let sizes = e.shapes.entry(id.into()).or_default();
-    for n in 0..editor::SIZES.len() {
-        let (new, usual) = (old.colors.sizes()[n], usual.sizes()[n]);
-        if let Some(v) = new.filter(|v| usual.is_none_or(|u| (u - v).abs() > 0.4)) {
-            sizes.insert(css::SIZES[n].0.into(), v);
-        }
-    }
-    if e.theme.is_none() && old.has_colors() {
-        let own = Theme { palette: String::new(), ..old.clone() }.has_colors();
-        e.theme = Some(if own || !file(&old.palette).exists() { old.id } else { old.palette })
-    }
-}
 fn fetch() -> Option<Vec<u8>> {
     #[cfg(feature = "lab")]
     if lab::fixture::active() {
@@ -364,6 +338,8 @@ pub struct Themes {
     shown: Option<Option<Stamp>>,
     missing: u32,
     checked: f64,
+    /// Whether the window had the focus on the last look at the theme file.
+    focused: bool,
     only_mine: bool,
     /// Whether the page shows how the theme can be changed instead of all themes.
     pub adjusting: bool,
@@ -396,6 +372,7 @@ impl Default for Themes {
             shown: None,
             missing: 0,
             checked: never,
+            focused: false,
             only_mine: false,
             adjusting: false,
             from_top: false,
@@ -540,7 +517,7 @@ fn picture(ui: &mut Ui, a: Rect, own: CustomTheme) {
     let (round, small) = (2.6 * k, 1. * k);
     let round = t.radius.map_or(round, |r| r * 0.17 * k);
     let small = t.cover_radius.map_or(small, |r| (r * 0.2 * k).min(2.7 * k));
-    let button = t.button_radius.map_or(Corner::Capsule, |r| Corner::Radius((r * 0.18 * k).min(3.2 * k)));
+    let button = Corner::Capsule;
     // In a light window it looks as it is.
     let negative = ui.ctx.set_negative(false);
     let mut p = ui.painter();
@@ -653,61 +630,51 @@ fn told(path: &Path) -> String {
 fn guide() -> String {
     format!("{}\n\nThe themes folder on this computer is `{}`.\n", GUIDE.trim(), told(&folder()))
 }
-/// What an assistant is told about the file it changes.
-fn in_it_now(file: std::io::Result<Vec<u8>>) -> String {
-    let css = match &file {
-        Ok(bytes) => String::from_utf8_lossy(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "".into(),
-        Err(_) => return "There is something in it that could not be read right now. Ask me for it first, because it has to stay.".into(),
-    };
-    if css::parse_css_with_stats(&css).1 == 0 && css::unknown(&css).is_empty() {
-        "It is empty so far.".into()
-    } else if css.len() >= 16 << 10 {
-        "What is in it now is too long for this text, and stays unless I say otherwise. Read the file, or ask me for it, before you change it.".into()
-    } else {
-        format!("This is in it now, and stays unless I say otherwise:\n\n```css\n{}\n```", css.trim_start_matches('\u{feff}').trim())
-    }
-}
-/// The guide for a change of one's own: all variables, the place of the file, and what is in it now.
-fn style_guide() -> String {
-    let colors = GUIDE.split_once("### All colors").map_or("", |(_, rest)| rest.split("\n### ").next().unwrap_or(""));
-    let path = css::default_css_path();
-    let now = in_it_now(std::fs::read(&path));
-    format!("{}\n\n## All colors{}\n\n## The file on this computer\n\nIt is `{}`. {now}\n\nWhat I would like to change: ", STYLE_GUIDE.trim(), colors.trim_end(), told(&path))
-}
-
 impl Desk {
     /// Follows the file of the chosen color theme, so that it can be written while the app shows it.
     pub fn themes_tick(&mut self, ctx: &mut Context) {
         css::tick(ctx);
         self.save_draft(ctx);
-        if self.extra.theme.is_some() {
-            // The file of the chosen color theme can change on disk any time; look again in a moment.
-            ctx.request_repaint_after(Duration::from_millis(500));
+        // The file of the chosen color theme can change on disk while the app is in the background.
+        // It is read again when the window gets the focus back, and no timer looks at it: a
+        // resting window stays asleep.
+        let focused = ctx.input.focused;
+        if focused && !self.themes.focused {
+            self.themes.checked = f64::NEG_INFINITY;
         }
+        self.themes.focused = focused;
         if ctx.time - self.themes.checked < 0.5 {
             return;
         }
         self.themes.checked = ctx.time;
         let now = self.extra.theme.as_deref().map(|id| stamp(&file(id)));
         if now == Some(None) {
-            // Some editors take the file away for a moment when they save it.
+            // Some editors take the file away for a moment when they save it. A few short tries
+            // pick it up again; after that the theme is left, as it was before.
             self.themes.missing += 1;
             if self.themes.missing > 4 {
                 self.leave_colors(ctx)
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(500));
             }
             return;
         }
-        self.themes.missing = 0;
         let now = now.flatten();
-        if self.themes.shown != Some(now) {
-            self.themes.shown = Some(now).filter(|_| self.dress(ctx))
+        if self.themes.shown == Some(now) {
+            self.themes.missing = 0;
+        } else if self.dress(ctx) {
+            self.themes.shown = Some(now);
+            self.themes.missing = 0;
+        } else if self.themes.missing < 4 {
+            // The file is there but could not be read whole, as while it is being written.
+            self.themes.missing += 1;
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
     }
     /// Shows the theme with the chosen colors, as their file is now. When it cannot be read, as while
     /// another program writes it, everything stays as it is until [`Self::themes_tick`] tries again.
     pub fn dress(&mut self, ctx: &mut Context) -> bool {
-        (self.themes.shown, self.themes.missing) = (None, 0);
+        self.themes.shown = None;
         let id = self.extra.theme.as_deref();
         let draft = self.themes.draft.as_ref().map(|d| (*d.0).clone());
         let slowly = draft.is_none();
@@ -730,6 +697,7 @@ impl Desk {
         self.dress(ctx);
         self.save()
     }
+    #[cfg_attr(not(feature = "lab"), allow(dead_code))]
     pub fn use_theme_named(&mut self, ctx: &mut Context, id: &str) {
         if let Some(theme) = self.themes.find(id).cloned() {
             self.theme_act(ctx, &theme, Act::Use)
@@ -865,9 +833,6 @@ impl Desk {
         let w = ui.available_width().min(TEXT);
         ui.vertical(w, |ui| {
             ui.spacing = 8.;
-            para(ui, tr("With Custom CSS you change colors, corners and sizes for yourself. It lies over every theme and stays on this computer."));
-            ui.space(2.);
-            self.own_style(ui, "");
             self.color_settings(ui, "")
         });
         self.v.settings_query = query;
@@ -1312,29 +1277,6 @@ impl Desk {
             copied(ui.ctx, guide())
         }
     }
-    /// The style sheet that lies over every theme.
-    pub fn own_style(&mut self, ui: &mut Ui, query: &str) {
-        let searching = !query.trim().is_empty();
-        if self.setting_switch(ui, tr("Custom CSS (hot-reload)"), self.extra.custom_css) {
-            self.extra.custom_css ^= true;
-            self.save();
-        }
-        if !searching || self.extra.custom_css && library::settings_hit_any(query, &["Custom CSS", "CSS", "custom"]) {
-            if searching {
-                library::settings_mark();
-            }
-            let css_path = css::default_css_path();
-            if self.extra.custom_css {
-                para(ui, &tf("CSS file: {path}", &[("path", &css_path.display().to_string())]))
-            }
-            match buttons(ui, "own-style", false, &[("Open file", Some(Icon::Pencil)), ("Open folder", Some(Icon::Folder)), ("Copy guide for an AI", Some(Icon::Sparkles))]) {
-                Some(0) => css::open_file(&css_path),
-                Some(1) => css::open_folder(&css_path),
-                Some(_) => copied(ui.ctx, style_guide()),
-                None => (),
-            }
-        }
-    }
 }
 fn copied(ctx: &mut Context, guide: String) {
     ctx.copy_text(guide);
@@ -1468,44 +1410,23 @@ mod tests {
         assert!(all.iter().all(|t| !t.author.is_empty() && !t.about.is_empty()));
     }
     #[test]
-    fn a_style_sheet_is_no_theme_any_more() {
+    fn a_color_theme_takes_colors_from_the_theme_below_it() {
         let of = |head: &str, rules: &str| Theme::read("mine", &format!("/** @name Mine\n{head} */\n:root {{ {rules} }}"));
-        let sizes = |e: &Extras, id: &str| e.shapes.get(id).map_or(Vec::new(), |s| s.iter().map(|(k, v)| (k.clone(), *v)).collect());
-        // The shape goes to the settings of the theme, as far as it differs, and the colors to the color themes.
-        let mut e = Extras::default();
-        take_apart(&mut e, of(" * @base spotify", "--radius: 4px; --gap: 8px; --row-height: 60px; --blur: 3px; --accent: #ff0000"));
-        assert_eq!((e.skin, e.theme.as_deref()), (Some(Skin::Spotify), Some("mine")));
-        assert_eq!(sizes(&e, "spotify"), [("--radius".to_owned(), 4.), ("--row-height".to_owned(), 60.)]);
-        let own = shape(&e);
-        assert_eq!((own.radius, own.gap, own.row_height), (Some(4.), None, Some(60.)));
-        // A sheet of the designs that are gone changes nothing, and one that is chosen beside it stays.
-        let mut e = Extras { theme: Some("nord".into()), ..Default::default() };
-        take_apart(&mut e, of(" * @base glass", "--accent: #ff0000; --blur: 14px; --glass-tint: 0.5; --refraction: 1; --edge-light: 1.5"));
-        assert_eq!((e.theme.as_deref(), sizes(&e, "liquid-glass").len()), (Some("nord"), 0));
-        for head in [" * @base glass\n * @colors no-such-theme", " * @base glass"] {
-            let mut e = Extras::default();
-            take_apart(&mut e, of(head, "--gap: 12px"));
-            assert_eq!((e.skin, e.theme.as_deref()), (None, None))
-        }
         let all = shelf();
         let nord = all.iter().find(|t| t.id == "nord").unwrap().colors;
         let theme = of(" * @colors nord", "--accent: #ff0000");
         let own = Themes { shared: all, ..Default::default() }.colors(&theme);
         assert_eq!((own.accent, own.text), (Some(Color::hex(0xff0000)), nord.text));
-        // It is not written again.
-        let old: Extras = serde_json::from_str(r#"{ "custom": "no-such-theme" }"#).unwrap();
-        assert!(old.custom.is_some() && !serde_json::to_string(&old).unwrap().contains("no-such-theme"));
     }
     #[test]
     fn what_was_changed_before_themes_had_settings_stays() {
-        let old = r#"{ "skin": "Glass", "plain": true, "theme_background": true, "spotify_panel": true, "glass": { "blur": 10, "round": 50 }, "shapes": { "liquid-glass": { "--radius": 8.0, "--gap": 6.0 } } }"#;
+        let old = r#"{ "skin": "Glass", "plain": true, "theme_background": true, "spotify_panel": true, "custom_css": true, "custom": "no-such-theme", "glass": { "blur": 10, "round": 50 }, "shapes": { "liquid-glass": { "--radius": 8.0, "--gap": 6.0 } } }"#;
         let mut e: Extras = serde_json::from_str(old).unwrap();
-        convert(&mut e);
         for _ in 0..2 {
             assert_eq!((e.skin, shape(&e)), (Some(Skin::Spotify), CustomTheme::default()));
-            assert!(!e.custom_css && !e.theme_switch("spotify-player"));
-            e = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
-            convert(&mut e);
+            let saved = serde_json::to_string(&e).unwrap();
+            assert!(!saved.contains("custom") && !saved.contains("no-such-theme"));
+            e = serde_json::from_str(&saved).unwrap();
         }
     }
     #[test]
@@ -1524,7 +1445,7 @@ mod tests {
         let names = |s: &str| -> Vec<String> { s.split("--").skip(1).map(|r| format!("--{}", r.split(|c| !is_name(c)).next().unwrap())).filter(|n| n.len() > 3).collect() };
         // Commands have options that look the same.
         let is_command = |l: &&str| l.starts_with("git ") || l.starts_with("gh ") || l.contains("`cargo ");
-        let text: String = GUIDE.lines().chain(STYLE_GUIDE.lines()).filter(|l| !is_command(l)).collect::<Vec<_>>().join("\n");
+        let text: String = GUIDE.lines().chain(THEME_FILE.lines()).filter(|l| !is_command(l)).collect::<Vec<_>>().join("\n");
         let known: HashSet<String> = names(&text).into_iter().collect();
         let source = include_str!("css.rs");
         let arms = source.lines().map(str::trim).filter(|l| l.starts_with("\"--") && l.ends_with("=> {"));
@@ -1544,13 +1465,10 @@ mod tests {
         let theme = Theme::read("neon-rain", example(GUIDE));
         assert!(lost(&theme).is_empty() && theme.pale(theme.colors).is_empty(), "{:?}", theme.pale(theme.colors));
         assert_eq!((theme.name.as_str(), theme.version.as_str(), theme.palette.as_str()), ("Neon Rain", "1.0.0", ""));
-        for css in STYLE_GUIDE.split("```css").skip(1).filter_map(|s| s.split("```").next()) {
+        for css in THEME_FILE.split("```css").skip(1).filter_map(|s| s.split("```").next()) {
             assert!(css::parse_css_with_stats(css).1 > 3 && css::unknown(css).is_empty(), "{css}")
         }
-        // The one for oneself has all tables, and no steps that lead to GitHub. The other one has no
-        // sizes, which would make a color theme out of nothing.
-        let short = style_guide();
-        assert!(short.contains("| `--accent` |") && short.contains("| `--radius` |") && short.contains("custom.css") && !short.contains("gh pr create"));
+        assert!(!THEME_FILE.contains("custom.css") && !THEME_FILE.contains("Custom CSS"));
         assert!(guide().contains("gh pr create") && guide().contains("| `--accent` |") && !guide().contains("--radius"));
         assert!(["`Skin::ALL`", "`Look::usual`", "`resolve_in`", "`OFFICIAL`"].iter().all(|place| GUIDE.contains(place)));
     }
@@ -1567,15 +1485,6 @@ mod tests {
         let colors = Theme::read("my-colors", &beginning("Mine", &colors_of(red)));
         assert_eq!((colors.colors.accent, colors.colors.radius), (Some(Color::hex(0xff2244)), None), "{}", colors.css);
         assert!(!colors.css.contains("--radius") && colors.colors.glass_tint == Some(0.5));
-    }
-    #[test]
-    fn an_assistant_hears_what_is_in_the_file() {
-        let of = |css: String| in_it_now(Ok(css.into_bytes()));
-        assert!(of(String::new()).starts_with("It is empty") && of("/* a template */\n:root {\n}".into()).starts_with("It is empty"));
-        assert!(of("\u{feff}:root { --accent: red }".into()).ends_with("```css\n:root { --accent: red }\n```"));
-        assert!(of(format!(":root {{ --accent: red }}{}", " ".repeat(16 << 10))).contains("too long"));
-        assert!(in_it_now(Err(std::io::ErrorKind::NotFound.into())).starts_with("It is empty"));
-        assert!(in_it_now(Err(std::io::ErrorKind::PermissionDenied.into())).contains("could not be read"));
     }
     #[test]
     fn text_that_cannot_be_seen_is_pale() {

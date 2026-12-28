@@ -28,18 +28,10 @@ const SMALL: f32 = 12.6;
 /// The corners of a card, and of what fills it up to its edge.
 const CARD: f32 = 7.2;
 const PLAYED: usize = 50;
-/// The card with lyrics, as tall as in Spotify, and how much taller it gets.
-const LYRICS_TALL: f32 = 159.;
-const LYRICS_GROWS: f32 = 2.5;
 
 /// The ground of a card.
 fn raised() -> Color {
     card_color()
-}
-/// The ground of the lyrics: the color of the cover, as dark as light text needs.
-fn lyrics_ground(cover: Color) -> Color {
-    let (hue, sat, value) = cover.to_hsv();
-    Color::from_hsv(hue, if sat > 0.15 { (sat * 1.25).min(1.) } else { sat }, (value * 0.6).clamp(0.2, 0.38))
 }
 
 /// Contributors by name with all their roles, the most important first.
@@ -251,10 +243,6 @@ impl Desk {
         }
         self.queue_tabs(ui, body, |d, ui, n| if n == 0 { d.up_next(ui) } else { d.played_view(ui) })
     }
-    /// Whether the sheet with the queue begins with the song that plays, as Spotify shows it.
-    pub fn song_first(&self) -> bool {
-        true
-    }
     /// Shows what comes next (0) or what was played (1).
     pub fn pick_queue_tab(&mut self, ctx: &Context, tab: u8) {
         if self.v.queue_tab != tab {
@@ -311,18 +299,6 @@ impl Desk {
         match self.pages.get(&key).map(AsRef::as_ref) {
             Some(Page::Recent(r)) => r.items.iter().filter(|i| i.kind == EntityKind::Track).cloned().collect(),
             _ => Vec::new(),
-        }
-    }
-    pub fn nothing_played(&mut self) -> bool {
-        self.extra.played.is_empty() && self.played_items().is_empty()
-    }
-    /// Asks once for the artists of songs that were played before their pages were kept.
-    pub fn know_played(&mut self) {
-        if !std::mem::replace(&mut self.v.played_known, true) {
-            let uris: Vec<String> = self.extra.played.iter().filter(|i| i.artists.is_empty() && i.uri.starts_with("spotify:track:")).map(|i| i.uri.clone()).collect();
-            if !uris.is_empty() {
-                self.jobs.played(uris)
-            }
         }
     }
     /// Plays one of those, or pauses it.
@@ -406,14 +382,6 @@ impl Desk {
     }
 
     // ----- the song that plays -----
-
-    /// The song on the sheet of the Apple Music version, with the lists of the queue at its end.
-    pub fn song_view(&mut self, ui: &mut Ui) {
-        const HIGH: f32 = 46.;
-        let a = ui.available();
-        self.now_head(ui, a, sub(a, PAD, (HIGH - HEAD) * 0.5, a.width() - 2. * PAD, HEAD));
-        ui.in_rect("now", Rect { min: vec2(a.left(), a.top() + HIGH), max: a.max }, |ui| self.now_playing_view(ui))
-    }
 
     /// Where the music comes from. The pointer on the panel brings the buttons.
     fn now_head(&mut self, ui: &mut Ui, a: Rect, head: Rect) {
@@ -504,64 +472,6 @@ impl Desk {
             if let Some(next) = self.audio.upcoming.first().cloned() {
                 self.next_card(ui, &next.track);
                 ui.space(GAP)
-            }
-        })
-    }
-    /// A few lines of the lyrics, which go along with the song. A button makes the card taller. The wheel
-    /// moves the `page` below it as long as it is small.
-    fn lyrics_card(&mut self, ui: &mut Ui, song: &Track, page: Id) {
-        let key = Route::Lyrics(song.uri.clone());
-        if !song.uri.starts_with("spotify:track:") {
-            return;
-        }
-        self.ensure(&key);
-        if !matches!(self.pages.get(&key).map(AsRef::as_ref), Some(Page::Lyrics(l)) if !l.lines.is_empty()) {
-            return;
-        }
-        let open = self.v.lyrics_card_open;
-        let t = ui.ctx.animate_bool(Id::new("lyrics-card"), open, motion::tune(Move::Panel, shell::SLIDE)).clamp(0., 1.);
-        let a = row(ui, (LYRICS_TALL * lerp(1., LYRICS_GROWS, t)).round());
-        ui.space(GAP);
-        if !a.intersects(&ui.clip) {
-            return;
-        }
-        let ground = lyrics_ground(self.cover_color(Some((&song.art, song.color))));
-        on_color(ui, |ui| {
-            ui.painter().fill(a, CARD, ground);
-            text(ui, sub(a, PAD, 13.6, a.width() - PAD - 84., 22.), tr("Lyrics"), TEXT, Weight::Bold, Color::WHITE);
-            let lines = Rect { min: a.min + vec2(PAD - 6., 42.), max: a.max - vec2(PAD - 6., PAD) };
-            self.verse_card(ui, lines, song, self.audio.position_ms, open);
-            ui.ctx.scroll_area_axes(page, a.intersect(ui.clip), ui.layer, false, true);
-            // Both open the big player with the lyrics, the first one on the whole screen. They are
-            // there while the pointer is on the card.
-            let near = ui.enabled && ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p));
-            let shown = ui.ctx.animate_bool(Id::new("lyrics-buttons"), near, Tuning::SNAP).clamp(0., 1.);
-            let before = ui.opacity;
-            ui.opacity *= shown;
-            for (x, i, label, full) in [(61.3, Icon::Expand, tr("Full screen"), true), (25.3, Icon::ArrowsOut, tr("Expand player"), false)] {
-                if shown < 0.01 {
-                    break;
-                }
-                let at = Rect::from_center_size(vec2(a.right() - x, a.top() + 25.3), Vec2::splat(28.));
-                if icon(ui, ("lyrics-open", full), at, i, label, false) {
-                    self.flip(Pane::Lyrics);
-                    if full {
-                        self.full_screen();
-                        // Escape leads back to this card, and not to the big player in the window.
-                        self.v.fullscreen_once = true
-                    }
-                }
-            }
-            ui.opacity = before;
-            let label = if open { tr("Show less") } else { tr("Show more") };
-            let w = ui.ctx.measure(label, SMALL, Weight::Bold).x + 30.;
-            let b = rect(a.right() - 12.3 - w, a.bottom() - 13.7 - 30., w, 30.);
-            let (r, h) = hit(ui, "lyrics-more", b, label);
-            let d = press(ui, &r);
-            ui.painter().fill(b.expand(h * 0.6 - d), Corner::Capsule, Color::gray(lerp(0.93, 1., h)));
-            center(ui, b, label, SMALL, Weight::Bold, Color::BLACK);
-            if r.clicked() {
-                self.v.lyrics_card_open ^= true
             }
         })
     }

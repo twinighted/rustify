@@ -244,7 +244,7 @@ Login uses the in-app OAuth device flow; the Windows Spotify session and
 
 ## What works
 
-- catalog, search, library, playlists, likes, queue, autoplay, and lyrics;
+- catalog, search, library, playlists, likes, queue, and autoplay;
 - Spotify Connect (beta): control playback and switch devices from the player bar;
 - Ogg/FLAC/local file playback through PipeWire or PulseAudio, and straight through ALSA (`cpal`) where neither runs.
   Mixers and visualizers find the stream by `application.name` and `node.name` (`Rustify`) and `media.role` (`music`);
@@ -270,6 +270,5 @@ sound of every app, not only of Rustify. Check with `journalctl --user -b -u pip
 
 ## Limitations
 
-- Canvas video (MP4) is not decoded yet (stub instead of Windows Media Foundation);
 - Widevine / MP4 video tracks are not supported;
 - CI packages are built on Ubuntu 24.04 (glibc ≥ 2.39); local builds require the glibc of the build distribution.

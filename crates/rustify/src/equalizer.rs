@@ -774,7 +774,6 @@ impl Desk {
             let mut p = ui.painter();
             p.fill(Rect::from_center_size(at, Vec2::splat(size + 12.)), Corner::Capsule, accent_color().fade(0.28 * hot));
             let dot = Rect::from_center_size(at, Vec2::splat(size));
-            p.shadow(dot, Corner::Capsule, 5., Color::black(0.4 * dim));
             // Opaque also when off, or the line would show through.
             p.fill(dot, Corner::Capsule, Color::hex(0x8a8796).lerp(WHITE, (dim - 0.48) / 0.52));
         }

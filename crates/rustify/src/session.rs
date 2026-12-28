@@ -258,21 +258,6 @@ impl Desk {
         }
         self.extra.playlist_sort.get(uri).copied().unwrap_or_else(|| usual_sort(liked))
     }
-    /// Takes the next order after a press on the name of the column `key` of this list.
-    pub fn sort_by_column(&mut self, uri: &str, liked: bool, key: PlaylistSort) {
-        let usual = usual_sort(liked);
-        let next = self.playlist_sort_for(uri, liked).after_press(key, usual);
-        if next == usual {
-            self.extra.playlist_sort.remove(uri);
-        } else {
-            self.extra.playlist_sort.insert(uri.into(), next);
-        }
-        self.save()
-    }
-    /// The order of the songs of a record, where the listener picked one.
-    pub fn album_order(&self, _a: &AlbumPage) -> Option<Vec<usize>> {
-        None
-    }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {
         self.extra.show_sort.get(uri).copied().unwrap_or_default()
     }
@@ -316,26 +301,16 @@ impl Desk {
                 Ok(extra) => extra,
                 Err(_) => {
                     let _ = std::fs::write(extras_path().with_extension("json.bak"), &bytes);
-                    Extras {
-                        lyric_size: 1,
-                        ..Default::default()
-                    }
+                    Extras::default()
                 }
             },
-            None => Extras {
-                lyric_size: 1,
-                ..Default::default()
-            },
+            None => Extras::default(),
         };
         let language_first = extra.language.is_none();
         if language_first {
             extra.language = Some(crate::i18n::Language::detect());
         }
         crate::i18n::set(extra.language.unwrap_or_default());
-        if std::mem::take(&mut extra.no_sweep) {
-            extra.lyric_mode = LyricMode::Line;
-        }
-        themes::convert(&mut extra);
         let discord_migrated = extra.migrate_discord_default();
         let search_history_migrated = !extra.search_history_v2;
         if search_history_migrated {
@@ -453,8 +428,8 @@ impl Desk {
             likes: HashSet::new(),
             pending: None,
             art: Art::default(),
-            movie: Default::default(),
             mixer: Default::default(),
+            tray: None,
             themes: Default::default(),
             updater: Default::default(),
             news: if user_data::OWN_NAME.is_none() { updater::News::startup() } else { None },
@@ -643,7 +618,6 @@ impl Desk {
         if let Some(p) = self.presence.take() {
             p.clear()
         }
-        self.movie.clear(ctx);
         self.art.clear(ctx);
         self.extra.history.clear();
         if let Ok(b) = serde_json::to_vec(&self.extra) {
@@ -697,21 +671,12 @@ impl Desk {
             self.v.forward.clear();
             self.switch(r)
         } else {
-            self.v.expanded = false;
-            self.uncover(&r)
-        }
-    }
-    /// Closes the lyrics where they lie over the page that opens.
-    fn uncover(&mut self, _r: &Route) {
-        if self.v.pane == Pane::Lyrics {
-            self.v.pane = Pane::None;
-            self.v.pane_at_once = false
+            self.v.expanded = false
         }
     }
     pub fn switch(&mut self, r: Route) {
-        // The page that is left lies under the lyrics or the big player. It does not show up again
-        // only to go.
-        let covered = self.v.expanded || self.v.pane == Pane::Lyrics;
+        // The page that is left lies under the big player. It does not show up again only to go.
+        let covered = self.v.expanded;
         self.v.menu = None;
         self.v.cover_view = None;
         self.v.selecting = false;
@@ -730,7 +695,6 @@ impl Desk {
         self.v.expanded = false;
         // What it says about itself is short again on each visit.
         self.v.opened.remove(r.uri());
-        self.uncover(&r);
         // The field may be gone from the next page, and only it could clear this.
         self.v.searching = false;
         self.v.search_at = None;
@@ -1460,6 +1424,32 @@ impl Desk {
             ctx.request_repaint_after(Duration::from_secs_f64((at + 8. - ctx.time).max(0.)));
         }
     }
+    /// How long the window may stay asleep while it is minimized or covered, or `None` when only
+    /// an event can change what it shows.
+    pub fn hidden_wait(&self) -> Option<Duration> {
+        if self.remote_ab_active() {
+            let now = Instant::now();
+            if let Some(wait) = self.v.remote_ab.deadline(now) {
+                return Some(wait.min(Duration::from_millis(125)));
+            }
+            // Only a playing remote device moves past an A-B point; a paused one needs no poll.
+            let state = self.connect.snapshot();
+            let playing = state.cluster.as_ref().is_some_and(|c| {
+                c.active_is_remote(&self.extra.connect_id) && c.player.is_active_playing()
+            });
+            if playing && !self.audio.is_playing() {
+                return Some(Duration::from_millis(125));
+            }
+        }
+        match &self.v.sleep {
+            Some(SleepTimer::Minutes { until, .. }) => Some(until.saturating_duration_since(Instant::now())),
+            Some(SleepTimer::EndOfTrack { .. }) if self.audio.is_playing() && self.audio.duration_ms > 0 => {
+                let left = self.audio.duration_ms.saturating_sub(self.audio.position_ms);
+                Some(Duration::from_millis(left.saturating_sub(850)).max(Duration::from_millis(1)))
+            }
+            _ => None,
+        }
+    }
     pub fn sleep_poll(&mut self, ctx: Option<&mut Context>) {
         let Some(timer) = self.v.sleep.take() else {
             return;
@@ -1602,18 +1592,25 @@ impl Desk {
     }
     pub fn sync_tray(&mut self) {
         let a = &self.audio;
-        let tip = match a.now_playing.as_ref().filter(|_| a.playing || a.paused) {
-            Some(t) => {
-                let artists = t.artist_names.trim();
-                if artists.is_empty() {
-                    format!("Rustify — {}", t.title)
-                } else {
-                    format!("Rustify — {} — {}", t.title, artists)
-                }
+        let playing = a.is_playing();
+        let names = a.now_playing.as_ref().filter(|_| a.playing || a.paused).map(|t| (t.title.as_str(), t.artist_names.trim()));
+        if let Some((shown, last)) = &self.tray {
+            let same = *shown == playing && match (last, names) {
+                (None, None) => true,
+                (Some((t0, a0)), Some((t1, a1))) => t0 == t1 && a0 == a1,
+                _ => false,
+            };
+            if same {
+                return;
             }
+        }
+        let tip = match names {
+            Some((title, artists)) if !artists.is_empty() => format!("Rustify — {title} — {artists}"),
+            Some((title, _)) => format!("Rustify — {title}"),
             None => "Rustify".into(),
         };
-        tray::status(&tip, a.is_playing());
+        self.tray = Some((playing, names.map(|(t, a)| (t.to_string(), a.to_string()))));
+        tray::status(&tip, playing);
     }
     /// `state`, or what it will be as soon as the player begins with what was asked for.
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
@@ -2181,19 +2178,6 @@ impl Desk {
                     }
                 }
                 Event::Art(u, img, cached) => self.art.insert_with(ctx, u, img, cached),
-                Event::Canvas(u, token, result) => {
-                    if self.movie.uri == u
-                        && self.movie.token == token
-                        && self.movie.meta_task.is_some()
-                    {
-                        self.movie.meta_task = None;
-                        match result {
-                            Ok(Some(info)) => self.movie.meta_loaded(info),
-                            Ok(None) => self.movie.meta_missing(),
-                            Err(()) => self.movie.meta_failed(ctx.time),
-                        }
-                    }
-                }
                 Event::Feed(uri, offset, result) => {
                     self.feed_arrived(&uri, offset, result);
                     ctx.request_repaint()
@@ -2201,18 +2185,6 @@ impl Desk {
                 Event::Clip(url, data) => {
                     self.clip_arrived(url, data);
                     ctx.request_repaint()
-                }
-                Event::Movie(u, token, mut frames) => {
-                    self.feed_movie(&u, token, ctx.time, &mut frames);
-                    if self.movie.uri == u && self.movie.token == token && self.movie.task.is_some()
-                    {
-                        self.movie.task = None;
-                        if frames.is_empty() {
-                            self.movie.video_failed(ctx.time);
-                        } else {
-                            self.movie.video_loaded(ctx.time, frames);
-                        }
-                    }
                 }
                 Event::History(searches) => {
                     if let Some(s) = searches {
@@ -2293,24 +2265,6 @@ impl Desk {
                                 }
                             }
                         }
-                    }
-                }
-                Event::Readings(uri, found) => {
-                    self.v.readings.insert(uri, Some(Arc::new(found)));
-                    ctx.request_repaint()
-                }
-                Event::Played(songs) => {
-                    for i in self.extra.played.iter_mut().filter(|i| i.artists.is_empty()) {
-                        if let Some(t) = songs.iter().find(|t| t.uri == i.uri) {
-                            i.artists = recent_item_from_track(t).artists
-                        }
-                    }
-                    self.save()
-                }
-                Event::Transcript(uri, result) => {
-                    if self.v.words.uri == uri {
-                        self.v.words.said = Some(result.map(Arc::new));
-                        ctx.request_repaint()
                     }
                 }
                 Event::Credits(uri, result) => {
@@ -2428,7 +2382,6 @@ impl Desk {
             ctx.request_repaint()
         }
         self.art.trim(ctx);
-        self.sync_canvas(ctx);
         self.resolve(ctx);
         if self.v.starts.is_some() {
             let display = self.with_start(self.audio.clone());
@@ -2471,8 +2424,7 @@ impl Desk {
             self.save();
             self.v.saved_at = ctx.time
         }
-        let busy = self.movie.busy()
-            || self.dj.busy()
+        let busy = self.dj.busy()
             || !self.loading.is_empty()
             || !self.v.search_loading.is_empty()
             || self.pending.is_some()
@@ -2496,57 +2448,6 @@ impl Desk {
         };
         if let Some(delay) = rest_delay(held, busy, ctx.input.focused, playing, sleep) {
             ctx.request_repaint_after(delay)
-        }
-    }
-    fn sync_canvas(&mut self, ctx: &mut Context) {
-        let uri = self
-            .audio
-            .now_playing
-            .as_ref()
-            .map(|t| t.uri.as_str())
-            .unwrap_or_default();
-        if uri != self.movie.uri {
-            self.movie.clear(ctx);
-            self.movie.uri = uri.to_owned();
-            if !cfg!(windows) || !uri.starts_with("spotify:track:") {
-                self.movie.available = Some(false);
-            }
-        }
-        let can_canvas =
-            cfg!(windows) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
-        let panel = (self.v.pane == Pane::Details || self.v.expanded)
-            && !ctx.software_renderer()
-            && !uri.is_empty();
-        // Look up Canvas metadata as soon as a track starts, so opening Now Playing does not
-        // depend on the first request completing. Failures are retried instead of cached as
-        // "unavailable", which used to last until the next track change.
-        if can_canvas
-            && self.extra.canvas
-            && self.movie.available.is_none()
-            && self.movie.meta_task.is_none()
-            && self.movie.meta_due(ctx.time)
-        {
-            let token = self.movie.next_token();
-            self.movie.meta_task = Some(self.jobs.canvas_meta(uri.to_owned(), token));
-        }
-        let visible = panel && (self.v.pane == Pane::Details || self.v.stage.mode == 0);
-        if !visible || !self.extra.canvas {
-            // Let the closing animation finish and avoid decoding again on a quick reopen.
-            if !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
-                self.movie.release_video(ctx);
-            }
-            return;
-        }
-        self.movie.last_visible = ctx.time;
-        if self.movie.available == Some(true)
-            && self.movie.frames.is_empty()
-            && self.movie.task.is_none()
-            && self.movie.video_due(ctx.time)
-        {
-            if let Some(info) = self.movie.info.clone() {
-                let token = self.movie.next_token();
-                self.movie.task = Some(self.jobs.movie(uri.to_owned(), info, token));
-            }
         }
     }
     pub fn windows(&mut self, win: Option<&Window>) {

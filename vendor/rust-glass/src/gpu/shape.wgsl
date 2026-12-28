@@ -28,7 +28,6 @@ const ARC: u32 = 4u;
 const LINE: u32 = 5u;
 // The inside of glass drawn at half resolution: premultiplied, scaled up.
 const HALF: u32 = 6u;
-const NV12: u32 = 7u;
 const WAVES: u32 = 8u;
 // An image that leans in space. color2 is how far around both axes, the distance of the eye and the light.
 const LEANING: u32 = 9u;
@@ -159,19 +158,6 @@ fn fs(in: VOut) -> @location(0) vec4f {
 
     if (s.kind == WAVES) {
         let rgb = waves(in.t, s.color.r, s.color2, p);
-        return vec4f(rgb, 1.) * s.color.a * clip_coverage(s.clip, p) * mask_coverage(s.mask, p);
-    }
-    if (s.kind == NV12) {
-        // The aligned Y plane is followed by interleaved CbCr at half resolution.
-        // Clamp to visible texel centres so the driver padding cannot bleed in.
-        let dims = textureDimensions(image);
-        let xy = clamp(in.t, vec2f(0.5), s.uv.zw - 0.5);
-        // Full-range BT.709, matching the native video processor.
-        let y = textureSampleLevel(image, samp, xy / vec2f(dims), 0.0).r;
-        let uv = vec2i(i32(xy.x * 0.5)*2, i32(dims.y / 3u * 2u) + i32(xy.y * 0.5));
-        let u = textureLoad(image, uv, 0).r - 128.0/255.0;
-        let v = textureLoad(image, uv + vec2i(1,0), 0).r - 128.0/255.0;
-        let rgb = clamp(vec3f(y + 1.5748*v, y - 0.187324*u - 0.468124*v, y + 1.8556*u), vec3f(0.), vec3f(1.));
         return vec4f(rgb, 1.) * s.color.a * clip_coverage(s.clip, p) * mask_coverage(s.mask, p);
     }
     if (s.kind == HALF) {

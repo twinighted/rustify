@@ -655,39 +655,6 @@ fn open_embedded_cover_file(path: &Path) -> Option<File> {
     is_plain_cover_entry(&file.metadata().ok()?, true).then_some(file)
 }
 
-/// Read a user-provided lyrics sidecar immediately beside an existing local
-/// audio file. No scanning, URLs, UNC/device paths, symlinks or special files.
-/// Use the same guarded open as embedded artwork and a strict byte bound.
-/// `read` gets one file after another, and whether it is timed, until it finds lyrics.
-pub fn read_lyric_sidecar<T>(
-    audio: &Path,
-    mut read: impl FnMut(bool, Vec<u8>) -> Option<T>,
-) -> Option<T> {
-    const MAX: u64 = 128 * 1024;
-    // Validate the original path without following a saved link or opening an
-    // unsupported host/device path. Never inspect unrelated siblings.
-    drop(open_embedded_cover_file(audio)?);
-    use std::io::Read;
-    for (timed, ext) in [
-        (false, "xml"),
-        (false, "XML"),
-        (true, "lrc"),
-        (true, "LRC"),
-        (false, "txt"),
-        (false, "TXT"),
-    ] {
-        let path=audio.with_extension(ext);
-        if path==audio { continue; }
-        let Some(file)=open_embedded_cover_file(&path) else {continue;};
-        if !file.metadata().is_ok_and(|m|m.len()<=MAX) {continue;}
-        let mut bytes=Vec::new();
-        if file.take(MAX+1).read_to_end(&mut bytes).is_ok() && bytes.len() as u64<=MAX {
-            if let Some(found)=read(timed,bytes) {return Some(found);}
-        }
-    }
-    None
-}
-
 /// Read a bounded embedded JPEG/PNG cover from a user-selected local file.
 /// This probes metadata only: no audio decode, provider or network request.
 pub fn probe_embedded_cover(path: &Path) -> Option<Vec<u8>> {
@@ -829,29 +796,6 @@ mod tests {
         assert!(open_embedded_cover_file(&leaf).is_none());
         assert!(open_embedded_cover_file(&parent.join("audio.wav")).is_none());
         assert!(open_embedded_cover_file(&real).is_none());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn lyric_sidecar_guard_rejects_links_and_oversized_text(){
-        use std::os::unix::fs::symlink;
-        let dir=std::env::temp_dir().canonicalize().unwrap().join(format!("rustify-sidecar-{}-{}",std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let read_lyric_sidecar=|audio:&Path|read_lyric_sidecar(audio,|timed,bytes|Some((timed,bytes)));
-        let audio=dir.join("song.wav");
-        std::fs::write(&audio,wav()).unwrap();
-        let outside=dir.join("unrelated.txt");
-        std::fs::write(&outside,b"not the selected lyrics").unwrap();
-        symlink(&outside,audio.with_extension("lrc")).unwrap();
-        assert!(read_lyric_sidecar(&audio).is_none());
-        std::fs::remove_file(audio.with_extension("lrc")).unwrap();
-        std::fs::write(audio.with_extension("lrc"),vec![b'x';128*1024+1]).unwrap();
-        assert!(read_lyric_sidecar(&audio).is_none());
-        std::fs::remove_file(audio.with_extension("lrc")).unwrap();
-        std::fs::write(audio.with_extension("txt"),b"explicit local fixture").unwrap();
-        assert_eq!(read_lyric_sidecar(&audio),Some((false,b"explicit local fixture".to_vec())));
-        let _=std::fs::remove_dir_all(dir);
     }
 
     fn wav() -> Vec<u8> {
@@ -1065,7 +1009,7 @@ mod tests {
     #[test]
     fn only_a_file_that_can_be_decoded_is_playable() {
         let path = std::env::temp_dir().join(format!("rustify-playable-{}.wav", std::process::id()));
-        let mut plays = |bytes: &[u8]| {
+        let plays = |bytes: &[u8]| {
             std::fs::write(&path, bytes).unwrap();
             playable(&path)
         };

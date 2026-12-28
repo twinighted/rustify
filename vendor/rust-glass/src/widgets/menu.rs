@@ -417,7 +417,8 @@ mod tests {
     fn a_long_list_opens_at_what_is_selected() {
         let names: Vec<String> = (0..40).map(|i| format!("Item {i}")).collect();
         let options: Vec<&str> = names.iter().map(String::as_str).collect();
-        let (mut ctx, mut selected) = (Context::new(), 0);
+        let mut ctx = Context::new();
+        let mut selected;
         ctx.set_accessibility(true);
         for want in [0, 20, 39] {
             selected = want;

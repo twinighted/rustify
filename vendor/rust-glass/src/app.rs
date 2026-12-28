@@ -110,12 +110,13 @@ pub trait App {
     /// How much larger than usual the interface is drawn. It stops where the window
     /// would have less room than [`Options::min_size`].
     fn zoom(&self) -> f32 { 1.0 }
-    /// Opt in to servicing background work without drawing a minimized window.
+    /// How long until non-visual work has to run again while the window is minimized or covered.
+    /// `None` lets it rest until an event (input, a [`Waker`], the window coming back) wakes it.
     fn minimized_interval(&self) -> Option<Duration> { None }
-    /// Service non-visual work at the interval requested above.
+    /// Service non-visual work when the time asked for above has come.
     fn minimized_update(&mut self) {}
     /// The window has been out of sight for a while. Drop images and pages that the
-    /// frame it comes back with does not need. Needs [`Self::minimized_interval`].
+    /// frame it comes back with does not need.
     fn rest(&mut self, _ctx: &mut Context) {}
     /// The app keeps running without a window, so what draws is gone, and with it every image that was
     /// added. Drop their ids, and what else only a window needs.
@@ -133,7 +134,9 @@ pub trait App {
     /// ends there. Drop every handle from [`Self::host_window`], or it stays open.
     fn window_dropped(&mut self) {}
     /// A [`Waker`] was used. Runs at once, also while the window is hidden or gets no frames.
-    fn woken(&mut self, _ctx: &mut Context) {}
+    /// `awake` is false while the window is minimized, closed or covered; a window that is about
+    /// to draw calls its own update in the next frame and needs no second sync here.
+    fn woken(&mut self, _ctx: &mut Context, _awake: bool) {}
     /// Called last, when the window is gone. Slow goodbyes belong here.
     fn closed(&mut self) {}
     /// Called once, before the first frame. Load images here.
@@ -356,6 +359,8 @@ fn a_press_does_not_outlive_its_window() {
 const REST_AFTER: Duration = Duration::from_secs(20);
 /// How long the app has to be without a window before all that draws goes.
 const SLEEP_AFTER: Duration = Duration::from_secs(4);
+/// How long a minimized window keeps what draws before it is given back as well.
+const SLEEP_MINIMIZED_AFTER: Duration = Duration::from_secs(60);
 /// How long a window that comes back waits for its images at most.
 const LOADING: Duration = Duration::from_millis(150);
 
@@ -372,8 +377,11 @@ fn send_images(renderer: &mut Renderer, ctx: &mut Context) {
 
 /// Shortest time between frames that the GPU surface does not pace.
 const UNPACED_INTERVAL: Duration = Duration::from_micros(16666);
-/// How often an app runs that is covered by other windows, unless it says so itself.
+/// How often a split surface waits before it asks again whether it is seen.
+#[cfg(target_os = "macos")]
 const COVERED_INTERVAL: Duration = Duration::from_millis(400);
+/// How often a covered window checks whether it is back in sight. Windows has no event for it.
+const COVERED_PROBE: Duration = Duration::from_secs(1);
 
 /// What the next frame has to wait for.
 #[derive(Clone, Copy, PartialEq)]
@@ -457,6 +465,8 @@ struct Host<A: App> {
     /// The surface said that other windows cover all of the window. It is polled as one that is
     /// minimized, and no interface is built for the frames it would get.
     covered: bool,
+    /// When a covered window asks the system for a redraw to see whether it is uncovered.
+    probe_at: Option<Instant>,
     /// When the app was last polled while the window was out of sight. Frames that only ask
     /// whether the window is back do not count, so a stream of them cannot hold the poll back.
     poll_at: Instant,
@@ -500,6 +510,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         asked: None,
         unseen: false,
         covered: false,
+        probe_at: None,
         poll_at: start,
         look_at: start,
         error: None,
@@ -1385,7 +1396,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             HostEvent::Access(ev) => ev,
             HostEvent::Wake => {
                 self.redraw = true;
-                self.app.woken(&mut self.ctx);
+                let awake = self.live.as_ref().is_some_and(|l| {
+                    l.window.is_minimized() != Some(true) && l.window.is_visible() != Some(false)
+                }) && !self.covered;
+                self.app.woken(&mut self.ctx, awake);
                 self.run_commands(el);
                 return;
             }
@@ -1603,49 +1617,99 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         };
         if !hidden && !self.covered {
             self.away = None;
+            self.probe_at = None;
             // Something else than this program may have shown the window.
             self.wake();
         }
-        // Closed, and not only minimized.
-        let closed = hidden && self.live.as_ref().is_none_or(|l| l.window.is_visible() == Some(false));
-        if let Some(dt) = self.app.minimized_interval()
-            && hidden
-        {
-            if now.duration_since(self.poll_at) >= dt {
-                self.poll_at = now;
-                self.app.minimized_update();
-            }
+        // A minimized window gets no frames. Input and wakes call the app directly, and the only
+        // timers are the memory it gives back and what the app itself asks for.
+        if hidden {
+            // Closed, and not only minimized.
+            let closed = self.live.as_ref().is_none_or(|l| l.window.is_visible() == Some(false));
             let (since, rested) = *self.away.get_or_insert((now, false));
-            if !rested && now.duration_since(since) >= REST_AFTER {
-                self.away = Some((since, true));
-                self.rest();
+            let mut until: Option<Instant> = None;
+            if !rested {
+                let at = since + REST_AFTER;
+                if now >= at {
+                    self.away = Some((since, true));
+                    self.rest();
+                } else {
+                    until = Some(at);
+                }
             }
-            if closed && !self.asleep && now.duration_since(since) >= SLEEP_AFTER {
-                self.sleep();
+            if !self.asleep {
+                let after = if closed { SLEEP_AFTER } else { SLEEP_MINIMIZED_AFTER };
+                let at = since + after;
+                if now >= at {
+                    self.sleep();
+                } else if until.is_none_or(|u| at < u) {
+                    until = Some(at);
+                }
+            }
+            if let Some(dt) = self.app.minimized_interval() {
+                let at = self.poll_at + dt;
+                if now >= at {
+                    self.poll_at = now;
+                    self.app.minimized_update();
+                    if let Some(dt) = self.app.minimized_interval() {
+                        let next = self.poll_at + dt;
+                        until = Some(until.map_or(next, |u| u.min(next)));
+                    }
+                } else {
+                    until = Some(until.map_or(at, |u| u.min(at)));
+                }
             }
             self.was_animating = false;
-            self.redraw = true;
-            el.set_control_flow(ControlFlow::WaitUntil(self.poll_at + dt));
+            el.set_control_flow(match until {
+                Some(at) => ControlFlow::WaitUntil(at),
+                None => ControlFlow::Wait,
+            });
             return;
         }
-        // Covered by other windows: nothing is built or drawn. The player is polled, and the
-        // surface is asked once more whether the window is seen, without building its interface.
+        // Covered by other windows: nothing is built or drawn. Input, a wake from the app or a
+        // redraw that the system asks for probes the surface again; only memory that is given
+        // back and a timer of the app have a time.
         if self.covered && !self.redraw && self.live.is_some() {
-            let dt = self.app.minimized_interval().unwrap_or(COVERED_INTERVAL);
-            if now.duration_since(self.poll_at) >= dt {
-                self.poll_at = now;
-                self.app.minimized_update();
+            let mut until: Option<Instant> = None;
+            // A redraw makes the next frame ask the surface whether the window is still covered.
+            // Without it, Windows would never notice that the covering window went away.
+            let probe = *self.probe_at.get_or_insert(now + COVERED_PROBE);
+            if now >= probe {
+                self.probe_at = Some(now + COVERED_PROBE);
                 if let Some(l) = &self.live {
                     l.window.request_redraw();
                 }
             }
+            let probe = self.probe_at.unwrap_or(now + COVERED_PROBE);
+            until = Some(until.map_or(probe, |u| u.min(probe)));
             let (since, rested) = *self.away.get_or_insert((now, false));
-            if !rested && now.duration_since(since) >= REST_AFTER {
-                self.away = Some((since, true));
-                self.rest();
+            if !rested {
+                let at = since + REST_AFTER;
+                if now >= at {
+                    self.away = Some((since, true));
+                    self.rest();
+                } else {
+                    until = Some(at);
+                }
+            }
+            if let Some(dt) = self.app.minimized_interval() {
+                let at = self.poll_at + dt;
+                if now >= at {
+                    self.poll_at = now;
+                    self.app.minimized_update();
+                    if let Some(dt) = self.app.minimized_interval() {
+                        let next = self.poll_at + dt;
+                        until = Some(until.map_or(next, |u| u.min(next)));
+                    }
+                } else {
+                    until = Some(until.map_or(at, |u| u.min(at)));
+                }
             }
             self.was_animating = false;
-            el.set_control_flow(ControlFlow::WaitUntil(self.poll_at + dt));
+            el.set_control_flow(match until {
+                Some(at) => ControlFlow::WaitUntil(at),
+                None => ControlFlow::Wait,
+            });
             return;
         }
         let Some(live) = &mut self.live else { return el.set_control_flow(ControlFlow::Wait) };

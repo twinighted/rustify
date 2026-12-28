@@ -1,9 +1,6 @@
 use super::*;
 use rust_glass::{context::HostCommand, widgets::press::PressEffect};
 
-/// Space on the left and right of what the window about an artist and the songs of one say.
-pub const SHEET_PAD: f32 = 30.;
-
 /// What a site is called that an artist links to.
 fn site_name(name: &str) -> String {
     match name.to_ascii_uppercase().as_str() {
@@ -360,13 +357,7 @@ impl Desk {
             block,
             Sense::Click,
         );
-        {
-            let mut p = ctx.painter(block, screen);
-            if !reduce && t > 0.01 {
-                p.blur(screen, 0., 16. * t);
-            }
-            p.fill(screen, 0., Color::black(0.46 * t));
-        }
+        ctx.painter(block, screen).fill(screen, 0., Color::black(0.46 * t));
         let outside = !closing && ctx.pressed_outside(area);
         let mut close = outside;
         let mut nav: Option<String> = None;

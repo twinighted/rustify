@@ -1,6 +1,5 @@
-//! The Spotify version of the window: a bar with the search on top, panels on black below it, and
-//! the player along the bottom. Pages, menus and dialogs are shared with the glass version and look
-//! at [`css::spotify`] where they differ.
+//! The Spotify look of the window: a bar with the search on top, panels on black below it, and
+//! the player along the bottom. Pages, menus and dialogs look at [`css::spotify`] where they differ.
 use super::*;
 use menus::Menu;
 use pages::Head;
@@ -69,9 +68,8 @@ impl Desk {
         let song = self.audio.now_playing.clone();
         let mix_editor = self.mixer.editor.is_some();
         let (mix_t, mix_full) = if mix_editor { self.mix_panel_motion(ctx) } else { (0., 0.) };
-        // Lyrics take the place of the page, everything else opens next to it.
-        let pane_mode = !mix_editor && !matches!(self.v.pane, Pane::None | Pane::Lyrics);
-        let lyrics_mode = !mix_editor && self.v.pane == Pane::Lyrics;
+        // What opens next to the page stays on the side; the strip at the edge holds the song.
+        let pane_mode = !mix_editor && self.v.pane != Pane::None;
         if pane_mode {
             self.v.last_pane = self.v.pane;
         }
@@ -134,10 +132,7 @@ impl Desk {
             } else {
                 main.shrink2(vec2(SIDE + 24., 0.))
             };
-            match song.as_ref().filter(|_| lyrics_mode) {
-                Some(song) => self.lyrics_page(ctx, main, song, 1. - expand),
-                None => self.content(ctx, body, (1. - expand * 2.).max(0.), (SIDE, 32.), (SIDE, 32.), (0., 0.), 1., 0.),
-            }
+            self.content(ctx, body, (1. - expand * 2.).max(0.), (SIDE, 32.), (SIDE, 32.), (0., 0.), 1., 0.);
             // After the page, whose scroll position it follows. It lies in the background all the same.
             self.page_panel(ctx, main, 1. - expand);
             self.profile_sticky(ctx, main, 1. - expand);
@@ -166,7 +161,7 @@ impl Desk {
             ctx.background().gradient(s, 0., color.lerp(BLACK, 0.35).fade(expand), color.lerp(BLACK, 0.82).fade(expand), vec2(0., 1.));
             let right = if pane_mode { side.left() } else { s.right() };
             let area = Rect { min: vec2(SIDE, strip + 16.), max: vec2(right - SIDE, s.bottom() - 16.) };
-            self.stage(ctx, area, area, expand)
+            self.stage(ctx, area, expand)
         }
         if pane_mode {
             slab("inspector", side).show(ctx, |ui| self.side_panel(ui));
@@ -374,7 +369,6 @@ impl Desk {
                 let pill = Rect { max: vec2(b.left() + lerp(PLACE, whole, t), b.bottom()), ..b };
                 let (corner, shown) = (button_corner(PLACE), veil(t));
                 let mut p = ui.painter();
-                p.shadow(pill, corner, 10., Color::black(0.45 * shown));
                 p.fill(pill, corner, card_color().lerp(WHITE, 0.08).fade(shown));
                 drop(p);
                 let clip = ui.clip;
@@ -510,18 +504,6 @@ impl Desk {
         }
         r
     }
-    fn lyrics_page(&mut self, ctx: &mut Context, a: Rect, song: &Track, shown: f32) {
-        let color = self.cover_color(Some((&song.art, song.color)));
-        region(ctx, "lyrics-page", a, |ui| {
-            ui.opacity = shown;
-            ui.painter().fill(a, corner(), color);
-            let pad = if a.width() < 700. { 24. } else { 64. };
-            self.verse(ui, a.shrink2(vec2(pad, 16.)), song, self.audio.position_ms, true);
-            if icon(ui, "close-lyrics", sub(a, a.width() - 48., 12., 36., 36.), Icon::Close, tr("Close panel"), false) {
-                self.v.pane = Pane::None
-            }
-        })
-    }
     fn spotify_bar(&mut self, ui: &mut Ui, a: Rect) {
         let w = a.width();
         let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
@@ -563,7 +545,7 @@ impl Desk {
             x -= room;
             self.volume(ui, sub(a, x, 23., room - 6., 34.))
         }
-        for (i, label, pane) in [(Icon::Connect, "Devices", Pane::Connect), (Icon::MusicQueue, "Queue", Pane::Queue), (Icon::Lyrics, "Lyrics", Pane::Lyrics)] {
+        for (i, label, pane) in [(Icon::Connect, "Devices", Pane::Connect), (Icon::MusicQueue, "Queue", Pane::Queue)] {
             x -= 34.;
             if icon(ui, label, sub(a, x, 23., 34., 34.), i, tr(label), self.v.pane == pane) {
                 self.flip(pane)

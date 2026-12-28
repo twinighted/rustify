@@ -1,4 +1,4 @@
-//! Text of unknown encoding, as found in old tags and lyric files.
+//! Text of unknown encoding, as found in old tags and text files.
 
 /// 0x80 to 0xBF of Windows-1251. The letters from А to я follow in order.
 const CYRILLIC: &str = "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u{98}™љ›њќћџ\u{a0}ЎўЈ¤Ґ¦§Ё©Є«¬\u{ad}®Ї°±Ііґµ¶·ё№є»јЅѕї";

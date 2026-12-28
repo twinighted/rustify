@@ -121,7 +121,6 @@ impl Desk {
             ui.painter().stroke(Rect::from_center_size(mid, Vec2::splat(size + 5.)), Corner::Capsule, 1.6, MINT.fade(0.85 * lit))
         }
         mark::logo(ui, mid, size, time, level);
-        touch_light(&mut ui.painter(), &gel, Corner::Capsule, 0.25);
         if r.hovered && !self.dj.open {
             tooltip(ui.ctx, r.id, home, tr("Spotify DJ"))
         }
@@ -133,13 +132,6 @@ impl Desk {
                 self.open_dj()
             }
         }
-    }
-    /// Only the sign in `a`, for a card that opens the panel as a whole. `h` is how far the pointer lights it.
-    pub fn dj_sign(&mut self, ui: &mut Ui, id: Id, a: Rect, h: f32) {
-        self.dj.anchor = a;
-        let lit = ui.ctx.animate_bool(id.with("lit"), self.dj.open || self.dj_speaks(), Tuning::SMOOTH).clamp(0., 1.);
-        let (time, level) = self.dj_motion(ui.ctx, id, lit.max(h) > 0.01);
-        mark::logo(ui, a.center(), a.width(), time, level)
     }
     pub fn dj_panel(&mut self, ctx: &mut Context) {
         if self.dj_access != Some(true) {
@@ -227,8 +219,7 @@ impl Desk {
         ui.surface = Surface::Glass { dark: 1. };
         ui.opacity = t;
         let mut p = ui.painter();
-        p.shadow(a.translate(vec2(0., 8.)), radius, 22., Color::black(0.55));
-        p.fill(a, radius, Color::hex(0x1f1f1f));
+        p.fill(a, radius, Color::hex(0x282828));
         drop(p);
         // Behind the panel nothing is hovered or scrolled. The button stays free in between.
         ui.interact(id.with("block"), a.intersect(target), Sense::Hover);
@@ -496,11 +487,7 @@ impl Desk {
         let ground = Color::white(0.13).lerp(paint.send.lerp(Color::WHITE, 0.12 * h), on).lerp(Color::white(0.17 + 0.07 * h), go);
         let k = gel.scale * lerp(0.84, 1., live);
         let mut p = ui.painter();
-        if on > 0.01 {
-            p.shadow(b.translate(vec2(0., 2.)), Corner::Capsule, 7., paint.send.fade(0.42 * on * (1. - go)))
-        }
         p.fill(b, Corner::Capsule, ground);
-        touch_light(&mut p, &gel, Corner::Capsule, 0.3);
         let inside = p.add_mask(b, Corner::Capsule, false, Default::default());
         p.with_mask(inside, |p| {
             let way = b.height();
@@ -536,7 +523,6 @@ fn dj_idea(ui: &mut Ui, id: Id, ideas: &Ideas, n: usize, b: Rect, busy: bool, ti
     let quiet = if busy && !skip { 0.45 } else { 1. };
     let mut p = ui.painter();
     p.fill(gel.rect, Corner::Capsule, Color::white((0.12 + 0.07 * h) * lerp(0.7, 1., quiet)));
-    touch_light(&mut p, &gel, Corner::Capsule, 0.2);
     let style = TextStyle::new(IDEA_FONT).weight(Weight::Medium);
     let short = fitted(ui, ideas.words[n], &style, b.width() - if n == 0 { 51. } else { 27. });
     let l = ui.layout_text(short.as_ref().map_or(ideas.words[n], |t| t.as_str()), &style);

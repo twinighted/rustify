@@ -2586,65 +2586,6 @@ fn newest_first(cards: &mut [Card], releases: &HashMap<String, ReleaseFacts>) {
     cards.sort_by_cached_key(|c| std::cmp::Reverse(releases.get(&c.uri).map(|f| (f.year, f.date.clone()))))
 }
 
-/// The page of an artist with all of the records, of which it usually has only the first ones.
-pub async fn load_artist_records(pf: &Pathfinder, uri: &str) -> Result<ArtistPage, SpotifyError> {
-    const PIECE: u64 = 50;
-    /// Some have thousands of records, and those are not all asked for at the same time.
-    const AT_ONCE: usize = 4;
-    let ask = |at: u64| async move { twice(|| pf.artist_discography_all(uri, at, PIECE)).await };
-    let (page, first) = tokio::join!(load_artist(pf, uri), ask(0));
-    let mut page = page?;
-    // Without an answer those that are there already have to do.
-    let Ok(first) = first else {
-        page.cut = true;
-        return Ok(page);
-    };
-    let total = add_records(&mut page, &first);
-    let rest: Vec<u64> = (1..total.div_ceil(PIECE)).map(|n| n * PIECE).collect();
-    for some in rest.chunks(AT_ONCE) {
-        let at = |n: usize| async move { Some(ask(*some.get(n)?).await) };
-        let answers: [_; AT_ONCE] = tokio::join!(at(0), at(1), at(2), at(3)).into();
-        let mut more = false;
-        for answer in answers.into_iter().flatten() {
-            match answer {
-                Ok(v) => more |= add_records(&mut page, &v) > 0,
-                Err(_) => page.cut = true,
-            }
-        }
-        // Nobody answers any more, or there are fewer than was said.
-        if !more {
-            break;
-        }
-    }
-    Ok(page)
-}
-/// Adds the records of `v` that are not on the page yet. Returns how many the artist has in all, or 0
-/// where there are none in it.
-fn add_records(page: &mut ArtistPage, v: &Value) -> u64 {
-    let Some(all) = v.pointer("/data/artistUnion/discography/all") else { return 0 };
-    let records = release_values(all.get("items"));
-    if records.is_empty() {
-        return 0;
-    }
-    let by = ArtistRef { uri: page.uri.clone(), name: page.name.clone() };
-    let mut seen: std::collections::HashSet<String> = page.albums.iter().chain(&page.singles).chain(&page.compilations).map(|c| c.uri.clone()).collect();
-    for rel in records {
-        let Some(card) = parse_album_release_card(rel, Some(&by)).filter(|c| seen.insert(c.uri.clone())) else { continue };
-        let facts = release_facts(rel);
-        let group = match facts.kind.as_str() {
-            "Single" | "EP" => &mut page.singles,
-            "Compilation" => &mut page.compilations,
-            _ => &mut page.albums,
-        };
-        page.releases.insert(card.uri.clone(), facts);
-        group.push(card)
-    }
-    for group in [&mut page.albums, &mut page.singles, &mut page.compilations] {
-        newest_first(group, &page.releases)
-    }
-    all.get("totalCount").and_then(Value::as_u64).unwrap_or(0)
-}
-
 /// Finds the earliest release year by reading the tail page of the artist's
 /// discography. Returns `None` when the query is unavailable.
 pub async fn load_artist_first_year(
@@ -4518,23 +4459,6 @@ mod tests {
         assert_eq!(names(&a.singles), ["two", "one", "ep"]);
         assert_eq!(names(&a.compilations), ["best"]);
         assert_eq!(names(&a.popular), ["two", "ep", "new", "best", "old"], "in the order of Spotify");
-    }
-
-    #[test]
-    fn all_records_join_those_of_the_page() {
-        let rel = |id: &str, kind: &str, year: u32| json!({"uri": format!("spotify:album:{id}"), "name": id, "type": kind, "date": {"year": year}});
-        let v = json!({"data": {"artistUnion": {"uri": "spotify:artist:a1", "profile": {"name": "Artist"}, "discography": {
-            "albums": {"items": [{"releases": {"items": [rel("new", "ALBUM", 2025)]}}]}
-        }}}});
-        let mut a = parse_artist(&v, "spotify:artist:a1");
-        let more = json!({"data": {"artistUnion": {"discography": {"all": {"totalCount": 70, "items": [
-            {"releases": {"items": [rel("new", "ALBUM", 2025)]}}, {"releases": {"items": [rel("first", "ALBUM", 2010)]}},
-            {"releases": {"items": [rel("mid", "ALBUM", 2018)]}}, {"releases": {"items": [rel("one", "SINGLE", 2021)]}}
-        ]}}}}});
-        assert_eq!(add_records(&mut a, &more), 70);
-        let names = |cards: &[Card]| cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>();
-        assert_eq!((names(&a.albums), names(&a.singles)), (vec!["new".into(), "mid".into(), "first".into()], vec!["one".into()]));
-        assert_eq!(add_records(&mut a, &json!({"errors": []})), 0, "nothing more to ask for");
     }
 
     #[test]

@@ -11,30 +11,17 @@ pub struct ActiveDownload {
     pub total: usize,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
-    /// The songs one after another, as far as they were known when it began.
-    pub songs: Vec<String>,
-}
-
-/// What is known about something that can be downloaded.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Kept {
-    No,
-    Yes,
-    /// Songs that are done, of how many. Of a single song nobody knows how much is there: 0 of 0.
-    Loads(usize, usize),
 }
 
 #[derive(Clone)]
 pub struct ExportRequest {
     pub tracks: Vec<Track>,
     pub folder: PathBuf,
-    pub source: String,
 }
 
 #[derive(Clone)]
 pub struct ExportPick {
     pub tracks: Vec<Track>,
-    pub source: String,
 }
 
 pub struct ActiveExport {
@@ -42,7 +29,6 @@ pub struct ActiveExport {
     pub current: String,
     pub done: usize,
     pub total: usize,
-    pub source: String,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
 }
@@ -111,7 +97,7 @@ impl Desk {
         self.extra.download_dir = Some(path.clone());
         self.save();
         if let Some(pick) = pending {
-            self.start_export(ctx, pick.tracks, pick.source, Some(PathBuf::from(path)));
+            self.start_export(ctx, pick.tracks, Some(PathBuf::from(path)));
         } else {
             ctx.request_repaint();
         }
@@ -121,7 +107,6 @@ impl Desk {
         &mut self,
         ctx: &mut Context,
         tracks: Vec<Track>,
-        source: String,
         folder: Option<PathBuf>,
     ) {
         let tracks = downloadable_tracks(tracks);
@@ -130,11 +115,7 @@ impl Desk {
             return;
         }
         let folder = folder.unwrap_or_else(|| self.download_dir());
-        let request = ExportRequest {
-            tracks,
-            folder,
-            source,
-        };
+        let request = ExportRequest { tracks, folder };
         if self.v.export.is_some() {
             self.v.export_queue.push(request);
             ctx.toast(Some(Icon::Download), tr("Added to download queue"));
@@ -163,7 +144,6 @@ impl Desk {
             current: first,
             done: 0,
             total,
-            source: request.source,
             canceling: false,
             cancel: cancel.clone(),
         });
@@ -274,23 +254,6 @@ impl Desk {
         }
     }
 
-    /// Whether a song or a list is downloaded, or on its way.
-    pub fn kept(&self, uri: &str) -> Kept {
-        if let Some(d) = &self.download {
-            if d.uri == canonical_uri(uri) {
-                return if d.total > 1 { Kept::Loads(d.done, d.total) } else { Kept::Loads(0, 0) }
-            }
-            if let Some(n) = d.songs.iter().position(|s| s == uri) {
-                if n == d.done {
-                    return Kept::Loads(0, 0)
-                } else if n < d.done {
-                    return Kept::Yes
-                }
-            }
-        }
-        if self.is_downloaded(uri) { Kept::Yes } else { Kept::No }
-    }
-
     /// Downloads one track for offline listening, without writing an export file.
     pub fn start_track_download(&mut self, ctx: &mut Context, track: &Track) {
         if !can_download(track) || self.is_downloaded(&track.uri) {
@@ -322,7 +285,6 @@ impl Desk {
             total: 1,
             canceling: false,
             cancel: cancel.clone(),
-            songs: Vec::new(),
         });
         self.jobs
             .download_playlist(uri, Some(snapshot), cancel, self.extra.download_quality);
@@ -352,8 +314,7 @@ impl Desk {
             _ => None,
         };
         let title = snapshot.as_ref().map(|p| p.title.clone()).unwrap_or_default();
-        let songs = snapshot.as_ref().map_or_else(Vec::new, |p| p.download_uris());
-        let total = songs.len();
+        let total = snapshot.as_ref().map_or(0, |p| p.download_uris().len());
         let cancel = Arc::new(AtomicBool::new(false));
         self.download = Some(ActiveDownload {
             uri: uri.clone(),
@@ -362,7 +323,6 @@ impl Desk {
             total,
             canceling: false,
             cancel: cancel.clone(),
-            songs,
         });
         self.jobs
             .download_playlist(uri, snapshot, cancel, self.extra.download_quality);

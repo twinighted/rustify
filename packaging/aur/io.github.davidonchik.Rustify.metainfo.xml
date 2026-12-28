@@ -13,7 +13,7 @@
     </p>
     <p>Features:</p>
     <ul>
-      <li>Home, search, library, playlists, albums, artists, podcasts, and lyrics</li>
+      <li>Home, search, library, playlists, albums, artists, and podcasts</li>
       <li>Queue, shuffle, repeat, autoplay, and smooth track transitions</li>
       <li>Ogg Vorbis, FLAC, and local file playback with a 12-band equalizer and effects</li>
       <li>Media keys, MPRIS2 integration, system tray, and Discord Rich Presence</li>

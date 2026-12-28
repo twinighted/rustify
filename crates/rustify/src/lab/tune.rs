@@ -2,7 +2,7 @@
 //!
 //! Ctrl+Shift+T opens the window. "Copy values" puts every changed value on the clipboard as
 //! JSON: hand that to whoever writes the final numbers into [`Look`], or start with it again
-//! through `RUSTIFY_TUNE='{"blur":20.0}'`.
+//! through `RUSTIFY_TUNE='{"row":44.0}'`.
 use super::*;
 
 /// State of the tuner.
@@ -18,9 +18,7 @@ impl Default for Lab {
 }
 /// Label, JSON key, field, range, step.
 type Slot = (&'static str, &'static str, fn(&mut Look) -> &mut f32, std::ops::RangeInclusive<f32>, f32);
-const SLIDERS: [Slot; 8] = [
-    ("Glass blur", "blur", |t| &mut t.blur, 0.0..=48.0, 1.),
-    ("Glass tint", "tint", |t| &mut t.tint, 0.0..=1.0, 0.01),
+const SLIDERS: [Slot; 6] = [
     ("Backdrop light", "light", |t| &mut t.light, 30.0..=160.0, 1.),
     ("Corner radius", "radius", |t| &mut t.radius, 8.0..=40.0, 1.),
     ("Margins", "gap", |t| &mut t.gap, 4.0..=28.0, 1.),
@@ -42,10 +40,6 @@ fn changes(mut look: Look, speed: f32) -> String {
         }
     }
     format!("{{{}}}", out.join(","))
-}
-/// The values of `RUSTIFY_TUNE`, for a build that starts with a decision already made.
-pub fn look() -> Look {
-    std::env::var("RUSTIFY_TUNE").ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 fn slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, step: f32) {
     let a = row(ui, 30.);
@@ -95,9 +89,9 @@ impl Desk {
 
 #[test]
 fn copied_values_name_what_changed_and_load_again() {
-    let look = Look { blur: 20., row: 44., ..Default::default() };
+    let look = Look { row: 44., ..Default::default() };
     let text = changes(look, 1.5);
-    assert_eq!(text, r#"{"speed":1.50,"blur":20.00,"row":44.00}"#);
+    assert_eq!(text, r#"{"speed":1.50,"row":44.00}"#);
     assert_eq!(serde_json::from_str::<Look>(&text).unwrap(), look);
     assert_eq!(changes(Look::default(), 1.), "{}");
 }

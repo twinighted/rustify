@@ -4,7 +4,6 @@
 
 use crate::catalog::{AlbumRef, ArtistRef, Track};
 use crate::error::SpotifyError;
-use crate::lyrics::{parse_lrc, Lyrics};
 use crate::user_data::data_dir;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
@@ -524,14 +523,6 @@ pub fn embedded_cover(path: &Path) -> Option<Vec<u8>> {
     rustify_audio::local::probe_embedded_cover(path)
 }
 
-/// Reads the lyrics beside a local file with the guarded local-artwork file policy. No network or
-/// folder scan. A file without any lyrics in it does not hide the next one.
-pub fn lyrics(path: &Path) -> Option<Lyrics> {
-    rustify_audio::local::read_lyric_sidecar(path, |timed, bytes| {
-        parse_lrc(timed, rustify_audio::text::decode(&bytes).as_bytes()).filter(|l| !l.lines.is_empty())
-    })
-}
-
 /// True for local-file URIs handled without any Spotify network request.
 pub fn is_local_uri(uri: &str) -> bool {
     uri.starts_with("spotify:local:")
@@ -592,25 +583,6 @@ mod tests {
         assert_eq!(names(&full), ["Artist", "Title", "Album"]);
         assert_eq!((full.uri, full.duration_ms), (plain.uri, 100), "the history still finds it");
         let _ = fs::remove_dir_all(dir.parent().unwrap());
-    }
-
-    #[test]
-    fn lyrics_in_windows_1251_are_read() {
-        let dir = std::env::temp_dir().join(format!("rustify-local-lyrics-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let audio = dir.canonicalize().unwrap().join("song.mp3");
-        fs::write(&audio, b"").unwrap();
-        fs::write(audio.with_extension("lrc"), b"[00:01.00]\xc3\xf0\xf3\xef\xef\xe0 \xea\xf0\xee\xe2\xe8").unwrap();
-        // A verbatim path, which canonicalize gives on Windows, is refused.
-        #[cfg(windows)]
-        let audio = dir.join("song.mp3");
-        let found = lyrics(&audio).unwrap();
-        assert_eq!((found.lines[0].start_ms, found.lines[0].words.as_str()), (1000, "Группа крови"));
-        for empty in ["", " \n", "<song><lyrics></lyrics></song>"] {
-            fs::write(audio.with_extension("xml"), empty).unwrap();
-            assert_eq!(lyrics(&audio).unwrap().lines[0].words, "Группа крови", "{empty:?} hides nothing");
-        }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

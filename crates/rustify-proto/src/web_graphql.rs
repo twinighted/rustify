@@ -25,7 +25,6 @@ pub static WEB_DEFS: &[WebGraphqlDef] = &[
         WebGraphqlDef { name: "assistedCurationSearch", op: "query", hash: "f78953bf9207d73493c27284103f5aeb6e728876d5793851bf79bc706127ff70" },
         WebGraphqlDef { name: "assistedCurationSearchAlbum", op: "query", hash: "e33489c81fdab1986d8b785fb9bf13993a2d5ff171190c575963f97e525870fe" },
         WebGraphqlDef { name: "assistedCurationSearchArtist", op: "query", hash: "a562324cea8976b4d51f08cee971bb180ce9279c947d27e0814675220b160cf7" },
-        WebGraphqlDef { name: "canvas", op: "query", hash: "575138ab27cd5c1b3e54da54d0a7cc8d85485402de26340c2145f0f6bb5e7a9f" },
         WebGraphqlDef { name: "centralisedStatePlayerOptions", op: "query", hash: "e2dcfcab470854d4d1c7cb1a851438f14fe0a94d57db7f0b9dde492559d5395d" },
         WebGraphqlDef { name: "changeAttributes", op: "mutation", hash: "c51f514c143b5a4ff830bb2e85c3bef7441814ae4e3392a671f476c903c487ac" },
         WebGraphqlDef { name: "curateItems", op: "mutation", hash: "7ec153d699355ef54da22366723b66b11aae0c288b166dc6813b70ac91901af1" },

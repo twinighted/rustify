@@ -254,7 +254,6 @@ pub(crate) struct ImageUpload {
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
-    pub nv12: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 /// The state of one window. Every widget reads and writes it.
@@ -1421,24 +1420,8 @@ impl Context {
     pub fn add_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> ImageId {
         let id = ImageId(self.next_image);
         self.next_image += 1;
-        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba });
         id
-    }
-
-    /// Stream a decoded NV12 surface to the GPU without creating mipmaps or
-    /// converting it on the UI thread. Reuse an ID allocated by this method.
-    pub fn upload_nv12(&mut self, reuse: Option<ImageId>, pitch: u32, rows: u32,
-                       data: std::sync::Arc<Vec<u8>>) -> Option<ImageId> {
-        if self.paint.software || pitch < 2 || rows < 2 || rows % 2 != 0 ||
-            pitch > 8192 || rows > 5460 || data.len() < pitch as usize * (rows + rows/2) as usize {
-            return None;
-        }
-        let id = reuse.unwrap_or_else(|| {
-            self.next_image += 1;
-            ImageId(self.next_image - 1)
-        });
-        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), nv12: Some(data) });
-        Some(id)
     }
 
     /// Drops what was made to draw the last frames: laid out text, glyphs, images on their way to the

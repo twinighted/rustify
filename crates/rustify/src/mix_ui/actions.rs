@@ -60,11 +60,6 @@ impl Desk {
                 self.player.send(PlayerCommand::StopMixPreview);
                 self.mixer.editor = Some(Editor::new(list, *songs, saved, ctx.time, expanded));
             }
-            MixAction::UseTheme(id) => {
-                self.player.send(PlayerCommand::StopMixPreview);
-                self.mixer.editor = None;
-                self.use_theme_named(ctx, &id);
-            }
             MixAction::Close
             | MixAction::Panel(_)
             | MixAction::ExpandPlayer

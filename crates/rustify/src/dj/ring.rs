@@ -45,10 +45,6 @@ pub(super) fn ring(ui: &mut Ui, c: Vec2, size: f32, time: f32, rest: f32) {
     // Strokes overlap at every joint. This is what one of them needs for the sum to be even.
     let over = 1. + width / (radius * TAU / steps as f32);
     let mut p = ui.painter();
-    if rest < 1. {
-        let halo = Rect::from_center_size(c, Vec2::splat(size * 0.62));
-        p.shadow(halo, Corner::Capsule, size * 0.3, SKY.fade(0.17 * (1. - rest)));
-    }
     let mut draw = |pose: (f32, f32), time: f32, k: f32| {
         // `k` is 0 for the ring itself and grows to 1 at the end of its trail.
         let alpha = if k > 0. { 1. - (1. - 0.42 * (1. - k).powf(1.35) * (1. - rest)).powf(1. / over) } else { 1. };

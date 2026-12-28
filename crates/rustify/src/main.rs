@@ -22,16 +22,11 @@ mod instance;
 #[cfg(feature = "lab")]
 mod lab;
 mod media;
-mod mini;
 mod mixer;
 mod mix_ui;
 mod model;
 mod stage;
-mod sung;
-mod verse;
 use rust_glass::winit::window::{Fullscreen, Window};
-#[cfg(any(not(windows), test))]
-mod canvas_codec;
 mod changes;
 mod library;
 mod memory;
@@ -63,15 +58,15 @@ mod updater;
 mod worker;
 
 use motion::Move;
-use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
+use i18n::{format_count, format_duration_long, tf, tr};
 use model::*;
 use rust_glass::{context::HostCommand, input::Key, prelude::*, widgets::press::PressEffect};
 use rustify_core::{
-    actions, canvas,
+    actions,
     catalog::*,
     discord,
     downloads::{canonical_uri, OfflineKind, OfflineManifest, OfflinePlaylist},
-    local_files, login, lyrics,
+    local_files, login,
     podcast::{self, ShowPage},
     user_data::{self, Preferences},
     ApiClient, AudioCache, AuthSession, Pathfinder, SpClient, SpotifyError,
@@ -112,7 +107,6 @@ struct Rustify {
     login_since: Option<f64>,
     /// The proxy form of the sign-in screen, while it is open.
     proxy: Option<proxy::Form>,
-    css: css::CssWatcher,
     /// See [`display_scale`]. `None` until there was a monitor to measure.
     display: Option<f32>,
     /// When the monitor was last looked at.
@@ -120,7 +114,6 @@ struct Rustify {
     /// Saved interface settings used before the account session is ready.
     stored_zoom: i8,
     stored_reduce: bool,
-    mini: mini::MiniWindow,
 }
 /// The smallest window the layout is made for, in points.
 const MIN_SIZE: (f32, f32) = (760., 540.);
@@ -475,10 +468,6 @@ fn chosen_limit(d: &Desk) -> Option<Duration> {
 }
 impl App for Rustify {
     fn zoom(&self) -> f32 {
-        // The mini player is small whatever the size of everything else.
-        if self.mini.active() {
-            return 1.;
-        }
         // Spotify's 100 % is the usual size of the design.
         let usual = USUAL * 0.9;
         usual
@@ -500,15 +489,16 @@ impl App for Rustify {
         }
     }
     fn see_through(&self) -> bool {
-        // Keep the window itself opaque; macOS Apple Music uses a split transparent
-        // sidebar layer via `see_through_left` so the main Metal layer stays opaque.
+        // Keep the window itself opaque; there is one surface and one look.
         false
     }
     fn see_through_left(&self) -> (f32, bool) {
         (0.0, true)
     }
     fn minimized_interval(&self) -> Option<Duration> {
-        Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))
+        // Hidden, the window wakes on events (keys, the player, the network) and only asks for a
+        // timer when something is due that no event brings, such as a sleep timer.
+        self.desk.as_ref().and_then(Desk::hidden_wait)
     }
     fn minimized_update(&mut self) {
         self.poll_auth();
@@ -532,16 +522,13 @@ impl App for Rustify {
     }
     fn rest(&mut self, ctx: &mut Context) {
         if let Some(d) = &mut self.desk {
-            d.movie.release_video(ctx);
             d.art.rest(ctx);
         }
     }
-    fn sleep(&mut self, ctx: &mut Context) {
+    fn sleep(&mut self, _ctx: &mut Context) {
         self.glow = None;
         if let Some(d) = &mut self.desk {
             d.v.app_icons = None;
-            d.movie.release_video(ctx);
-            d.v.mini_artwork.clear(ctx);
             d.art.sleep();
         }
         memory::give_back()
@@ -567,22 +554,20 @@ impl App for Rustify {
         if self.start_minimized {
             chrome::show_minimized(&w);
         }
-        self.css.set_window(w.clone());
         self.window = Some(w);
         self.measure_display();
     }
     fn window_dropped(&mut self) {
         self.window = None;
-        self.css.clear_window();
-        self.mini = mini::MiniWindow::default();
         tray::set_visible(false);
     }
-    fn woken(&mut self, ctx: &mut Context) {
+    fn woken(&mut self, ctx: &mut Context, awake: bool) {
         self.pump_tray(ctx);
-        // A covered window gets no frames, and the next song still needs its transition.
-        if let Some(d) = self.desk.as_mut() {
-            d.local = d.player.snapshot();
-            d.mix_tick()
+        // A minimized or covered window gets no frames: every wake keeps the tray, the media
+        // controls, the player state and the next transition in step. None of it needs a frame.
+        // A window that is about to draw does this itself in its frame.
+        if !awake {
+            self.minimized_update()
         }
     }
     fn closed(&mut self) {
@@ -601,7 +586,6 @@ impl App for Rustify {
         self.apply_skin(ctx);
         ctx.theme.reduce_motion = self.stored_reduce;
         ctx.quality = Quality::Reduced;
-        self.css.poll();
         css::apply_to_context(ctx, ACCENT);
         self.glow = Some(glow(ctx));
         if !signed_out().exists() {
@@ -620,75 +604,19 @@ impl App for Rustify {
             let limit = chosen_limit(d);
             d.pace.feed(info, limit, ctx.time);
         }
-        self.css
-            .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
-        self.css.poll();
         css::apply_to_context(ctx, ACCENT);
         ctx.clear_color = ctx.clear_color.alpha(1.);
         if let Some(w) = self.window.as_deref() {
             icons::follow(w);
-            self.mini.observe(w);
         }
-        let mut drew_mini = false;
         if let Some(d) = self.desk.as_mut() {
             d.tick(ctx);
-            if self.mini.active() && !d.can_mini_player() {
-                if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
-                d.v.mini_artwork.clear(ctx);
-                d.v.mini_lyrics.clear();
-            }
-            if self.mini.active() {
-                drew_mini = true;
-                if let Some(w) = self.window.as_deref() {
-                    if !ctx.input.down {
-                        chrome::compact_controls(w, mini::on_corner(ctx))
-                    }
-                    if self.mini.settle(w) {
-                        ctx.request_repaint_after(Duration::from_millis(50))
-                    }
-                }
-                d.apply_look(ctx);
-                if let Some(action) = d.mini_ui(ctx, self.glow.unwrap(), self.mini.lyrics_open()) {
-                    if action == mini::MiniAction::Restore {
-                        if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
-                        d.v.mini_artwork.clear(ctx);
-                        d.v.mini_lyrics.clear();
-                        ctx.set_focus(None);
-                        ctx.request_repaint();
-                    } else if action == mini::MiniAction::Move {
-                        if let Some(w) = self.window.as_deref().filter(|_| ctx.hand_off_press()) {
-                            let _ = w.drag_window();
-                        }
-                    } else if let mini::MiniAction::Pull(corner) = action {
-                        if let Some(w) = self.window.as_deref() { self.mini.pull(w, corner) }
-                    } else if action == mini::MiniAction::Lyrics {
-                        if let Some(w) = self.window.as_deref() { self.mini.toggle_lyrics(w); }
-                        ctx.request_repaint();
-                    } else {
-                        d.mini_action(action, ctx.time);
-                    }
-                }
-            } else {
-                d.shell(ctx, self.glow.unwrap());
-                if std::mem::take(&mut d.v.mini_requested) && d.can_mini_player() {
-                    if let Some(w) = self.window.as_deref() {
-                        if self.mini.enter(w) {
-                            d.v.search_history_open = false;
-                            d.v.editing = false;
-                            ctx.set_focus(None);
-                            ctx.request_repaint();
-                        }
-                    }
-                }
-            }
+            d.shell(ctx, self.glow.unwrap());
             d.windows(self.window.as_deref());
             d.copy_debug_info(ctx, self.window.as_deref(), info);
             d.share(ctx, self.window.as_deref());
             if d.v.logout {
                 if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
-                    if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
-                    d.v.mini_artwork.clear(ctx);
-                    d.v.mini_lyrics.clear();
                     self.stored_zoom = d.extra.zoom;
                     self.stored_reduce = d.extra.reduce;
                     d.extra.local_recent.clear();
@@ -712,18 +640,14 @@ impl App for Rustify {
                 self.connect(false);
             }
         } else {
-            if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
             self.apply_skin(ctx);
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
             self.login_screen(ctx)
         }
-        if drew_mini {
-            chrome::no_controls()
-        } else if let Some(w) = &self.window {
+        if let Some(w) = &self.window {
             chrome::controls(ctx, w)
         }
-        self.mini.finish_frame(ctx, drew_mini);
     }
     fn file_dropped(&mut self, ctx: &mut Context, p: &std::path::Path) {
         if let Some(d) = self.desk.as_mut() {
@@ -741,19 +665,6 @@ impl App for Rustify {
         }
     }
     fn close_requested(&mut self, ctx: &mut Context) -> bool {
-        if self.mini.active()
-            && !tray::exiting()
-            && self.desk.as_ref().is_none_or(|d| !d.updater.installed && !d.updater.restarting())
-        {
-            if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
-            if let Some(d) = self.desk.as_mut() {
-                d.v.mini_artwork.clear(ctx);
-                d.v.mini_lyrics.clear();
-            }
-            ctx.set_focus(None);
-            ctx.request_repaint();
-            return false;
-        }
         let minimize = self.desk.as_ref().is_none_or(|d| {
             d.extra.close_behavior == CloseBehavior::MinimizeToTray
                 && !d.updater.installed
@@ -805,13 +716,12 @@ fn run_app() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
-    let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
+    let stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     css::set_colors(stored.as_ref().map_or_else(Default::default, |e| e.colors));
     icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
-    if let Some(e) = &mut stored {
-        themes::convert(e);
+    if let Some(e) = &stored {
         themes::start(e)
     }
     let app = Rustify {
@@ -826,12 +736,10 @@ fn run_app() -> Result<(), String> {
         glow: None,
         login_since: None,
         proxy: None,
-        css: css::CssWatcher::new(css::default_css_path()),
         display: None,
         display_at: 0.,
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
-        mini: mini::MiniWindow::default(),
     };
     let result = run(
         Options {
@@ -927,8 +835,9 @@ struct Desk {
     likes: HashSet<String>,
     pending: Option<changes::Undo>,
     art: Art,
-    movie: playback::Movie,
     mixer: mixer::Mixer,
+    /// What the tray shows, so that a frame without a change asks the tray for nothing.
+    tray: Option<(bool, Option<(String, String)>)>,
     themes: themes::Themes,
     updater: updater::Updater,
     news: Option<updater::News>,

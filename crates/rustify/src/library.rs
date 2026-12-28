@@ -41,17 +41,10 @@ pub fn settings_mark() {
 /// Library filters. At most four choices; none selected means everything.
 pub const KINDS: [&str; 6] = ["Playlists", "Albums", "Artists", "Podcasts", "Audiobooks", "Folders"];
 /// Height of an entry in the column: with its cover, as a line of text, and as a cover in the rail.
-const ITEM: f32 = 46.;
 const LINE: f32 = 30.;
-const RAIL_ITEM: f32 = 54.;
 /// Widths that covers in the column come close to, with a name below them and without.
 const COVER: f32 = 124.;
 const SMALL_COVER: f32 = 80.;
-/// Height of a place in the column, and how high the column has to be for that.
-const PLACE: f32 = 38.;
-const TALL: f32 = 560.;
-/// Between the places and the library, with the line in the middle.
-const LIBRARY_GAP: f32 = 17.;
 
 /// A filtered and sorted library, kept until something it is made of changes.
 pub struct Found {
@@ -189,58 +182,12 @@ pub fn filter<'a>(all: impl Iterator<Item = &'a LibraryItem>, kind: Option<usize
     out
 }
 
-/// The covers of a page of the Apple Music version in the order chosen there, pinned ones first. What
-/// lacks what it is sorted by comes last in both directions.
-pub fn ordered(mut items: Vec<LibraryItem>, order: CardOrder) -> Vec<LibraryItem> {
-    fn by<K: Ord>(items: &mut [LibraryItem], desc: bool, key: impl Fn(&LibraryItem) -> Option<K>) {
-        items.sort_by_cached_key(|i| {
-            let k = key(i);
-            (k.is_none(), if desc { (None, k.map(std::cmp::Reverse)) } else { (k, None) })
-        })
-    }
-    let day = |s: &str| Some(s.to_owned()).filter(|s| !s.is_empty());
-    // All of these are stable, so what is sorted by first decides last.
-    by(&mut items, false, |i| Some(i.name.to_lowercase()));
-    if order.by_year {
-        by(&mut items, false, |i| i.year)
-    } else if order.key != LibrarySort::Creator {
-        by(&mut items, false, |i| Some(creator(i)))
-    }
-    match order.key {
-        LibrarySort::Recents => by(&mut items, order.desc, |i| day(used(i))),
-        LibrarySort::Added => by(&mut items, order.desc, |i| day(&i.added_at)),
-        LibrarySort::Name => by(&mut items, order.desc, |i| Some(i.name.to_lowercase())),
-        LibrarySort::Creator => by(&mut items, order.desc, |i| {
-            let (group, name, _) = creator(i);
-            Some((group, name))
-        }),
-        LibrarySort::Year => by(&mut items, order.desc, |i| i.year),
-    }
-    // Liked Songs were never saved on a day.
-    let undated = |i: &LibraryItem| i.kind == LibraryKind::LikedSongs && matches!(order.key, LibrarySort::Recents | LibrarySort::Added) && used(i).is_empty();
-    items.sort_by_key(|i| (!i.pinned, !undated(i)));
-    items
-}
-
 impl Desk {
-    /// The order of the discography of an artist, the newest first until another one is chosen.
-    pub fn record_order(&self) -> CardOrder {
-        self.extra.record_order.unwrap_or_else(|| CardOrder::new(LibrarySort::Year))
-    }
     /// What the column and the library page show, or the `whole` library for the rail.
     pub fn found(&mut self, whole: bool) -> Option<Rc<Vec<LibraryItem>>> {
         // Folded, the field of the library is gone, and so is what it filtered.
         let q = if whole { "" } else { self.library_filter() }.to_owned();
         self.sorted(whole as usize, &Route::library(), self.v.kind.filter(|_| !whole), q)
-    }
-    /// The entries of these `kinds` that match `q` for one `place` of the Apple Music version, sorted like
-    /// that and then by the `order` of a page. They are kept until the library changes.
-    pub fn shelf_for(&self, ctx: &mut Context, place: &'static str, kinds: &[LibraryKind], q: &str, sort: LibrarySort, order: Option<CardOrder>) -> Rc<Vec<LibraryItem>> {
-        let page = self.pages.get(&Route::library()).cloned().map(Same);
-        remember(ctx, Id::new(("library-shelf", place)), (page, q.to_owned(), sort, order), || {
-            let items = filter(self.library().iter().filter(|i| kinds.contains(&i.kind)), None, q, sort);
-            order.map_or_else(|| items.clone(), |o| ordered(items.clone(), o))
-        })
     }
     /// What the library is searched for. The search above the page leaves it alone.
     fn library_filter(&self) -> &str {
@@ -290,17 +237,6 @@ impl Desk {
         let items = Rc::new(items);
         self.v.found[slot] = Some(Found { page, pages, kind, sort, q, items: items.clone() });
         Some(items)
-    }
-    /// Where [`sidebar_index`] says they are. Home is above the page, next to the search.
-    fn places(&self) -> [(Icon, &'static str, Route); 6] {
-        [
-            (Icon::Home, "Home", Route::home()),
-            (Icon::Search, "Search", Route::Search(String::new())),
-            (Icon::Clock, "Recents", Route::Recents(0)),
-            (Icon::Folder, "Local files", Route::Files),
-            (Icon::Palette, "Themes", Route::Themes),
-            (Icon::Books, "Library", Route::library()),
-        ]
     }
     /// The page with the listener's own files, not the downloads it shares a place with.
     pub fn go_local(&mut self) {
@@ -394,110 +330,6 @@ impl Desk {
             (Icon::Plus, if over { accent_color() } else { MUTED })
         };
         ui.painter().icon(vec2(a.right() - 22., a.center().y), 16., ic, ic_color);
-    }
-    /// The library column: the places, everything saved, and the settings.
-    pub fn shelf(&mut self, ui: &mut Ui) {
-        let a = ui.available();
-        let w = a.width() - 32.;
-        // A low window needs the room for the library. The rest is in reach from there or above
-        // the page.
-        let tall = a.height() >= TALL;
-        let round = self.nested(8., PLACE);
-        let mut y = if tall { 8. } else { 10. };
-        if tall {
-            self.place_rows(ui, sub(a, 8., y, a.width() - 16., PLACE * 4.));
-            y += PLACE * 4. + 8.;
-            let b = sub(a, 8., a.height() - PLACE - 8., a.width() - 16., PLACE);
-            let on = self.route == Route::Settings;
-            let t = ui.ctx.animate_bool(ui.make_id("settings-on"), on, Tuning::SNAP).clamp(0., 1.);
-            ui.painter().fill(b, round, accent_color().fade(0.16 * t));
-            if place(ui, b, round, Icon::Gear, "Settings", on) {
-                self.visit(Route::Settings)
-            }
-        } else {
-            let places = [1, 2, 3, 4].map(|n| self.places()[n].clone());
-            let at = sidebar_index(&self.route);
-            let cell = (w - 12.) / 4.;
-            for (n, (i, label, route)) in places.into_iter().enumerate() {
-                let c = sub(a, 16. + n as f32 * (cell + 4.), y, cell, 48.);
-                let (r, h) = hit(ui, label, c, tr(label));
-                let t = ui.ctx.animate_bool(r.id.with("on"), at == sidebar_index(&route), Tuning::SNAP);
-                let color = muted_color().lerp(WHITE, h.max(t));
-                ui.painter().fill(c, 12., Color::white(0.13 * t + 0.07 * h * (1. - t)));
-                ui.painter().icon(vec2(c.center().x, c.top() + 17.), 18., i, color);
-                center(ui, sub(c, 1., 27., cell - 2., 16.), tr(label), 11.5, Weight::Medium, color);
-                if r.clicked() {
-                    self.visit(route)
-                }
-            }
-            y += 56.
-        }
-        ui.painter().fill(sub(a, 16., y, w, 1.), 0., Color::white(0.1));
-        y += LIBRARY_GAP - 8.;
-        // The name of the list is a place too, the whole library on a page.
-        let b = sub(a, 8., y, a.width() - 16., PLACE);
-        let whole = self.route == Route::library();
-        if !tall {
-            let t = ui.ctx.animate_bool(ui.make_id("library-on"), whole, Tuning::SNAP).clamp(0., 1.);
-            ui.painter().fill(b, round, accent_color().fade(0.16 * t));
-        }
-        self.library_line(ui, b, whole);
-        y += PLACE + 6.;
-        let kinds = self.kinds(ui, sub(a, 16., y, w, 28.));
-        let bottom = a.bottom() - if tall { PLACE + 12. } else { 0. };
-        self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 8. + kinds), max: vec2(a.right(), bottom) }, false)
-    }
-    /// The name of the library, its search, order and the plus. The search opens in this line: the
-    /// name leaves to the left, the magnifier goes after it and becomes the cross that ends the
-    /// search, and the field grows in the room behind it.
-    fn library_line(&mut self, ui: &mut Ui, a: Rect, whole: bool) {
-        let on = self.v.library_search;
-        let t = ui.ctx.animate_bool(ui.make_id("search-open"), on, Tuning::new(0.36, 1.)).clamp(0., 1.);
-        let b = sub(a, 8., (PLACE - 28.) * 0.5, a.width() - 16., 28.);
-        let w = b.width();
-        // Whole pixels, so that all that moves keeps its distance.
-        let ppp = ui.ctx.pixels_per_point;
-        let gone = ((w - 92.) * t * ppp).round() / ppp;
-        let name = place_moved(ui, a, self.nested(8., PLACE), Icon::Books, "Library", whole, (!on, gone, 1. - smoothstep(0.1, 0.75, t)));
-        // The second click of a double click on the cross is not meant for the name that comes back.
-        if name && t < 0.5 {
-            self.visit(Route::library())
-        }
-        let find = sub(b, w - 92. - gone, 0., 28., 28.);
-        let field = Rect { min: vec2(find.right() + 6., b.top() - 1.), max: vec2(b.left() + w - 66., b.bottom() + 1.) };
-        self.library_field(ui, field, w - 100., t);
-        if search_cross(ui, find, t, on) {
-            self.search_library(ui.ctx, !on)
-        }
-        self.sort_button(ui, sub(b, w - 60., 0., 28., 28.), tr("Sort and view"));
-        if icon(ui, "create", sub(b, w - 28., 0., 28., 28.), Icon::Plus, tr("Create playlist or folder"), false) {
-            self.popup(ui.ctx, Menu::Create)
-        }
-    }
-    /// Corners of a line `inset` points inside a panel, around the same center as those of the panel.
-    fn nested(&self, inset: f32, height: f32) -> f32 {
-        (self.look.radius - inset).clamp(4., height * 0.5)
-    }
-    /// The places as lines. The mark of the open one slides from line to line, and to the library
-    /// below them.
-    fn place_rows(&mut self, ui: &mut Ui, a: Rect) {
-        // A folder has a line of its own in the list.
-        let at = sidebar_index(&self.route).filter(|n| (1..5).contains(n) || self.route == Route::library());
-        let last = ui.make_id("place-last");
-        if let Some(n) = at {
-            ui.ctx.set(last, (n - 1) as f32 * PLACE + if n == 5 { LIBRARY_GAP } else { 0. })
-        }
-        let to: f32 = ui.ctx.get(last);
-        let y = ui.ctx.animate(ui.make_id("place-at"), to, Tuning::SNAP);
-        let shown = ui.ctx.animate_bool(ui.make_id("place-shown"), at.is_some(), Tuning::SNAP).clamp(0., 1.);
-        let mark = sub(a, 0., y, a.width(), PLACE);
-        let round = self.nested(8., PLACE);
-        ui.painter().fill(mark, round, accent_color().fade(0.16 * shown));
-        for (n, (i, label, route)) in self.places().into_iter().enumerate().take(5).skip(1) {
-            if place(ui, sub(a, 0., (n - 1) as f32 * PLACE, a.width(), PLACE), round, i, label, at == Some(n)) {
-                self.visit(route)
-            }
-        }
     }
     /// The search field of the library alone, which is `whole` points wide once `t` is 1.
     pub fn library_field(&mut self, ui: &mut Ui, a: Rect, whole: f32, t: f32) {
@@ -712,7 +544,6 @@ impl Desk {
         let open = route.as_ref().is_some_and(|x| x.uri() == self.route.uri());
         let t = ui.ctx.animate_bool(id.with("on"), open, Tuning::SNAP);
         let plays = self.audio.is_context_active(route.as_ref().map_or(&i.uri, |r| r.uri()));
-        let flat = true;
         let round = 6.;
         ui.painter().fill(c, round, Color::white(0.14 * t + 0.07 * h * (1. - t)));
         let color = if plays { accent_color() } else { WHITE };
@@ -789,39 +620,6 @@ impl Desk {
         } else {
             self.cover(ui, a, &i.art, i.kind == LibraryKind::Artist, item_icon(i))
         }
-    }
-    /// The library folded to covers. A press on its edge opens it again.
-    pub fn rail(&mut self, ui: &mut Ui) {
-        let a = ui.available();
-        let at = sidebar_index(&self.route);
-        let round = self.nested((a.width() - 44.) * 0.5, 34.);
-        let line = |ui: &mut Ui, y: f32, i: Icon, label: &'static str, on: bool| {
-            let b = sub(a, a.width() * 0.5 - 22., y, 44., 34.);
-            let (r, h) = hit(ui, label, b, tr(label));
-            let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP);
-            ui.painter().fill(b, round, Color::white(0.07 * h * (1. - t)));
-            ui.painter().fill(b, round, accent_color().fade(0.16 * t));
-            ui.painter().icon(b.center(), 19., i, place_color(i, h, t));
-            if r.hovered {
-                beside(ui, r.id, b, tr(label))
-            }
-            r.clicked()
-        };
-        let mut y = 12.;
-        for (n, (i, label, route)) in self.places().into_iter().enumerate().skip(1) {
-            if line(ui, y, i, label, at == Some(n)) {
-                self.visit(route)
-            }
-            y += 36.
-        }
-        let mut bottom = a.bottom();
-        if a.height() >= TALL {
-            if line(ui, a.height() - 46., Icon::Gear, "Settings", self.route == Route::Settings) {
-                self.visit(Route::Settings)
-            }
-            bottom -= 50.
-        }
-        self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 8.), max: vec2(a.right(), bottom) }, true)
     }
     /// The library as covers, for people who search by eye. It follows the filters of the column.
     pub fn library_page(&mut self, ui: &mut Ui, route: &Route) {
@@ -1023,13 +821,11 @@ impl Desk {
             self.clear_track_selection();
             ui.ctx.request_repaint();
         } else if can && download {
-            let source = list.uri.to_string();
             self.clear_track_selection();
-            self.start_export(ui.ctx, tracks, source, None);
+            self.start_export(ui.ctx, tracks, None);
         } else if can && to_folder {
-            let source = list.uri.to_string();
             self.clear_track_selection();
-            self.pick_download_folder(ui.ctx, Some(offline::ExportPick { tracks, source }));
+            self.pick_download_folder(ui.ctx, Some(offline::ExportPick { tracks }));
         }
     }
 
@@ -1755,10 +1551,6 @@ impl Desk {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }
         ui.enabled = enabled;
-        if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
-            self.extra.canvas ^= true;
-            self.save()
-        }
         if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
             self.extra.no_keys ^= true;
             self.save()
@@ -1801,7 +1593,6 @@ impl Desk {
         if searching {
             self.found_appearance(ui);
             self.color_settings(ui, &q);
-            self.own_style(ui, &q)
         } else {
             let size = control_width(ui);
             let b = setting_row(ui, tr("Theme settings, zoom and performance"), size);
@@ -1829,72 +1620,6 @@ impl Desk {
                 (true, false) => tr("Closing the window quits Rustify."),
             },
         );
-        if !searching { group(ui, tr("Lyrics")); }
-        let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
-        if let Some(b) = self.setting_of(ui, tr("Text size"), &lyric_sizes) {
-            if ui
-                .in_rect("text-size", b, |ui| {
-                    ui.add(
-                        Segmented::new(&mut self.extra.lyric_size, &lyric_sizes)
-                            .width(b.width()),
-                    )
-                })
-                .changed()
-            {
-                self.save()
-            }
-        }
-        let modes = LyricMode::ALL.map(|(_, label)| tr(label));
-        if let Some(b) = self.setting_of(ui, tr("Highlight"), &modes) {
-            let mut mode = self.extra.lyric_mode as usize;
-            if ui.in_rect("lyric-mode", b, |ui| ui.add(Segmented::new(&mut mode, &modes).width(b.width()))).changed() {
-                self.extra.lyric_mode = LyricMode::ALL[mode].0;
-                self.save()
-            }
-        }
-        if self.setting_switch(ui, tr("Furigana above kanji"), !self.extra.no_furigana) {
-            self.extra.no_furigana ^= true;
-            self.save()
-        }
-        if self.setting_switch(ui, tr("Japanese, Korean and Chinese in Latin letters"), self.extra.lyric_latin) {
-            self.extra.lyric_latin ^= true;
-            self.save()
-        }
-        if let Some(b) = self.setting(ui, tr("Timing adjustment")) {
-            if icon(
-                ui,
-                "earlier",
-                sub(b, 0., 0., 34., 34.),
-                Icon::Minus,
-                tr("Delay by 100 ms"),
-                false,
-            ) {
-                self.extra.offset = (self.extra.offset - 100).max(-5000);
-                self.save()
-            }
-            if icon(
-                ui,
-                "later",
-                sub(b, b.width() - 34., 0., 34., 34.),
-                Icon::Plus,
-                tr("Advance by 100 ms"),
-                false,
-            ) {
-                self.extra.offset = (self.extra.offset + 100).min(5000);
-                self.save()
-            }
-            if pill(
-                ui,
-                "offset-reset",
-                b.shrink2(vec2(42., 0.)),
-                &format!("{:+} ms", self.extra.offset),
-                None,
-                false,
-            ) {
-                self.extra.offset = 0;
-                self.save()
-            }
-        }
         if !searching { group(ui, tr("Discord Rich Presence")); }
         if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
             self.extra.discord ^= true;
@@ -2206,7 +1931,7 @@ impl Desk {
             return;
         }
         let mut changed = false;
-        let mut draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
+        let draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
             macro_rules! row {
                 ($key:expr, $field:ident, $fallback:expr) => {
                     if all || settings_hit(query, tr($key)) {
@@ -2254,53 +1979,6 @@ impl Desk {
     pub fn setting_switch(&self, ui: &mut Ui, label: &str, value: bool) -> bool {
         self.setting_with(ui, label, 52.).is_some_and(|a| toggle_in(ui, a, label, value))
     }
-    /// The two sides of Music.
-    pub fn light_or_dark(&mut self, ui: &mut Ui) {
-        let labels = Appearance::ALL.map(|a| tr(a.1));
-        let Some(b) = self.setting_of(ui, tr("Light or dark"), &labels) else { return };
-        // With the colors of a theme the window is dark, so they go when another side is chosen.
-        let colored = css::theme_has_bg();
-        let shown = if colored { Appearance::Dark } else { self.extra.appearance };
-        let mut at = Appearance::ALL.iter().position(|a| a.0 == shown).unwrap_or(0);
-        if ui.in_rect("appearance", b, |ui| ui.add(Segmented::new(&mut at, &labels).width(b.width()))).changed() {
-            self.extra.appearance = Appearance::ALL[at].0;
-            if colored {
-                self.leave_colors(ui.ctx)
-            }
-            self.save()
-        }
-    }
-}
-/// One line of the places. `label` is not translated yet.
-fn place(ui: &mut Ui, a: Rect, round: f32, i: Icon, label: &'static str, on: bool) -> bool {
-    place_moved(ui, a, round, i, label, on, (true, 0., 1.))
-}
-/// [`place`], with whether it can be pressed, how far its name has gone to the left, and how much of
-/// that can still be seen.
-fn place_moved(ui: &mut Ui, a: Rect, round: f32, i: Icon, label: &'static str, on: bool, (live, gone, shown): (bool, f32, f32)) -> bool {
-    let id = ui.make_id(label);
-    let (clicked, h, down) = if live {
-        let (r, h) = hit(ui, label, a, tr(label));
-        (r.clicked(), h, press(ui, &r))
-    } else {
-        // The light of the pointer goes out, it does not vanish.
-        let [h, down] = [("hover", Tuning::SNAP), ("down", Tuning::PRESS)].map(|(key, tuning)| ui.ctx.animate_bool(id.with(key), false, tuning));
-        (false, h, down)
-    };
-    let t = ui.ctx.animate_bool(id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
-    ui.painter().fill(a.shrink(down * 2.), round, Color::white(0.07 * h * (1. - t)));
-    if shown > 0.001 {
-        let (opacity, mask) = (ui.opacity, ui.mask);
-        if gone > 0. {
-            ui.opacity = opacity * shown;
-            ui.mask = ui.painter().add_mask(a, round, false, rust_glass::paint::Feather { left: 12., ..Default::default() })
-        }
-        let b = a.translate(vec2(-gone, 0.));
-        ui.painter().icon(vec2(b.left() + 22., b.center().y), 19. - down * 2., i, place_color(i, h, t));
-        text_snug(ui, sub(b, 44., 0., b.width() - 52., b.height()), tr(label), 14.5, Weight::Semibold, muted_color().lerp(WHITE, h.max(t)));
-        (ui.opacity, ui.mask) = (opacity, mask)
-    }
-    clicked
 }
 /// A magnifier that becomes a cross as `t` goes from 0 to 1: its handle grows into one stroke, and
 /// its ring is pressed flat into the other. `on` tells which of the two it is for a press.
@@ -2340,9 +2018,6 @@ pub fn search_cross(ui: &mut Ui, a: Rect, t: f32, on: bool) -> bool {
         tooltip(ui.ctx, r.id, r.rect, label)
     }
     r.clicked()
-}
-fn place_color(i: Icon, hover: f32, on: f32) -> Color {
-    if i == Icon::Heart { PINK } else { muted_color().lerp(WHITE, hover).lerp(accent_color(), on) }
 }
 /// Width of the control in most settings lines. Three choices next to each other need the lower
 /// limit. The label wraps then.

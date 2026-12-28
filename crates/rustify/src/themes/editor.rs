@@ -3,11 +3,9 @@
 use super::*;
 use library::{color_row, setting_row, slider_in};
 
-/// What the sizes of [`css::SIZES`] are called, in their order. The last two of them are not here: the
-/// settings of the glass have them.
-pub(super) const SIZES: [&str; css::SIZES.len() - 2] = [
+/// What the sizes of [`css::SIZES`] are called, in their order.
+pub(super) const SIZES: [&str; css::SIZES.len()] = [
     "Corners of the panels",
-    "Corners of buttons",
     "Corners of covers",
     "Space between panels",
     "Width of the library",
@@ -24,7 +22,7 @@ const COLORS: [Picked; 13] = [
     ("Icons", "--icon-color", |t| t.icon_color, Color::hex(0xb3b3b3)),
     ("Background", "--bg-top", |t| t.bg_top, Color::BLACK),
     ("Background at the bottom", "--bg-bottom", |t| t.bg_bottom, Color::BLACK),
-    ("Panels and cards", "--surface-bg", |t| t.surface_bg, Color::hex(0x282828)),
+    ("Panels and cards", "--surface-bg", |t| t.surface_bg, css::PANEL),
     ("Buttons", "--button-bg", |t| t.button_bg, Color::hex(0x2a2a2a)),
     ("Button text", "--button-color", |t| t.button_color, Color::hex(0xffffff)),
     ("Active buttons", "--button-active-bg", |t| t.button_active_bg, Color::hex(0xffffff)),
@@ -221,6 +219,8 @@ mod tests {
             let there = field(&css::parse_css_with_stats(&css).0).unwrap_or_else(|| panic!("{label}"));
             assert_eq!((there.to_hex() & 0xffffff, (there.a * 10.).round()), (0x3366cc, 4.), "{label}");
         }
-        assert!(css::SIZES[SIZES.len()..].iter().map(|s| s.0).eq(["--refraction", "--edge-light"]));
+        // The glass shape variables and the corner of buttons are read from older files, with no effect.
+        let old = css::parse_css_with_stats(":root { --button-radius: 12px; --refraction: 1; --edge-light: 1 }").1;
+        assert_eq!((old, css::SIZES.len()), (3, 7));
     }
 }

@@ -1,7 +1,6 @@
 //! Network and blocking work live outside the render loop. Each signed-in
 //! session owns a separate channel, so a late reply cannot reach a new account.
 use super::*;
-use native::decode_canvas;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -41,8 +40,6 @@ pub enum Event {
     /// when the bytes came from a local/disk cache and should show without a fade.
     Art(String, Result<(u32, u32, Vec<u8>, u32), bool>, bool),
     SearchMore(Route, SearchGroup, u64, Result<SearchData, &'static str>),
-    Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
-    Movie(String, u64, Vec<Arc<Vec<u8>>>),
     History(Option<Vec<RecentItem>>),
     /// The chips above the liked songs, and the tags of some of those songs.
     Moods(Vec<rustify_core::moods::Mood>),
@@ -56,10 +53,6 @@ pub enum Event {
     Cache(Option<u64>),
     ArtistYear(String, Option<u32>),
     DjAccess(Option<bool>),
-    /// Songs in the history, with their artists.
-    Played(Vec<Track>),
-    /// What is said in this episode.
-    Transcript(String, Result<podcast::Transcript, &'static str>),
     /// What it is made from, the number of the request, and the playlist.
     Radio(String, u64, Result<String, &'static str>),
     LibraryFolder(String, u64, Result<Vec<LibraryItem>, &'static str>),
@@ -68,7 +61,6 @@ pub enum Event {
     Feed(String, u64, Result<(Vec<rustify_core::feed::Preview>, Option<u64>), &'static str>),
     /// The sound of a preview by its address.
     Clip(String, Option<Vec<u8>>),
-    Readings(String, Vec<rustify_core::readings::LineReading>),
     ConnectTracks(Vec<String>, Vec<Track>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),
@@ -335,9 +327,6 @@ impl Jobs {
                     .await
                     .unwrap_or_default(),
             ),
-            Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
-            Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
-            Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
             Route::Section(u) => {
                 let s = load_home_section(&pf, u).await?;
@@ -438,14 +427,18 @@ impl Jobs {
         tokio::spawn(async move {
             #[cfg(feature = "lab")]
             if lab::fixture::active() {
-                let _ = tx.send(mixer::Loaded::Tempos(Some(lab::fixture::tempos(&uris))));
+                if tx.send(mixer::Loaded::Tempos(Some(lab::fixture::tempos(&uris)))).is_ok() {
+                    crate::tray::wake()
+                }
                 return;
             }
             // What has arrived stays, also when a later request of a long list fails.
             for batch in uris.chunks(rustify_core::mix::TEMPO_BATCH) {
                 let tempos = sp.tempos(batch).await.ok();
                 let failed = tempos.is_none();
-                let _ = tx.send(mixer::Loaded::Tempos(tempos));
+                if tx.send(mixer::Loaded::Tempos(tempos)).is_ok() {
+                    crate::tray::wake()
+                }
                 if failed {
                     break;
                 }
@@ -458,11 +451,15 @@ impl Jobs {
             #[cfg(feature = "lab")]
             if lab::fixture::active() {
                 let grid = lab::fixture::grid(&uri);
-                let _ = tx.send(mixer::Loaded::Grid(uri, Some(grid)));
+                if tx.send(mixer::Loaded::Grid(uri, Some(grid))).is_ok() {
+                    crate::tray::wake()
+                }
                 return;
             }
             let grid = sp.grid(&uri).await.ok();
-            let _ = tx.send(mixer::Loaded::Grid(uri, grid));
+            if tx.send(mixer::Loaded::Grid(uri, grid)).is_ok() {
+                crate::tray::wake()
+            }
         });
     }
     pub fn outputs(&self) {
@@ -604,24 +601,6 @@ impl Jobs {
             j.send(Event::LibraryFolder(folder, request, result));
         });
     }
-    pub fn readings(&self, uri: String, lines: Vec<String>) {
-        let j = self.clone();
-        tokio::task::spawn_blocking(move || j.send(Event::Readings(uri, rustify_core::readings::read(&lines))));
-    }
-    pub fn transcript(&self, uri: String, url: String) {
-        let j = self.clone();
-        tokio::spawn(async move {
-            #[cfg(feature = "lab")]
-            if lab::fixture::active() {
-                return j.send(Event::Transcript(uri, Ok(lab::fixture::transcript())));
-            }
-            let result = tokio::time::timeout(Duration::from_secs(40), podcast::load_transcript(&j.api, &url))
-                .await
-                .map_err(|_| tr("Request timed out. Try again."))
-                .and_then(|x| x.map_err(|_| tr("Couldn't load the transcript.")));
-            j.send(Event::Transcript(uri, result));
-        });
-    }
     /// `seen` are the songs that came before `offset`.
     pub fn feed(&self, uri: String, offset: u64, seen: Vec<String>) {
         let j = self.clone();
@@ -668,15 +647,6 @@ impl Jobs {
             j.send(Event::Credits(uri, result));
         });
     }
-    pub fn played(&self, uris: Vec<String>) {
-        let j = self.clone();
-        tokio::spawn(async move {
-            // Without an answer they are asked for on the next start.
-            if let Ok(songs) = tokio::time::timeout(PATIENCE, load_tracks(&j.api, &uris)).await {
-                j.send(Event::Played(songs))
-            }
-        });
-    }
     pub fn connect_tracks(&self, uris: Vec<String>) {
         let j = self.clone();
         tokio::spawn(async move {
@@ -707,36 +677,6 @@ impl Jobs {
             }
             j.send(Event::ConnectTracks(uris, out));
         });
-    }
-    pub fn canvas_meta(&self, u: String, token: u64) -> tokio::task::JoinHandle<()> {
-        let j = self.clone();
-        tokio::spawn(async move {
-            let pf = Pathfinder::new(j.api.clone());
-            let result = canvas::load_canvas(&pf, &u).await.map_err(|_| ());
-            j.send(Event::Canvas(u, token, result));
-        })
-    }
-    pub fn movie(
-        &self,
-        u: String,
-        info: canvas::CanvasInfo,
-        token: u64,
-    ) -> tokio::task::JoinHandle<()> {
-        let j = self.clone();
-        tokio::spawn(async move {
-            let frames = async {
-                let bytes = canvas::download_canvas(&j.api, &info).await.ok()?;
-                if bytes.len() > 24 * 1024 * 1024 {
-                    return None;
-                }
-                tokio::task::spawn_blocking(move || decode_canvas(bytes))
-                    .await
-                    .ok()?
-            }
-            .await
-            .unwrap_or_default();
-            j.send(Event::Movie(u, token, frames));
-        })
     }
     pub fn download_playlist(
         &self,
@@ -993,12 +933,6 @@ fn download_error(e: &SpotifyError) -> String {
         tr("Couldn't download this playlist. Check your connection and try again.").into()
     }
 }
-
-// Only short public Canvas clips. No audio, network protocols or persistent files.
-// Native NV12 uploads reuse one GPU texture for the whole loop.
-pub const VW: u32 = 288;
-pub const VH: u32 = 512;
-pub const FPS: f64 = 20.;
 
 #[cfg(test)]
 mod tests {

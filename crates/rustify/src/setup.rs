@@ -317,7 +317,7 @@ impl Setup {
                 &self.error,
                 14.,
                 Weight::Medium,
-                PINK,
+                DANGER,
             );
         }
         let label = if self.remove {

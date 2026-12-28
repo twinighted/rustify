@@ -28,7 +28,7 @@ fi
 profile=$(mktemp -d "$lab/run.XXXX")
 trap 'rm -rf "$profile"' EXIT
 mkdir -p "$profile/data/rustify" "$profile/cache/audio"
-echo '{"no_connect":true,"discord_migrated":true,"discord":false,"search_history_v2":true,"lyric_size":1,"close_behavior":"Quit"}' > "$profile/data/rustify/interface.json"
+echo '{"no_connect":true,"discord_migrated":true,"discord":false,"search_history_v2":true,"close_behavior":"Quit"}' > "$profile/data/rustify/interface.json"
 # Without it every start would open with the release notes.
 sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml > "$profile/data/rustify/last-version"
 for album in water ferry oda harbor mikro quiet arcade towers hills rain lime ember; do

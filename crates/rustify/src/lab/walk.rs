@@ -28,14 +28,6 @@ impl App for Demo {
         self.0.share(ctx, None);
     }
 }
-/// The mini player, in a window as small as that.
-struct Small<'a>(&'a mut Desk, ImageId, bool);
-impl App for Small<'_> {
-    fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
-        self.0.tick(ctx);
-        self.0.mini_ui(ctx, self.1, self.2);
-    }
-}
 /// The app with the playback it was given, which a tick would take from the player again.
 struct Still<'a>(&'a mut Demo);
 impl App for Still<'_> {
@@ -333,7 +325,7 @@ async fn every_page() {
         assert!(twice.is_none(), "{name}: two widgets share the state of {twice:?}");
     }
     w.go(Route::home()).await;
-    for (name, pane) in [("22-queue", Pane::Queue), ("23-lyrics", Pane::Lyrics), ("24-details", Pane::Details), ("25-devices", Pane::Connect), ("26-output", Pane::AudioOutput)] {
+    for (name, pane) in [("22-queue", Pane::Queue), ("24-details", Pane::Details), ("25-devices", Pane::Connect), ("26-output", Pane::AudioOutput)] {
         w.desk().v.pane = pane;
         w.wait().await;
         w.save(name);
@@ -403,9 +395,6 @@ async fn every_size() {
         w.desk().expand_player();
         w.wait().await;
         w.save(&format!("36-{tag}-stage"));
-        w.tap(Key::Char('l'));
-        w.wait().await;
-        w.save(&format!("37-{tag}-stage-lyrics"));
         w.tap(Key::F(11));
         w.wait().await;
         w.save(&format!("38-{tag}-full-screen"));
@@ -722,17 +711,13 @@ async fn spotify_version() {
         assert!(twice.is_none(), "{name}: two widgets share the state of {twice:?}");
     }
     w.go(list("m_road")).await;
-    for (name, pane) in [("22-queue", Pane::Queue), ("23-lyrics", Pane::Lyrics), ("24-details", Pane::Details), ("25-devices", Pane::Connect), ("26-output", Pane::AudioOutput)] {
+    for (name, pane) in [("22-queue", Pane::Queue), ("24-details", Pane::Details), ("25-devices", Pane::Connect), ("26-output", Pane::AudioOutput)] {
         w.desk().v.pane = pane;
         w.wait().await;
         w.save(&format!("sp-{name}"));
     }
     let nameless: Vec<_> = w.host.ctx.access_nodes().iter().filter(|n| n.role.clickable() && n.label.is_empty()).map(|n| n.rect).collect();
     assert!(nameless.is_empty(), "controls without a name at {nameless:?}");
-    // Opening a page closes the lyrics that lie over it.
-    w.desk().v.pane = Pane::Lyrics;
-    w.go(Route::home()).await;
-    assert!(w.desk().v.pane == Pane::None);
 }
 /// The moods stand apart from the order above them, and the songs change with a transition.
 #[tokio::test(flavor = "multi_thread")]
@@ -896,64 +881,6 @@ async fn spotify_sidebar() {
     assert_eq!(titles[..3], [&*next[0], &*next[1], &*next[0]]);
     w.wait().await;
     w.save("sb-7-played-here");
-    // Lyrics take the place of the page, and the panel closes at once.
-    w.desk().v.pane = Pane::Lyrics;
-    w.frames(2);
-    assert!(w.find("Recently played").is_none() && w.find("Show Now Playing view").is_some());
-    w.wait().await;
-    w.save("sb-9-lyrics");
-}
-/// Lyrics with held and quick words, a pause, and lines that not everybody can read.
-fn sung_page() -> Page {
-    let line = |start_ms: u64, words: &str, cues: &[(usize, u64, u64)]| lyrics::LyricLine {
-        start_ms,
-        words: words.into(),
-        syllables: cues.iter().map(|&(start, from, until)| lyrics::Syllable { start, start_ms: from, end_ms: Some(until) }).collect(),
-        ..Default::default()
-    };
-    let lines = vec![
-        line(6_000, "Every lamp along the harbour", &[(0, 6_000, 6_300), (6, 6_300, 7_500), (11, 7_600, 7_900), (17, 7_900, 8_050), (21, 8_050, 9_200)]),
-        line(10_000, "春が来た　山に来た", &[(0, 10_000, 10_800), (3, 10_800, 11_000), (6, 11_000, 11_400), (9, 11_400, 12_000), (15, 12_600, 13_200), (18, 13_200, 13_400), (21, 13_400, 13_800), (24, 13_800, 14_600)]),
-        line(15_000, "東京の大きい空を見上げて、もう一度だけ歌いたいと思った夜のこと", &[]),
-        line(21_000, "꽃피는 산골", &[(0, 21_000, 21_600), (10, 21_700, 22_800)]),
-        line(32_000, "And start again from two", &[]),
-    ];
-    Page::Lyrics(lyrics::Lyrics { sync_type: "SYLLABLE_SYNCED".into(), lines, provider_display_name: Some("Rustify fixtures".into()), ..Default::default() })
-}
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn lyrics_are_sung() {
-    {
-        let tag = "flat";
-        let mut w = Walk::scaled((1700, 1060), 1.25).await;
-        w.play("water", 1, 0, true).await;
-        let uri = w.desk().audio.now_playing.as_ref().unwrap().uri.clone();
-        w.desk().pages.insert(Route::Lyrics(uri.clone()), Arc::new(sung_page()));
-        w.desk().extra.lyric_mode = LyricMode::Fill;
-        (w.desk().extra.no_furigana, w.desk().extra.lyric_latin) = (false, false);
-        w.desk().v.pane = Pane::Lyrics;
-        w.desk().v.stage.mode = 1;
-        w.wait().await;
-        w.wait().await;
-        let read = w.desk().v.readings[&uri].clone().expect("readings");
-        assert_eq!(read[1].ruby.len(), 4);
-        w.desk().player.seek_ms(12_900);
-        w.wait().await;
-        w.save(&format!("ly-{tag}-0-furigana"));
-        w.click("Romanization");
-        assert!(w.desk().extra.lyric_latin && !w.desk().extra.no_furigana);
-        for (n, ms) in [2_500, 6_900, 8_600, 10_500, 12_900, 17_600, 22_100, 26_500, 33_000].into_iter().enumerate() {
-            w.desk().player.seek_ms(ms);
-            w.wait().await;
-            w.save(&format!("ly-{tag}-{}-{ms}", n + 1));
-        }
-        w.click("Furigana");
-        w.click("Romanization");
-        w.wait().await;
-        assert!(!w.desk().extra.lyric_latin && w.desk().extra.no_furigana);
-        w.save(&format!("ly-{tag}-10-words-only"));
-        w.desk().extra.no_furigana = false
-    }
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -1024,18 +951,12 @@ async fn spotify_version_at_every_size() {
                 assert!(a.1.right() <= b.1.left() + 1. || b.1.right() <= a.1.left() + 1., "{tag}: {a:?} and {b:?}");
             }
         }
-        w.desk().v.pane = Pane::Lyrics;
-        w.wait().await;
-        w.save(&format!("sp-33-{tag}-lyrics"));
         w.desk().v.pane = Pane::None;
         w.go(Route::Settings).await;
         w.save(&format!("sp-34-{tag}-settings"));
         w.desk().expand_player();
         w.wait().await;
         w.save(&format!("sp-35-{tag}-stage"));
-        w.tap(Key::Char('l'));
-        w.wait().await;
-        w.save(&format!("sp-36-{tag}-stage-lyrics"));
         let screen = w.host.ctx.screen;
         let outside: Vec<_> = w.host.ctx.access_nodes().iter().filter(|n| n.role.clickable() && !screen.expand(1.).contains(n.rect.max) && n.rect.top() < screen.bottom() && n.rect.right() > screen.right() + 1.).map(|n| n.label.clone()).collect();
         assert!(outside.is_empty(), "{tag}: {outside:?} are cut off");
@@ -1583,7 +1504,7 @@ async fn the_inspector_resizes() {
         drag(&mut w, dx);
         w.wait().await;
         assert_eq!(w.desk().extra.side_width, width, "{name}");
-        for (pane, tag) in [(Pane::Queue, "queue"), (Pane::Lyrics, "lyrics"), (Pane::Details, "details"), (Pane::Connect, "devices")] {
+        for (pane, tag) in [(Pane::Queue, "queue"), (Pane::Details, "details"), (Pane::Connect, "devices")] {
             w.desk().v.pane = pane;
             w.wait().await;
             w.save(&format!("65-inspector-{name}-{tag}"));
@@ -1649,38 +1570,6 @@ async fn a_card_is_dragged_to_the_library() {
             w.wait().await;
             assert!(w.desk().route != Route::home(), "{tag}: a click still opens a card");
         }
-    }
-}
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn a_page_under_the_lyrics_does_not_come_back() {
-    {
-        let tag = "sp";
-        let mut w = Walk::playing(NORMAL).await;
-        for back in [false, true] {
-            w.go(Route::home()).await;
-            w.go(list("m_rain")).await;
-            w.desk().v.pane = Pane::Lyrics;
-            w.wait().await;
-            w.save(&format!("71-covered-{tag}-{back}-0"));
-            if back {
-                w.desk().history_back()
-            } else {
-                w.desk().navigate_side(Route::home(), 0)
-            }
-            assert!(w.desk().v.prev_route.is_none() && w.desk().v.prev_page.is_none(), "{tag} {back}");
-            for n in 1..=6 {
-                w.frames(2);
-                w.save(&format!("71-covered-{tag}-{back}-{n}"));
-            }
-            w.wait().await;
-            assert!(w.desk().route == Route::home() && !w.desk().v.expanded && w.desk().v.pane != Pane::Lyrics);
-        }
-        // One that is in sight still goes as it did.
-        w.go(list("m_rain")).await;
-        w.desk().navigate_side(Route::home(), 0);
-        assert!(w.desk().v.prev_route == Some(list("m_rain")), "{tag}");
-        w.wait().await;
     }
 }
 #[tokio::test(flavor = "multi_thread")]
@@ -2175,37 +2064,6 @@ async fn profile_header_covers_the_page() {
     }
     assert!(w.desk().v.page_scroll > 100., "scrolled: {}", w.desk().v.page_scroll);
 }
-/// Two lines timed to overlap are drawn and animated together as two voices.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn two_voices_are_sung_together() {
-    let mut w = Walk::playing(NORMAL).await;
-    let uri = w.desk().audio.now_playing.as_ref().unwrap().uri.clone();
-    let line = |start_ms: u64, end_ms: u64, words: &str| lyrics::LyricLine {
-        start_ms,
-        end_ms: Some(end_ms),
-        words: words.into(),
-        ..Default::default()
-    };
-    let page = lyrics::Lyrics {
-        sync_type: "LINE_SYNCED".into(),
-        lines: vec![
-            line(6_000, 10_000, "I will follow the river"),
-            line(7_500, 11_500, "Follow the river home"),
-            line(12_000, 15_000, "And the lights are calling"),
-        ],
-        provider_display_name: Some("Rustify fixtures".into()),
-        ..Default::default()
-    };
-    w.desk().pages.insert(Route::Lyrics(uri.clone()), Arc::new(Page::Lyrics(page)));
-    w.desk().extra.lyric_mode = LyricMode::Fill;
-    w.desk().v.pane = Pane::Lyrics;
-    for (n, ms) in [6_500, 8_000, 9_500, 11_000, 12_500].into_iter().enumerate() {
-        w.desk().player.seek_ms(ms);
-        w.wait().await;
-        w.save(&format!("duet-{n}-{ms}"));
-    }
-}
 /// What people see on Full HD, QHD and 4K without scaling, in a full screen window.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -2476,8 +2334,7 @@ async fn equalizer_in_small_windows() {
         assert!(w.desk().v.pane == Pane::Connect);
     }
 }
-/// The settings close the lyrics, which would lie over their switches, and the rows of the page stay below the
-/// title bar, whatever has been scrolled.
+/// The rows of the settings page stay below the title bar, whatever has been scrolled.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn settings_and_the_title_bar() {
@@ -2503,9 +2360,6 @@ async fn settings_and_the_title_bar() {
             w.wait().await;
             assert_eq!((w.desk().audio.now_playing.clone().expect("a song").uri, &w.desk().route), (song, &list("m_road")), "{tag}: a click went through the title bar");
         }
-        w.desk().v.pane = Pane::Lyrics;
-        w.wait().await;
-        w.save(&format!("9e-settings-{tag}-lyrics"));
         w.click("Profile and settings");
         w.frames(2);
         // The settings are a page like the others.
@@ -3087,11 +2941,10 @@ async fn menus_read_without_blur() {
 }
 
 
-/// "Show all" sends the covers of a shelf to their places on the page, going back returns them, and
-/// lyrics in the big player push the cover aside.
+/// "Show all" sends the covers of a shelf to their places on the page, and going back returns them.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn covers_and_lyrics_move_to_their_places() {
+async fn covers_move_to_their_places() {
     {
         let tag = "spotify";
         let mut w = Walk::playing(NORMAL).await;
@@ -3126,30 +2979,7 @@ async fn covers_and_lyrics_move_to_their_places() {
         w.wait().await;
         assert_eq!(all(&w, "Daily Mix 1"), [grid], "{tag}");
     }
-    for (size, tag) in [(NORMAL, "normal"), (SMALL, "small"), (SMALL, "narrow")] {
-        let mut w = Walk::playing(size).await;
-        if tag == "narrow" {
-            // With no room for the cover next to the lyrics.
-            w.desk().v.pane = Pane::Queue
-        }
-        w.desk().expand_player();
-        w.wait().await;
-        for (way, from) in [("in", 0), ("out", 1)] {
-            assert_eq!(w.desk().v.stage.mode, from);
-            // The one in the big player, not the tab of the panel.
-            let p = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Lyrics").map(|n| n.rect.center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
-            w.press(p);
-            w.at(Vec2::ZERO);
-            for n in 0..6 {
-                w.save(&format!("92-words-{tag}-{way}-{n}"));
-                w.frames(5);
-            }
-            w.wait().await;
-            w.save(&format!("92-words-{tag}-{way}-9"));
-        }
-    }
 }
-
 /// Keys of an action are changed in the settings, and what is pressed then does it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -3177,24 +3007,24 @@ async fn keys_of_the_listener() {
     w.desk().v.pane = Pane::None;
     w.wait().await;
     // Esc keeps the keys and closes nothing, a press elsewhere ends the wait too.
-    w.click("Lyrics, L");
+    w.click("Shuffle, Ctrl+S");
     w.frames(2);
     w.tap(Key::Escape);
     w.frames(2);
-    assert!(w.desk().v.recording.is_none() && w.desk().route == route && w.node("Lyrics, L").is_some());
-    w.click("Lyrics, L");
+    assert!(w.desk().v.recording.is_none() && w.desk().route == route && w.node("Shuffle, Ctrl+S").is_some());
+    w.click("Shuffle, Ctrl+S");
     w.press(vec2(w.page().left() + 2., 300.));
     w.tap(Key::Char('j'));
-    assert!(w.node("Lyrics, L").is_some());
-    w.click("Lyrics, L");
+    assert!(w.node("Shuffle, Ctrl+S").is_some());
+    w.click("Shuffle, Ctrl+S");
     w.frames(2);
     w.tap(Key::Backspace);
     w.wait().await;
-    assert!(w.node("Lyrics, No keys").is_some());
+    assert!(w.node("Shuffle, No keys").is_some());
     w.scroll_to("Default keys", 600.).await;
     w.click("Default keys");
     w.wait().await;
-    assert!(w.node("Default keys").is_none() && w.node("Mute, M").is_some() && w.node("Lyrics, L").is_some());
+    assert!(w.node("Default keys").is_none() && w.node("Mute, M").is_some() && w.node("Shuffle, Ctrl+S").is_some());
     for size in [SMALL, WIDE] {
         let mut w = Walk::playing(size).await;
         crate::i18n::set(crate::i18n::Language::German);
@@ -3644,8 +3474,6 @@ async fn themes_are_a_page() {
     w.scroll_up().await;
     w.click("Themes");
     w.wait().await;
-    w.scroll_to("Open folder", 500.).await;
-    assert!(w.host.ctx.access_nodes().iter().filter(|n| n.label == "Open folder").count() == 1 && label(&w, "Open file"));
     w.save("63-themes-below");
     i18n::set(i18n::Language::Russian);
     w.frames(40);
@@ -3762,13 +3590,11 @@ async fn themes_are_a_page() {
     w.save("63-themes-spotify-own");
     // The settings know the way.
     w.go(Route::Settings).await;
-    for (query, there) in [("skin", "Themes"), ("css", "Custom CSS (hot-reload)")] {
-        w.desk().v.settings_query = query.into();
-        w.wait().await;
-        let page = w.page();
-        assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == there && n.rect.top() > page.bottom()), "{query} finds {there}");
-        w.save(&format!("63-themes-in-settings-{query}"));
-    }
+    w.desk().v.settings_query = "skin".into();
+    w.wait().await;
+    let page = w.page();
+    assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == "Themes" && n.rect.top() > page.bottom()), "skin finds Themes");
+    w.save("63-themes-in-settings-skin");
     w.desk().v.settings_query.clear();
     // The file is gone: the usual colors come back.
     std::fs::remove_file(folder.join("spotify-2.css")).unwrap();
@@ -3787,7 +3613,7 @@ async fn themes_are_a_page() {
     let _ = std::fs::remove_dir_all(&folder);
     css::set_theme(Default::default(), false);
 }
-/// The pictures of the gallery: a playlist, Home, an artist and the lyrics in every theme. The Themes
+/// The pictures of the gallery: a playlist, Home and an artist in every theme. The Themes
 /// workflow publishes them. `LAB_OUT` gets `pictures/<theme>/<number>.jpg`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -3802,7 +3628,7 @@ async fn pictures_of_the_themes() {
     for id in &themes {
         w.app.0.use_theme_named(&mut w.host.ctx, id);
         // A background is part of the theme here. Without one the cover is seen as always.
-        let views = vec![(list("m_rain"), Pane::None), (Route::home(), Pane::None), (Route::item("spotify:artist:juno"), Pane::Queue), (Route::home(), Pane::Lyrics)];
+        let views = vec![(list("m_rain"), Pane::None), (Route::home(), Pane::None), (Route::item("spotify:artist:juno"), Pane::Queue)];
         for (n, (route, pane)) in views.into_iter().enumerate() {
             w.desk().extra.appearance = Appearance::Dark;
             w.go(route.clone()).await;
@@ -3991,7 +3817,7 @@ async fn names_slide_out_next_to_the_search() {
     for (size, tag) in [((760, 540), "small"), (NORMAL, "normal"), (WIDE, "wide")] {
         let mut w = Walk::playing(size).await;
         w.wait().await;
-        assert!(w.node("Mini player").is_none() && w.node("Full screen").is_none(), "{tag}: they are in the menu");
+        assert!(w.node("Full screen").is_none(), "{tag}: it is in the menu");
         let places = |w: &Walk| PLACES.map(|name| w.node(name).unwrap_or_else(|| panic!("{tag}: no {name:?}")).rect);
         let before = places(&w);
         let field = w.desk().v.search_rect;
@@ -4090,46 +3916,6 @@ async fn covers_land_without_a_jolt() {
                 }
             }
             assert!(landed > 40 && w.desk().v.cover_morph.is_none(), "{ppp} {name}: {landed}")
-        }
-    }
-}
-/// The lyrics of the big player are in their place from the first frame to the last, at the line
-/// that is sung, however the rest moves.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn lyrics_stay_while_the_player_moves() {
-    for (full, size) in [(true, NORMAL), (false, SMALL)] {
-        let mut w = Walk::playing(size).await;
-        if full { w.desk().full_screen() } else { w.desk().expand_player() }
-        w.wait().await;
-        let lines = ["It's a long wa", "A long way dow", "I count the st", "And start agai", "Your coat stil", "The kettle cli", "I leave the ha", "The road is th", "The river does"];
-        let words = |w: &Walk| {
-            let all = w.host.ctx.access_nodes().iter().filter_map(|n| Some((lines.iter().position(|l| n.label.starts_with(l))?, n.rect)));
-            all.map(|(n, r)| (n, (r.left() * 50.).round() as i32, (r.top() * 50.).round() as i32)).collect::<Vec<_>>()
-        };
-        for ms in [74_000, 20_000] {
-            w.desk().player.seek_ms(ms);
-            w.wait().await;
-            let mut seen: Vec<Vec<_>> = Vec::new();
-            for part in ["open", "close", "again", "leave", "enter"] {
-                match part {
-                    "leave" | "enter" => w.desk().v.expanded = part == "enter",
-                    _ => {
-                        let mode = w.desk().v.stage.mode;
-                        w.desk().show_mode(1 - mode)
-                    }
-                }
-                for _ in 0..40 {
-                    w.frames(1);
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                    seen.push(words(&w))
-                }
-                w.wait().await;
-            }
-            w.desk().show_mode(0);
-            w.wait().await;
-            seen.retain(|v| !v.is_empty());
-            assert!(seen.len() > 60 && seen.iter().all(|v| *v == seen[0]), "{full} {size:?} {ms}: {:?}", seen.iter().collect::<HashSet<_>>());
         }
     }
 }
@@ -4732,55 +4518,6 @@ async fn mix_editor_visuals() {
     assert_eq!(w.desk().extra.mixes["spotify:playlist:m_road"].pairs.values().next().copied(), stored);
     w.desk().extra.mix_effects = false;
     w.desk().extra.mixes.remove("spotify:playlist:m_road");
-}
-/// What a frame costs while the words of a song light up in the big player and on the whole screen. Like
-/// [`what_a_scroll_costs`] it prints the times.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn what_the_lyrics_cost() {
-    let soft = std::env::var_os("RUST_GLASS_SOFTWARE").is_some();
-    let mut w = if soft { Walk::scaled((960, 540), 0.53).await } else { Walk::scaled((1920, 1080), 1.).await };
-    for name in ["Spotify"] {
-        w.play("water", 1, 74_000, false).await;
-        for (place, wide) in [("panel", false), ("big player", true), ("whole screen", true)] {
-            w.desk().v.pane = Pane::None;
-            if wide && !w.desk().v.expanded {
-                w.desk().expand_player();
-                w.desk().show_mode(1);
-            } else if !wide {
-                w.desk().v.pane = Pane::Lyrics;
-            }
-            w.desk().v.fullscreen = place == "whole screen";
-            w.wait().await;
-            w.at(vec2(3., 3.));
-            w.wait().await;
-            w.save(&format!("cost-{}-{}", name.replace(' ', "").to_lowercase(), place.replace(' ', "-")));
-            let mut all: [Vec<f32>; 6] = Default::default();
-            let mut kept = 0;
-            for n in 0..if soft { 24 } else { 960 } {
-                Arc::make_mut(&mut w.desk().audio).position_ms += 8;
-                let start = Instant::now();
-                w.host.step(&mut Still(&mut w.app), 1. / 120., &[]);
-                let whole = start.elapsed().as_secs_f32() * 1000.;
-                let (last, gpu) = (w.host.info.last, w.host.info.gpu);
-                kept = gpu.kept.max(kept);
-                if n >= 8 {
-                    let row = [last.ui_ms, last.encode_ms, last.gpu_ms.unwrap_or(0.), gpu.redrawn_px as f32 / 1e6, gpu.passes as f32, whole];
-                    all.iter_mut().zip(row).for_each(|(a, v)| a.push(v))
-                }
-            }
-            // In every twentieth frame or so a line gives way to the next one, which moves them all.
-            let [ui, encode, gpu, px, passes, whole] = all.map(|mut v| {
-                v.sort_by(f32::total_cmp);
-                let at = |percent: usize| v[(v.len() - 1) * percent / 100];
-                format!("{:.2} ({:.2}, {:.2})", at(50), at(95), at(100))
-            });
-            println!("LYRICS {name}, {place}, {kept} shapes kept: ui {ui}, encode {encode}, gpu {gpu} ms, {px} million pixels, {passes} passes, {whole} ms in all");
-        }
-        w.desk().v.fullscreen = false;
-        w.desk().v.expanded = false;
-        w.wait().await;
-    }
 }
 /// What a frame costs while a page is scrolled in a maximized window of a usual laptop. It only prints the
 /// times, since they belong to the computer. With `RUST_GLASS_SOFTWARE=1` the processor draws, in a window of

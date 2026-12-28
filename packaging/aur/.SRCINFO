@@ -1,5 +1,5 @@
 pkgbase = rustify
-	pkgdesc = Independent Spotify client with Liquid Glass UI
+	pkgdesc = Independent Spotify client with Spotify-style UI
 	pkgver = 0.1.8
 	pkgrel = 1
 	url = https://github.com/Davidonchik/rustify

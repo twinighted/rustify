@@ -1075,8 +1075,6 @@ pub struct Renderer {
     grid: Grid,
     damage: Damage,
     bed: Bed,
-    /// Goes up with every picture of a video, which keeps its number.
-    video_turn: u64,
     full_redraw: bool,
     /// Draws the inside of large blurred glass at half resolution.
     half: bool,
@@ -1414,7 +1412,6 @@ impl Renderer {
             grid: Grid::default(),
             damage: Damage::default(),
             bed: Bed::default(),
-            video_turn: 0,
             full_redraw: std::env::var_os("RUST_GLASS_FULL_REDRAW").is_some_and(|v| v != "0"),
             half: !std::env::var_os("RUST_GLASS_NO_HALF").is_some_and(|v| v != "0"),
             glass_scratch: Vec::new(),
@@ -1481,39 +1478,9 @@ impl Renderer {
     }
 
     pub(crate) fn upload_image(&mut self, u: crate::context::ImageUpload) {
-        let Some(data) = u.nv12 else {
-            // A renderer that takes the place of another goes on with its numbers.
-            self.next_image = u.id.0;
-            self.add_image(u.w, u.h, &u.rgba);
-            return;
-        };
-        let (w,h) = (u.w,u.h);
-        let id = u.id.0;
-        if !self.images.get(&id).is_some_and(|(t,_)| t.width() == w && t.height() == h) {
-            let t = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("NV12 video"),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("video"),
-                layout: &self.image_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&t.create_view(&Default::default())),
-                }],
-            });
-            self.images.insert(id, (t, group));
-        }
-        self.write_texture(&self.images[&id].0, 0, 0, 0, w, h, 1, &data);
-        // Pixel content changed under the same ID, including behind the glass.
-        self.damage.valid = false;
-        self.video_turn += 1;
+        // A renderer that takes the place of another goes on with its numbers.
+        self.next_image = u.id.0;
+        self.add_image(u.w, u.h, &u.rgba);
     }
 
     /// Upload an RGBA8 image (not premultiplied).
@@ -1689,7 +1656,7 @@ impl Renderer {
             return (0, false);
         }
         let mut bed = std::mem::take(&mut self.bed);
-        let (masks, images, turn) = (&self.damage.masks, &self.images, self.video_turn);
+        let (masks, images) = (&self.damage.masks, &self.images);
         let base = self.damage.globals;
         let first = plan.passes.first().map_or(&[][..], |p| &p.items[..]);
         let shapes = first.iter().map_while(|i| match *i {
@@ -1697,12 +1664,7 @@ impl Renderer {
             Item::Glass(_) => None,
         });
         let hashes = shapes.flat_map(|(shapes, image)| {
-            // As in `Damage::find`, and a video shows something else under the same number.
-            let seen = match images.get(&image.0) {
-                Some((t, _)) if t.format() == wgpu::TextureFormat::R8Unorm => (image.0 as u64) << 32 ^ turn,
-                Some(_) => image.0 as u64,
-                None => ANY_IMAGE.0 as u64,
-            };
+            let seen = images.get(&image.0).map_or(ANY_IMAGE.0 as u64, |_| image.0 as u64);
             shapes.iter().map(move |s| {
                 let mask = if s.mask == 0 { 0 } else { masks.get(s.mask as usize - 1).copied().unwrap_or(1) };
                 let r = shape_extent(s).intersect(&Px::new(s.clip)).intersect(screen);

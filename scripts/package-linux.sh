@@ -82,8 +82,8 @@ Depends: libc6 (>= ${GLIBC_MIN}), libasound2t64, libssl3t64, libgcc-s1, libzstd1
 Recommends: xdg-utils, zenity | kdialog, mesa-vulkan-drivers
 Description: Independent Spotify client with Spotify-style UI
  Rustify is a native Spotify client built in Rust with its own playback engine.
- It supports browsing, search, library, playlists, queue/autoplay, lyrics,
- equalizer with effects, local files and Discord Rich Presence.
+ It supports browsing, search, library, playlists, queue/autoplay,
+ an equalizer with effects, local files and Discord Rich Presence.
 EOF
 dpkg-deb --build --root-owner-group "$WORK/deb" "$OUT/rustify_${VERSION}_amd64.deb" >/dev/null
 
@@ -103,8 +103,8 @@ Source0: rustify-${VERSION}.tar.gz
 Requires: glibc >= ${GLIBC_MIN}, alsa-lib, openssl-libs, libgcc, zstd, zlib, libxkbcommon, libX11, wayland-client, vulkan-loader
 %description
 Rustify is a native Spotify client built in Rust with its own playback engine.
-It supports browsing, search, library, playlists, queue/autoplay, lyrics,
-equalizer with effects, local files and Discord Rich Presence.
+It supports browsing, search, library, playlists, queue/autoplay,
+an equalizer with effects, local files and Discord Rich Presence.
 %prep
 %setup -q -n rustify-${VERSION}
 %build

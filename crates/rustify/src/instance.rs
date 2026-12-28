@@ -322,7 +322,6 @@ mod imp {
 
 #[cfg(unix)]
 mod imp {
-    use super::*;
     use std::{
         fs::{File, OpenOptions, TryLockError},
         path::PathBuf,

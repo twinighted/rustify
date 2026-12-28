@@ -1,7 +1,6 @@
 //! Short previews of the songs of an album, an artist or a playlist, one after the other. Spotify calls
 //! this the watch feed, and says on the page itself whether there is one.
 
-use crate::canvas::CanvasInfo;
 use crate::catalog::{image_set_from_sources, parse_track, ArtistRef, ImageSet, Track};
 use crate::client::ApiClient;
 use crate::error::SpotifyError;
@@ -42,9 +41,6 @@ pub struct Preview {
     pub track: Track,
     /// The address of the sound. Some songs have none.
     pub audio: Option<String>,
-    pub canvas: Option<CanvasInfo>,
-    /// A still picture of the video.
-    pub still: ImageSet,
     pub lead: Option<FeedArtist>,
     pub tags: Vec<FeedTag>,
 }
@@ -73,7 +69,6 @@ fn preview(track: &Value) -> Option<Preview> {
     }
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
     let clips = track.pointer("/previews/audioPreviews/items").and_then(Value::as_array);
-    let canvas = track.get("canvas").filter(|c| c.is_object());
     let lead = track.pointer("/artists/items/0").zip(song.artists.first()).map(|(v, artist)| FeedArtist {
         artist: artist.clone(),
         art: v.pointer("/visuals/avatarImage").map(image_set_from_sources).unwrap_or_default(),
@@ -83,13 +78,6 @@ fn preview(track: &Value) -> Option<Preview> {
     Some(Preview {
         tags: tags.filter_map(|t| Some(FeedTag { title: text(t, "title")?, uri: text(t, "uri").filter(|u| u.starts_with(TAG))? })).collect(),
         audio: clips.into_iter().flatten().find_map(|c| text(c, "url")),
-        still: canvas.and_then(|c| c.get("thumbnail")).map(image_set_from_sources).unwrap_or_default(),
-        canvas: canvas.filter(|c| text(c, "url").is_some()).map(|c| CanvasInfo {
-            uri: text(c, "uri").unwrap_or_default(),
-            kind: text(c, "type").unwrap_or_default(),
-            file_id: text(c, "fileId"),
-            url: text(c, "url"),
-        }),
         lead,
         track: song,
     })
@@ -204,12 +192,11 @@ mod tests {
             json!({ "__typename": "TrackResponseWrapper", "data": v })
         };
         let full = json!({
-            "previews": { "audioPreviews": { "items": [{ "url": null }, { "url": "https://p.scdn.co/mp3-preview/1" }] } },
-            "canvas": { "uri": "c", "type": "VIDEO_LOOPING", "fileId": "f", "url": "https://canvaz.scdn.co/1.mp4", "thumbnail": { "sources": [{ "url": "https://x/t" }] } }
+            "previews": { "audioPreviews": { "items": [{ "url": null }, { "url": "https://p.scdn.co/mp3-preview/1" }] } }
         });
         let answer = json!({ "data": { "getWatchFeedForEntity": { "items": [
             song("spotify:track:1", full),
-            song("spotify:track:2", json!({ "previews": null, "canvas": null, "discoveryFeedHashtags": [
+            song("spotify:track:2", json!({ "previews": null, "discoveryFeedHashtags": [
                 { "title": "shoegaze", "uri": "spotify:watch-feed:discovery-feed:1" }, { "title": "", "uri": "spotify:watch-feed:discovery-feed:2" }, { "title": "x", "uri": "spotify:album:3" }
             ] })),
             { "__typename": "NotFound" }, song("spotify:episode:3", json!({}))
@@ -219,8 +206,8 @@ mod tests {
         let lead = songs[0].lead.as_ref().unwrap();
         assert_eq!((lead.artist.name.as_str(), lead.listeners), ("A", Some(33000)));
         assert_eq!(songs[0].audio.as_deref(), Some("https://p.scdn.co/mp3-preview/1"));
-        assert!(songs[0].canvas.is_some() && songs[0].track.explicit && !songs[0].still.sources.is_empty());
-        assert!(songs[1].canvas.is_none() && songs[1].audio.is_none());
+        assert!(songs[0].audio.is_some() && songs[0].track.explicit);
+        assert!(songs[1].audio.is_none());
         assert!(parse(&json!({ "errors": [] })).0.is_empty());
         let tag = FeedTag { title: "shoegaze".into(), uri: "spotify:watch-feed:discovery-feed:1".into() };
         assert!(songs[0].tags.is_empty() && songs[1].tags == [tag]);

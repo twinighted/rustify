@@ -18,12 +18,9 @@ pub enum Route {
     Theme(String),
     Settings,
     Profile,
-    Lyrics(String),
     User(String),
     /// A grid of cards opened from a shelf's "Show all" button.
     Cards(String),
-    /// All records of this artist with their songs.
-    Records(String),
     /// The page of a genre, a mood or a topic, or one whole section of such a page.
     Genre(String),
     /// The books of an author.
@@ -158,10 +155,8 @@ pub enum Page {
     Recent(RecentsPage),
     Files(Vec<Track>),
     Profile(actions::UserProfile),
-    Lyrics(lyrics::Lyrics),
     User(UserProfileView),
     Cards(CardPage),
-    Records(ArtistPage),
 }
 /// All the cards of one shelf on their own page.
 #[derive(Clone, Default)]
@@ -194,7 +189,6 @@ impl Page {
     /// Whether some of what belongs on it could not be loaded.
     pub fn is_cut(&self) -> bool {
         match self {
-            Self::Records(a) => a.cut,
             Self::Genre(g) => g.cut,
             Self::Cards(c) => c.cut,
             _ => false,
@@ -245,7 +239,7 @@ pub fn playlist_cover_art(path: &str) -> ImageSet {
 }
 
 pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) {
-    let mut card = |c: &mut Card| {
+    let card = |c: &mut Card| {
         if let Some(path) = covers.get(&c.uri) {
             c.art = playlist_cover_art(path);
         }
@@ -350,8 +344,9 @@ fn the_whole_screen_belongs_to_who_asked_for_it() {
 pub enum Pane {
     #[default]
     None,
+    // Old settings named the lyrics pane; it opens the queue now.
+    #[serde(alias = "Lyrics")]
     Queue,
-    Lyrics,
     Connect,
     AudioOutput,
     Details,
@@ -450,9 +445,6 @@ pub enum Appearance {
     Light,
     Dark,
 }
-impl Appearance {
-    pub const ALL: [(Self, &'static str); 3] = [(Self::System, "System"), (Self::Light, "Light"), (Self::Dark, "Dark")];
-}
 /// The design of the interface. Only the Spotify design is left. The names of the two
 /// designs that were removed still load, so that old settings keep the rest of their choices.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -463,17 +455,6 @@ pub enum Skin {
 }
 impl Skin {
     pub const ALL: [(Self, &'static str); 1] = [(Self::Spotify, "Spotify")];
-}
-/// How the line that is being sung lights up.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum LyricMode {
-    Word,
-    Line,
-    #[default]
-    Fill,
-}
-impl LyricMode {
-    pub const ALL: [(Self, &'static str); 3] = [(Self::Word, "By word"), (Self::Line, "By line"), (Self::Fill, "Fill")];
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CloseBehavior {
@@ -521,25 +502,11 @@ pub enum LibrarySort {
     Added,
     Name,
     Creator,
-    /// Only for the page of albums, see [`CardOrder`]. The menu of the library does not have it.
+    /// Newest first. Older settings can still name it; the menu of the library does not offer it.
     Year,
 }
 impl LibrarySort {
     pub const ALL: [(Self, &'static str); 4] = [(Self::Recents, "Recents"), (Self::Added, "Recently added"), (Self::Name, "Alphabetical"), (Self::Creator, "Creator")];
-}
-/// The order of the page of albums or of playlists in the Apple Music version.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CardOrder {
-    pub key: LibrarySort,
-    /// What decides next: the year, and not the artist.
-    pub by_year: bool,
-    pub desc: bool,
-}
-impl CardOrder {
-    /// What was used, saved or released last comes first.
-    pub fn new(key: LibrarySort) -> Self {
-        Self { key, by_year: false, desc: matches!(key, LibrarySort::Recents | LibrarySort::Added | LibrarySort::Year) }
-    }
 }
 /// The chips with moods and genres above the liked songs.
 #[derive(Default)]
@@ -556,16 +523,6 @@ pub struct Moods {
 }
 /// The order of a list, and the mood its songs have.
 pub type ListLook = (PlaylistSortSetting, Option<String>);
-/// What the button with three lines puts in order: the songs of a list, or the covers of a page.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Sorted {
-    /// `plays` tells whether Spotify counted how often these songs were played.
-    Songs { uri: String, liked: bool, plays: bool },
-    /// The discography of an artist.
-    Records,
-    /// The episodes of this podcast.
-    Episodes(String),
-}
 /// Sizes of the interface, the same steps as in Spotify. The usual one is in the middle.
 const ZOOM: [f32; 7] = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3];
 /// Steps there are in either direction.
@@ -627,15 +584,6 @@ pub const PLAYLIST_SORTS: [PlaylistSort; 6] = [
     PlaylistSort::Added,
     PlaylistSort::Duration,
 ];
-/// An entry that was hidden from the sidebar of the Apple Music version.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct SideHidden {
-    /// The part it belongs to, and what it is called in [`Extras::side_order`].
-    pub group: String,
-    pub key: String,
-    pub label: String,
-}
 /// Order of a podcast's episodes. Oldest first unless the listener picks otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -751,39 +699,16 @@ pub struct Extras {
     pub discord: bool,
     pub discord_migrated: bool,
     pub discord_source: DiscordSource,
-    pub canvas: bool,
     pub reduce: bool,
     /// The library is folded to covers.
     pub compact: bool,
     pub library_view: LibraryView,
     pub library_sort: LibrarySort,
-    /// Orders of the pages of albums and of playlists in the Apple Music version, once chosen.
-    pub album_order: Option<CardOrder>,
-    pub playlist_order: Option<CardOrder>,
-    /// The order of the discography of an artist there, by the day or by the name, and whether it shows
-    /// only the covers.
-    pub record_order: Option<CardOrder>,
-    pub record_grid: bool,
-    /// Parts of the sidebar of the Apple Music version that are folded, by their English titles.
-    pub folded: Vec<String>,
-    /// The order of its entries where that was changed, by the name of their part.
-    pub side_order: HashMap<String, Vec<String>>,
-    /// The entries that were hidden there, the last one at the end.
-    pub side_hidden: Vec<SideHidden>,
-    /// Where the columns of songs end in the Apple Music version, as shares of their room: those of a
-    /// list, and those of an album. 0 is the usual place.
-    pub song_columns: [[f32; 2]; 2],
     /// Which of these columns are hidden, in a list and on an album: the one behind the title, and the last.
     pub song_hidden: [[bool; 2]; 2],
-    /// Width the listener gave the column of the artists in the Apple Music version. 0 is the usual one.
-    pub artists_width: f32,
     /// Width the listener gave the library. 0 is the usual one.
     pub library_width: f32,
-    /// From before every theme had settings of its own, like `plain`, `theme_background` and `glass`.
-    /// [`themes::convert`] puts them there.
-    #[serde(skip_serializing)]
-    pub spotify_panel: bool,
-    /// The sheet on the right that was open in the Apple Music version, which opens again at the next start.
+    /// The sheet on the right that was open in an older version, which opens again at the next start.
     #[serde(default)]
     pub side_open: Option<Pane>,
     /// Width the listener gave the panel on the right. 0 is the usual one.
@@ -797,8 +722,6 @@ pub struct Extras {
     /// Draws every frame in full, however busy the graphics card is.
     pub no_tune: bool,
     pub close_behavior: CloseBehavior,
-    #[serde(skip_serializing)]
-    pub plain: bool,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
     pub download_quality: AudioQuality,
@@ -816,23 +739,16 @@ pub struct Extras {
     pub no_connect: bool,
     /// The shuffle button only shuffles.
     pub no_smart_shuffle: bool,
-    pub custom_css: bool,
-    /// From before every theme was a part of the app: a style sheet that changed one.
-    /// [`themes::convert`] takes it apart.
-    #[serde(skip_serializing)]
-    pub custom: Option<String>,
     /// What the listener changed about the shape of the themes, by the names in [`css::SIZES`].
     #[serde(default)]
     pub shapes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>,
     /// The file name of the chosen color theme. Without one the theme has its own colors.
     #[serde(default)]
     pub theme: Option<String>,
-    #[serde(skip_serializing)]
-    pub theme_background: bool,
     /// What the listener changed about each theme, by the names in [`appearance::settings_of`]. Ask
     /// [`Extras::theme_switch`] and the like, which know what is usual.
     pub theme_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
-    /// Element color overrides shared by both interface versions.
+    /// Element color overrides for the whole app.
     #[serde(default)]
     pub colors: crate::css::ThemeColors,
     pub skip_dj_speech: bool,
@@ -844,19 +760,6 @@ pub struct Extras {
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
-    #[serde(default = "normal_size")]
-    pub lyric_size: usize,
-    pub offset: i32,
-    pub lyric_mode: LyricMode,
-    /// Kana above kanji.
-    #[serde(default)]
-    pub no_furigana: bool,
-    /// Japanese, Korean and Chinese in Latin letters below the words.
-    #[serde(default)]
-    pub lyric_latin: bool,
-    /// From before there were modes. [`Desk::new`] turns it into one.
-    #[serde(skip_serializing)]
-    pub no_sweep: bool,
     /// Offline cache of search-history entities; listening history is separate.
     #[serde(default)]
     pub local_recent: Vec<RecentItem>,
@@ -906,9 +809,6 @@ pub struct Extras {
     /// Folder track downloads are saved to. `None` means the system Downloads folder.
     #[serde(default)]
     pub download_dir: Option<String>,
-}
-fn normal_size() -> usize {
-    1
 }
 fn flat_eq() -> [f32; EQ_BANDS] {
     [0.0; EQ_BANDS]
@@ -1006,9 +906,6 @@ pub struct View {
     /// The radio of an artist or a song that was asked for: the playlist by what it is made from.
     pub radios: HashMap<String, String>,
     pub remote_ab: connect::RemoteAbRepeat,
-    pub mini_requested: bool,
-    pub mini_artwork: mini::MiniArtwork,
-    pub mini_lyrics: mini::MiniLyricsCache,
     /// The song or list that was started last, and when. A double press does not pause it.
     pub recent_start: Option<(String, f64)>,
     pub past: Vec<Route>,
@@ -1066,10 +963,9 @@ pub struct View {
     pub home_prev: Option<HomeData>,
     pub home_dir: f32,
     pub home_at: f64,
-    /// What the open list shows, and what fades out of it since `list_at`.
+    /// What the open list shows and what fades out of it.
     pub list_look: Option<ListLook>,
     pub list_old: Option<ListLook>,
-    pub list_at: f64,
     /// How much of the next rows is there, and how far below their place they are.
     pub rows_in: Option<(f32, f32)>,
     /// Glass that floats over the page: the player, the parts of the line above the page, and the
@@ -1091,24 +987,13 @@ pub struct View {
     pub side_pull: f32,
     /// 0 for the queue, 1 for what was played before.
     pub queue_tab: u8,
-    /// The lines of its lyrics have more room.
-    pub lyrics_card_open: bool,
-    /// What is open on the right of the pages, and whether something else has taken their place since
-    /// (the settings, the big player and so on). It is there again after that.
-    pub pane_back: Option<Pane>,
-    pub pane_away: bool,
     pub queue_tab_at: f64,
     /// Credits of the song in the sidebar, once they are there.
     pub side_credits: (String, Option<TrackCredits>),
-    pub words: shows::Words,
     /// How far episodes were played by what Spotify said last, and whether to the end.
     pub told: HashMap<String, (u64, bool)>,
     /// What was playing when that was looked at last, see [`Desk::remember_heard`].
     pub hears: String,
-    /// The artists of songs that were played before their pages were kept were asked for.
-    pub played_known: bool,
-    /// By song. `None` while they are worked out.
-    pub readings: HashMap<String, Option<Arc<Vec<rustify_core::readings::LineReading>>>>,
     /// The song that went into the played ones last.
     pub played_last: String,
     /// The button the player menu grows from, and whether volume is in reach without it.
@@ -1121,8 +1006,6 @@ pub struct View {
     pub files_tab: u8,
     pub pane: Pane,
     pub last_pane: Pane,
-    /// The pane that was closed is gone in the next frame, without its motion.
-    pub pane_at_once: bool,
     pub expanded: bool,
     pub seek: Option<f32>,
     pub menu: Option<menus::Menu>,
@@ -1223,8 +1106,6 @@ pub struct View {
     pub history_searches: Vec<RecentItem>,
     pub history_loading: bool,
     pub history_at: f64,
-    /// Kind of results the search page is narrowed to.
-    pub search_kind: &'static str,
     pub search_filter: usize,
     /// The filter that was shown before, and when it was left.
     pub filter_swap: Option<(usize, f64)>,
@@ -1256,7 +1137,6 @@ pub struct View {
     pub stream_note: Option<(String, Option<&'static str>)>,
     pub stream_note_prev: Option<(String, Option<&'static str>)>,
     pub stream_note_at: f64,
-    pub player_more: Option<Rect>,
     pub connect: connect::ConnectState,
     pub remote_tracks: HashMap<String, Track>,
     pub connect_fetching: HashSet<String>,
@@ -1710,7 +1590,6 @@ mod tests {
         assert_eq!(extras.audio_quality, AudioQuality::Auto);
         assert_eq!(extras.artwork, ArtworkQuality::Default);
         assert_eq!(extras.language, None);
-        assert!(!extras.custom_css);
         assert_eq!(
             FpsLimit::Fps60.interval(),
             Some(std::time::Duration::from_micros(16_666))
@@ -1738,6 +1617,11 @@ mod tests {
         x.remember("12");
         assert_eq!(x.history.len(), 10);
         assert_eq!(x.history[0], "12");
+    }
+    #[test]
+    fn old_lyrics_settings_still_load() {
+        let extras: Extras = serde_json::from_str(r#"{"side_open":"Lyrics","lyric_size":2,"offset":300,"lyric_mode":"Word","no_furigana":true,"lyric_latin":true,"no_sweep":true}"#).unwrap();
+        assert_eq!(extras.side_open, Some(Pane::Queue), "the lyrics pane opens the queue now");
     }
 }
 /// What can be done with another listener.

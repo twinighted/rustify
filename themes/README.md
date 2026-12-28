@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify. Written in Rust, a part of the app | Everyone, with the next version of Rustify |
 | **A color theme** | One CSS file in this folder that only names colors. Goes with every theme | Everyone, in the gallery of the app |
-| **A change for yourself** | The settings of the theme in use, and Custom CSS over every theme | Only you |
+| **A change for yourself** | The settings of the theme in use, under **Themes > Appearance** | Only you |
 
 CSS does not make a theme. A file that gives Spotify other corners and colors stays with you, and a pull
 request with one is not merged. Its colors alone can become a color theme.
@@ -47,14 +47,12 @@ To change yours later, raise its `@version` in the same way. People who have it 
 - **Settings of the theme in use** are under **Themes > Appearance**: corners, sizes and whatever else
   the theme offers. Every theme keeps its own.
 - **A color theme** of your own does not have to be suggested to anybody.
-- **Custom CSS** lies over every theme. A color or two that should always be so belong there, and
-  [CUSTOM_CSS.md](CUSTOM_CSS.md) is the guide.
 
 ## How it works
 
 The app reads one file, `themes.json` on the `theme-gallery` branch, and loads the pictures next to it. The
 **Themes** workflow builds both from this folder: it starts Rustify with an invented library, puts on one
-theme after the other and takes pictures of a playlist, Home, an artist and the lyrics. The dates come from
+theme after the other and takes pictures of a playlist, Home and an artist. The dates come from
 the history of the file.
 
 A CSS file only holds numbers and colors: the app reads the variables it knows and nothing else, so it cannot

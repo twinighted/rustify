@@ -1,17 +1,11 @@
 use super::*;
-use rust_glass::{geometry::lerp, winit::window::ResizeDirection};
-use std::cell::RefCell;
-#[cfg(test)]
-use std::cell::Cell;
+use rust_glass::winit::window::ResizeDirection;
 
 /// Height of the strip that moves the window, in points.
 const STRIP: f32 = 36.;
 /// Width kept free for the window controls at the right end of the strip.
 const CONTROLS: f32 = 105.;
 pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
-/// Size of a window button in the Apple Music version: as wide as in Windows 11, and as tall as the line with
-/// the buttons of the page, so that all of their signs are in one row.
-const BUTTON: Vec2 = vec2(46., 52.);
 
 #[cfg(any(windows, target_os = "macos"))]
 use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -60,19 +54,6 @@ pub fn show_minimized(w: &Window) {
 /// below learns it from here. On macOS the title bar does not.
 static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 
-#[cfg(test)]
-thread_local! {
-    /// Lets a Mac draw the window as it is on Windows and Linux.
-    pub static AS_ELSEWHERE: Cell<bool> = const { Cell::new(false) };
-}
-/// Whether Rustify draws the window buttons.
-pub fn own_frame() -> bool {
-    #[cfg(test)]
-    if AS_ELSEWHERE.get() {
-        return true;
-    }
-    OWN_FRAME
-}
 
 /// How far a page stays below the top of the window. `own` is the room for the controls Rustify
 /// draws itself. macOS lays its title bar over the page instead, equally tall at any zoom.
@@ -147,7 +128,7 @@ pub fn follow_screen(w: &Window) {
             let Some(mtm) = MainThreadMarker::new() else { return };
             if whole && !there {
                 window_.setToolbar(None)
-            } else if !whole && there && window_.toolbar().is_none() && !COMPACT.load(std::sync::atomic::Ordering::Relaxed) {
+            } else if !whole && there && window_.toolbar().is_none() {
                 window_.setToolbar(Some(&NSToolbar::new(mtm)))
             }
         });
@@ -162,19 +143,6 @@ pub fn follow_screen(w: &Window) {
 }
 #[cfg(not(target_os = "macos"))]
 pub fn follow_screen(_w: &Window) {}
-/// Whether the window is the mini player.
-#[cfg(target_os = "macos")]
-static COMPACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The mini player reaches up to the edge too, but has no room for a toolbar.
-#[cfg(target_os = "macos")]
-pub fn compact(w: &Window, on: bool) {
-    COMPACT.store(on, std::sync::atomic::Ordering::Relaxed);
-    // Nothing but its corners changes its size, see `mini::MiniWindow::pull`.
-    w.set_resizable(!on);
-    title_bar(w, true, !on);
-    hide_zoom(w, on)
-}
 
 #[cfg(target_os = "macos")]
 fn ns_window(w: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
@@ -184,56 +152,6 @@ fn ns_window(w: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>
     // SAFETY: winit hands out the view of a window that is alive, and `w` keeps it so.
     unsafe { &*raw.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() }.window()
 }
-
-/// The green button has nothing to do on a window that stays small.
-#[cfg(target_os = "macos")]
-fn hide_zoom(w: &Window, hide: bool) {
-    let button = ns_window(w).and_then(|w| w.standardWindowButton(objc2_app_kit::NSWindowButton::ZoomButton));
-    if let Some(b) = button.filter(|b| b.isHidden() != hide) {
-        b.setHidden(hide)
-    }
-}
-
-/// The frame of the window as x, y, width and height, and the pointer. Both in points of the desktop,
-/// which has its origin at the bottom.
-#[cfg(target_os = "macos")]
-pub fn frame_and_pointer(w: &Window) -> Option<([f64; 4], [f64; 2])> {
-    let f = ns_window(w)?.frame();
-    let p = objc2_app_kit::NSEvent::mouseLocation();
-    Some(([f.origin.x, f.origin.y, f.size.width, f.size.height], [p.x, p.y]))
-}
-
-/// Moves and resizes the window in one step.
-#[cfg(target_os = "macos")]
-pub fn set_frame(w: &Window, [x, y, width, height]: [f64; 4]) {
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
-    if let Some(w) = ns_window(w) {
-        w.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(width, height)), true)
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn frame_and_pointer(_w: &Window) -> Option<([f64; 4], [f64; 2])> {
-    None
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn set_frame(_w: &Window, _frame: [f64; 4]) {}
-
-#[cfg(not(target_os = "macos"))]
-pub fn compact(_w: &Window, _on: bool) {}
-
-/// The mini player can always be moved, whatever the pointer was on when it opened. A double click on its
-/// upper edge does not fill the screen with it. `pulls` is when the pointer is on a corner, which does not
-/// move it.
-#[cfg(target_os = "macos")]
-pub fn compact_controls(w: &Window, pulls: bool) {
-    title_bar_free(w, !pulls, false);
-    hide_zoom(w, true)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn compact_controls(_w: &Window, _pulls: bool) {}
 
 #[cfg(target_os = "macos")]
 fn title_bar(w: &Window, clear: bool, toolbar: bool) {
@@ -863,7 +781,7 @@ fn sign(ui: &mut Ui, kind: Action, m: Vec2, z: f32, square: f32, line: f32, c: C
         }
     }
 }
-/// The page has the place of the window controls to itself, as in the mini player.
+/// The page has the place of the window controls to itself, as in full screen.
 pub fn no_controls() {
     #[cfg(windows)]
     {

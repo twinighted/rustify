@@ -187,12 +187,10 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - One interface in the style of Spotify, with rounded panels and covers;
 - 39 languages, and the first start picks the one your system is in;
-- [Themes](#themes): the Spotify theme, a gallery of color themes made by people, and CSS for changes of your own;
+- [Themes](#themes): the Spotify theme, a gallery of color themes made by people, and the settings of the theme in use;
 - Mix: songs of a playlist or an album blend into each other on the beat, with tempo, key and an editor for every transition;
 - Songs in another key or at another tempo, each without changing the other: press the BPM or the key on the player;
-- Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
-- Furigana above kanji, and Japanese, Korean and Chinese lyrics in Latin letters, worked out offline;
-- Canvas and Discord Rich Presence with a built-in application;
+- Discord Rich Presence with a built-in application;
 - system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;
 - shortcuts of your choice, in Rustify and in other windows: turn on **Settings → Keyboard → Shortcuts in other windows**;
 - Spotify DJ for eligible Premium accounts: open DJ beside the volume slider, then type a request, pick a suggestion, or let DJ choose. The button that sends a request also stops it while DJ is still thinking. DJ's spoken introductions bypass the music equalizer. Use **Skip speech** to skip one introduction or **Auto-skip voice** to skip all of them;
@@ -209,8 +207,6 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - **Color themes** only change colors and go with the theme. One press puts them on, and **Default** goes back to the colors of the theme.
 
 **New color theme** starts one of your own with the colors you have now. You change them on its page, and **Suggest for everyone** there puts it on GitHub. A new theme is a pull request with Rust code and comes to everybody with the next version. **Copy guide for an AI** copies what an assistant needs to know for either. See [themes/README.md](themes/README.md).
-
-**Custom CSS** at the end of the page is for changes of your own that lie over every theme.
 
 Rustify loads the gallery and its pictures from this repository when you open the page. Its files only hold numbers and colors and cannot run code or load anything.
 
@@ -315,5 +311,3 @@ Windows release artifacts are built from this public repository by GitHub Action
 ## License and third-party resources
 
 The project code is licensed under [MIT](LICENSE). The binary embeds clean-room PlayPlay resources from [SpotiRip-Lossless](https://github.com/mcbabel/SpotiRip-Lossless), licensed under CC BY-NC-SA 4.0; see `crates/rustify-core/src/playplay/data/NOTICE.md` for details.
-
-Readings of lyrics come from IPADIC (Nara Institute of Science and Technology) and the Unihan database (Unicode, Inc.); their terms are in `crates/rustify-core/src/readings/data/NOTICE.md`.

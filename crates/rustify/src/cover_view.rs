@@ -99,13 +99,10 @@ impl Desk {
 
         let picture = self.art.picture(ctx, &self.jobs, &art, z, self.extra.artwork);
         let mut p = ctx.painter(layer, screen);
-        // The window behind it loses its colors.
-        let gray = Material { saturation: 0., ..Material::blur(0.5) };
-        p.glass(&Glass::new(screen, 0., gray).presence(t));
+        // The window behind it is covered by a flat dark layer.
         p.fill(screen, 0., Color::black(0.7 * t));
         let a = at(cover);
         let a = Rect::from_center_size(a.center(), a.size() * scale);
-        p.shadow(a.translate(vec2(0., 16.)), 0., 26., Color::black(0.3 * t));
         match picture {
             Some((id, _, aspect, _)) => {
                 let aspect = aspect.max(0.01);

@@ -8,8 +8,6 @@ pub enum Move {
     Page,
     /// The panel on the right, and the page that makes room for it.
     Panel,
-    /// The lines of the lyrics.
-    Lyrics,
     /// Menus and lists.
     Menus,
     /// A cover appears once it has loaded.
@@ -36,7 +34,7 @@ pub fn tune(m: Move, base: Tuning) -> Tuning {
 
 #[test]
 fn every_motion_has_the_base_pace() {
-    for m in [Move::Page, Move::Panel, Move::Lyrics, Move::Menus, Move::Covers, Move::Shelves] {
+    for m in [Move::Page, Move::Panel, Move::Menus, Move::Covers, Move::Shelves] {
         assert_eq!((secs(m, 0.26), tune(m, Tuning::SMOOTH)), (0.26, Tuning::SMOOTH), "{m:?}")
     }
 }

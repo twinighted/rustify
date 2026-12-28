@@ -2,7 +2,6 @@ use super::*;
 #[cfg(test)]
 use std::f32::consts::TAU;
 
-const SKY: Color = Color::hex(0x49cfff);
 
 fn disc(c: Vec2, diameter: f32) -> Rect {
     Rect::from_center_size(c, Vec2::splat(diameter))
@@ -65,12 +64,6 @@ pub(super) fn logo(ui: &mut Ui, c: Vec2, size: f32, time: f32, level: f32) {
     let width = (36. + 10. * small) * scale;
     let mut p = ui.painter();
     let body = disc(c, size);
-    p.shadow(
-        body,
-        Corner::Capsule,
-        size * 0.16,
-        SKY.fade(0.16 + 3. * pulse),
-    );
     p.fill(body, Corner::Capsule, Color::hex(0x0b59b4));
 
     let blue = Color::hex(0x1477c7);
