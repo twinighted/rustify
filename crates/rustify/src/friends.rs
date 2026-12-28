@@ -102,12 +102,17 @@ impl Desk {
         match (list, self.friends.error) {
             (Some(list), _) if !list.is_empty() => {
                 let w = body.width();
+                // One clock for the whole list, not one for every row of every frame.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
                 ui.in_rect("friends-list", body, |ui| {
                     ScrollArea::new().id("friends").content_width(w).fade(4., 12.).show(ui, |ui| {
                         ui.spacing = 0.;
                         ui.space(4.);
                         for (n, friend) in list.iter().enumerate() {
-                            self.friend_row(ui, n, friend, w);
+                            self.friend_row(ui, n, friend, w, now);
                         }
                         ui.space(12.);
                     });
@@ -141,7 +146,7 @@ impl Desk {
             }
         }
     }
-    fn friend_row(&mut self, ui: &mut Ui, n: usize, f: &FriendActivity, _w: f32) {
+    fn friend_row(&mut self, ui: &mut Ui, n: usize, f: &FriendActivity, _w: f32, now_ms: i64) {
         let b = row(ui, ROW);
         let green = Color::hex(0x1ed760);
         let avatar = Rect::from_center_size(vec2(b.left() + 14. + AVATAR * 0.5, b.center().y), Vec2::splat(AVATAR));
@@ -184,11 +189,7 @@ impl Desk {
         let name_clicked = link_text_ex(ui, ("friend-name", n), name_rect, &shown_name, 14.5, Weight::Bold, text_color()).0;
         let after = text_x + name_w.min(name_max);
         if !f.playing {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            let when = match rustify_core::friends::ago(f.timestamp_ms, now) {
+            let when = match rustify_core::friends::ago(f.timestamp_ms, now_ms) {
                 Ago::Now => tr("now").to_string(),
                 other => short_ago(other),
             };
@@ -205,13 +206,13 @@ impl Desk {
             x += 18.;
         }
         let title = if f.track_name.is_empty() && !f.track_uri.is_empty() {
-            tr("Unknown").to_string()
+            tr("Unknown")
         } else {
-            f.track_name.clone()
+            f.track_name.as_str()
         };
         let sep = " • ";
         let sep_w = ui.ctx.measure(sep, 13.5, Weight::Regular).x;
-        let title_w = ui.ctx.measure(&title, 13.5, Weight::Regular).x;
+        let title_w = ui.ctx.measure(title, 13.5, Weight::Regular).x;
         let artist_w = ui.ctx.measure(&f.artist_name, 13.5, Weight::Regular).x;
         let avail = (right - x).max(10.);
         let (title_max, artist_max) = if f.artist_name.is_empty() {
@@ -230,7 +231,7 @@ impl Desk {
                 (half, half)
             }
         };
-        let shown_title = fitted_text(ui, &title, 13.5, Weight::Regular, title_max);
+        let shown_title = fitted_text(ui, title, 13.5, Weight::Regular, title_max);
         let title_shown_w = ui.ctx.measure(&shown_title, 13.5, Weight::Regular).x;
         let title_rect = rect(x, line_y, title_shown_w.min(title_max) + 1., 20.);
         let title_clicked = !f.track_uri.is_empty()
@@ -280,9 +281,13 @@ impl Desk {
     }
 }
 
-fn fitted_text(ui: &mut Ui, s: &str, size: f32, weight: Weight, w: f32) -> String {
+fn fitted_text<'a>(ui: &mut Ui, s: &'a str, size: f32, weight: Weight, w: f32) -> std::borrow::Cow<'a, str> {
     let style = TextStyle::new(size).weight(weight);
-    fitted(ui, s, &style, w).map(|t| t.to_string()).unwrap_or_else(|| s.to_string())
+    match fitted(ui, s, &style, w) {
+        // Only a name that has to be cut is made again; what fits stays borrowed.
+        Some(t) => std::borrow::Cow::Owned(t.to_string()),
+        None => std::borrow::Cow::Borrowed(s),
+    }
 }
 
 /// Three green bars beside someone listening now, moving like the bars that mark

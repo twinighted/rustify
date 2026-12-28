@@ -91,8 +91,10 @@ impl Desk {
     /// Whether the DJ mark moves, its time, and how loud DJ speaks.
     fn dj_motion(&self, ctx: &mut Context, id: Id, on: bool) -> (f32, f32) {
         let on = on && !self.extra.reduce;
-        // The mark and the voice bars move only in the window that is in use.
-        let moving = on && ctx.input.focused;
+        // The mark and the voice bars move only while a song plays in the window that is in use.
+        // Paused they stand still, so the window has no timer of its own; a spring that is still
+        // settling asks for its next frame itself.
+        let moving = on && self.audio.is_playing() && ctx.input.focused;
         let level = if on { self.audio.dj_level } else { 0. };
         let level = ctx.animate(id.with("voice"), level, Tuning::new(0.095, 1.));
         // At rest it would move by less than a pixel, and keep an idle window drawing for that.

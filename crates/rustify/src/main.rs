@@ -538,6 +538,8 @@ impl App for Rustify {
             d.art.rest(ctx);
             d.picture.rest(ctx);
         }
+        // What was let go of while hidden goes back to the system now, not only at sleep.
+        memory::give_back()
     }
     fn sleep(&mut self, ctx: &mut Context) {
         self.glow = None;
@@ -545,6 +547,7 @@ impl App for Rustify {
             d.v.app_icons = None;
             d.art.sleep();
             d.picture.rest(ctx);
+            d.themes.sleep();
         }
         memory::give_back()
     }

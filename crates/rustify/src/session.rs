@@ -1423,26 +1423,42 @@ impl Desk {
                         self.v.connect_prefetched = current.to_string();
                         self.player.prefetch(current);
                     }
-                    let uris: Vec<String> = std::iter::once(&cluster.player.track)
-                        .chain(cluster.player.next.iter())
-                        .take(24)
-                        .map(|rt| rt.uri.clone())
-                        .filter(|u| {
-                            (u.starts_with("spotify:track:") || u.starts_with("spotify:episode:"))
-                                && !self.v.remote_tracks.contains_key(u)
-                                && !self.v.connect_fetching.contains(u)
-                                && !self.v.connect_skipped.contains(u)
-                        })
-                        .collect();
-                    if !uris.is_empty() && ctx.time - self.v.connect_fetch_at >= 0.8 {
-                        self.v.connect_fetch_at = ctx.time;
-                        for uri in &uris {
-                            self.v.connect_fetching.insert(uri.clone());
+                    let ready = ctx.time - self.v.connect_fetch_at >= 0.8;
+                    if ready {
+                        let uris: Vec<String> = std::iter::once(&cluster.player.track)
+                            .chain(cluster.player.next.iter())
+                            .take(24)
+                            .map(|rt| rt.uri.clone())
+                            .filter(|u| {
+                                (u.starts_with("spotify:track:") || u.starts_with("spotify:episode:"))
+                                    && !self.v.remote_tracks.contains_key(u)
+                                    && !self.v.connect_fetching.contains(u)
+                                    && !self.v.connect_skipped.contains(u)
+                            })
+                            .collect();
+                        if !uris.is_empty() {
+                            self.v.connect_fetch_at = ctx.time;
+                            for uri in &uris {
+                                self.v.connect_fetching.insert(uri.clone());
+                            }
+                            self.jobs.connect_tracks(uris);
                         }
-                        self.jobs.connect_tracks(uris);
-                    } else if !uris.is_empty() {
-                        // The next list of songs waits for its turn even when nothing else moves.
-                        ctx.request_repaint_after(Duration::from_secs_f64(self.v.connect_fetch_at + 0.8 - ctx.time));
+                    } else {
+                        // Nothing is copied while the last list waits for its turn; only whether a
+                        // song still waits is checked, and a frame is asked for when one does.
+                        let waiting = std::iter::once(&cluster.player.track)
+                            .chain(cluster.player.next.iter())
+                            .take(24)
+                            .map(|rt| rt.uri.as_str())
+                            .any(|u| {
+                                (u.starts_with("spotify:track:") || u.starts_with("spotify:episode:"))
+                                    && !self.v.remote_tracks.contains_key(u)
+                                    && !self.v.connect_fetching.contains(u)
+                                    && !self.v.connect_skipped.contains(u)
+                            });
+                        if waiting {
+                            ctx.request_repaint_after(Duration::from_secs_f64(self.v.connect_fetch_at + 0.8 - ctx.time));
+                        }
                     }
                 }
             }

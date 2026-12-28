@@ -451,7 +451,21 @@ impl Themes {
     fn load_again(&mut self, now: f64) {
         let (tx, rx) = mpsc::channel();
         (self.load, self.loaded, self.rx) = (Load::Running, now, Some(rx));
-        std::thread::spawn(move || tx.send(fetch()));
+        std::thread::spawn(move || {
+            // The page is not polled while the gallery is on its way; the wake brings the frame
+            // that reads it, unless the window is gone or the gallery was dropped meanwhile.
+            if tx.send(fetch()).is_ok() {
+                crate::tray::wake()
+            }
+        });
+    }
+    /// Lets go of the gallery kept in memory while the window is hidden. The copy on disk brings
+    /// it back without a network request when the page opens again.
+    pub fn sleep(&mut self) {
+        self.rx = None;
+        self.shared.clear();
+        self.load = Load::Not;
+        self.shown = None;
     }
     fn mine(&self, id: &str) -> Option<&Rc<Theme>> {
         self.mine.iter().find(|t| t.id == id)
@@ -850,11 +864,8 @@ impl Desk {
         self.v.settings_query = query;
         ui.space(12.)
     }
-    fn look_at_themes(&mut self, ctx: &mut Context) {
-        self.themes.refresh(ctx.time);
-        if self.themes.load == Load::Running {
-            ctx.request_repaint_after(Duration::from_millis(100))
-        }
+    fn look_at_themes(&mut self, _ctx: &mut Context) {
+        self.themes.refresh(_ctx.time);
     }
     /// The title of the color themes, and at its end whether the gallery is shown too.
     fn color_filter(&mut self, ui: &mut Ui) {
