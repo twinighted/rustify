@@ -21,6 +21,7 @@ pub fn always_white(ctx: &Context) -> Color {
 pub const SPOTIFY_GREEN: Color = Color::hex(0x1ed760);
 /// Buttons that delete or end something.
 pub const DANGER: Color = Color::hex(0xff3b48);
+#[cfg(any(windows, test))]
 pub const UV: Rect = rect(0., 0., 1., 1.);
 pub fn accent_color() -> Color {
     css::active().accent.unwrap_or(ACCENT)
@@ -143,14 +144,17 @@ pub fn glow(ctx: &mut Context) -> ImageId {
     }
     ctx.add_image(256, 256, pixels)
 }
+#[cfg(test)]
 pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
     background_bleed(ctx, g, glow_color(color), 0.);
 }
 /// The glow of a background for a color of a cover, which may be dull.
+#[cfg(test)]
 pub fn glow_color(color: u32) -> Color {
     let (hue, sat, _) = Color::hex(color).to_hsv();
     Color::from_hsv(hue, sat.max(0.52), 0.84)
 }
+#[cfg(test)]
 pub fn background_bleed(ctx: &mut Context, g: ImageId, c: Color, bleed: f32) {
     let s = ctx.screen;
     let (w, h) = (s.width(), s.height());
@@ -1207,6 +1211,7 @@ pub fn clamp_style(ui: &mut Ui, s: &str, style: TextStyle, w: f32, lines: usize)
 
 /// Where the lines of a bold title begin when it is broken between words. `room` is how much space there is
 /// for a line whose lower edge is that far below the top. Nothing if a word is wider than its line.
+#[cfg(test)]
 pub fn fold(ui: &mut Ui, s: &str, size: f32, room: impl Fn(f32) -> f32) -> Option<Vec<usize>> {
     let style = TextStyle::new(size).weight(Weight::Bold);
     let line = ui.layout_text("A", &style).size.y;
@@ -1228,6 +1233,7 @@ pub fn fold(ui: &mut Ui, s: &str, size: f32, room: impl Fn(f32) -> f32) -> Optio
 
 /// The bold title `s` from `at` on, in lines that begin at `starts`, see [`fold`]. When they change, a word
 /// that goes to a lower line goes down first and then to the edge, and the same the other way.
+#[cfg(test)]
 pub fn folding_text(ui: &mut Ui, id: Id, at: Vec2, s: &str, size: f32, starts: &[usize]) {
     let style = TextStyle::new(size).weight(Weight::Bold);
     let way = id.with("way");
@@ -1800,6 +1806,7 @@ impl Art {
             }
         }
     }
+    #[cfg(test)]
     pub fn insert(
         &mut self,
         ctx: &mut Context,

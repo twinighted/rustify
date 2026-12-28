@@ -37,6 +37,7 @@ mod mmcss {
         fn AvSetMmThreadCharacteristicsW(task_name: *const u16, task_index: *mut u32) -> *mut c_void;
         fn AvSetMmThreadPriority(handle: *mut c_void, priority: i32) -> i32;
     }
+    #[cfg(not(test))]
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentThread() -> *mut c_void;
@@ -87,6 +88,7 @@ mod mmcss {
 
     /// Decode/resample worker: keep it ahead of ordinary background load. Its
     /// MMCSS registration lasts for the worker thread's lifetime.
+    #[cfg(not(test))]
     pub fn boost_stream_worker() {
         let handle = register(&AUDIO);
         if handle.is_null() {

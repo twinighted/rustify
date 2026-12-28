@@ -18,6 +18,7 @@ const SHARE: &str = "https://github.com/Davidonchik/rustify/new/main/themes";
 /// What people hand to an assistant that makes a theme or a color theme with them, for everyone.
 const GUIDE: &str = include_str!("../../../themes/AGENTS.md");
 /// The same for a change of their own.
+#[cfg(test)]
 const THEME_FILE: &str = include_str!("../../../themes/THEME_FILE.md");
 const MOST_BYTES: u64 = 64 << 10;
 const MOST_THEMES: usize = 500;

@@ -3258,10 +3258,6 @@ dependencies = [
 [[package]]
 name = "rustify-proto"
 version = "0.2.2"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "rustix"

@@ -381,6 +381,7 @@ fn profile_link(username: &str) -> String {
 
 /// Where a menu in Music goes that was asked for at `p`: a hair below the pointer, or above it where there is
 /// no room, and next to it where there is none either. So none of its lines is under the pointer at once.
+#[cfg(test)]
 fn under(p: Vec2, size: Vec2, screen: Rect) -> Rect {
     const GAP: f32 = 4.;
     let (below, above) = (p.y + GAP, p.y - GAP - size.y);

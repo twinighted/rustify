@@ -261,6 +261,7 @@ impl Desk {
 }
 
 /// Everybody once with all that they did, in the order they come.
+#[cfg(test)]
 fn by_name(people: &[CreditPerson]) -> Vec<(&str, String, Option<&str>)> {
     let mut out: Vec<(&str, String, Option<&str>)> = Vec::new();
     for p in people {

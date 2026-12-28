@@ -94,7 +94,6 @@ fn transform(data: &[u8], operation: Operation) -> io::Result<Zeroizing<Vec<u8>>
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::login::{read_session, rotate_session, write_private, StoredSession};
     use std::{fs, path::Path};
 

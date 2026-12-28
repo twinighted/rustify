@@ -1,4 +1,3 @@
-use crate::ui_kit::WHITE;
 use rust_glass::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -1544,7 +1543,7 @@ mod tests {
         ctx.dt = 0.1;
         tick(&mut ctx);
         let between = active().text.unwrap();
-        assert!(between != blue && between != WHITE);
+        assert!(between != blue && between != crate::ui_kit::WHITE);
         for _ in 0..5 {
             tick(&mut ctx)
         }

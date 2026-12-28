@@ -1,10 +1,7 @@
 //! Native platform services: folder picker.
 //! Windows uses shell dialogs; other desktops use their own.
 #[cfg(windows)]
-use windows::{
-    core::Interface,
-    Win32::{System::Com::*, UI::Shell::*},
-};
+use windows::Win32::{System::Com::*, UI::Shell::*};
 
 /// Every track needs a few short-lived buffers of many megabytes. After the
 /// first ones glibc raises its mmap threshold and serves the rest from

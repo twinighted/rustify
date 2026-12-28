@@ -566,6 +566,7 @@ impl PlaylistSortSetting {
     }
     /// The order after a press on the name of the column `key`: first one way, then the other, and then
     /// back to `usual`. After the titles come the artists, who have no column of their own in most lists.
+    #[cfg(test)]
     pub fn after_press(self, key: PlaylistSort, usual: Self) -> Self {
         let both = |key: PlaylistSort| [false, true].map(|turn| Self { key, desc: key.default_desc() != turn });
         let steps = match key {
