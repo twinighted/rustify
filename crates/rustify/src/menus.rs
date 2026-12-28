@@ -364,8 +364,6 @@ enum Do {
     Order(Sorted, OrderPick),
     /// Shows or hides a column of songs, see [`Extras::song_hidden`].
     Column(bool, usize),
-    /// Show only the songs that are liked, or all of them again.
-    Loved(bool),
     SongOptions,
     Key,
     Tempo,
@@ -516,7 +514,6 @@ impl Desk {
     fn menu_area(&self, ctx: &Context, size: Vec2) -> Rect {
         match self.v.menu_anchor {
             Some(button) => place(button, size, ctx.screen),
-            None if css::apple() => under(self.v.menu_pos, size, ctx.screen.shrink(8.)),
             None => Rect::from_min_size(self.v.menu_pos, size).clamp_inside(ctx.screen.shrink(12.)),
         }
     }
@@ -572,29 +569,6 @@ impl Desk {
                 }
                 Some(now.desc)
             }
-            Sorted::Cards(place) => {
-                let now = self.card_order(*place);
-                let albums = *place == apple::Place::Albums;
-                let years = albums && self.library().iter().any(|i| i.year.is_some());
-                let by = if albums { tr("Artist") } else { tr("Creator") };
-                for (key, label) in [
-                    (LibrarySort::Name, tr("Title")),
-                    (LibrarySort::Creator, by),
-                    (LibrarySort::Year, tr("Year")),
-                    (LibrarySort::Added, tr("Date added")),
-                    (LibrarySort::Recents, tr("Recents")),
-                ] {
-                    if key != LibrarySort::Year || years {
-                        add(label, now.key == key, OrderPick::Cards(key), false)
-                    }
-                }
-                // What comes next among equals.
-                if years && now.key != LibrarySort::Year {
-                    add(if now.key == LibrarySort::Creator { tr("Title") } else { by }, !now.by_year, OrderPick::ByYear(false), true);
-                    add(tr("Year"), now.by_year, OrderPick::ByYear(true), false)
-                }
-                Some(now.desc)
-            }
         };
         if let Some(desc) = desc {
             add(tr("Ascending"), !desc, OrderPick::Desc(false), true);
@@ -633,22 +607,6 @@ impl Desk {
                     _ => (),
                 }
                 self.extra.record_order = Some(now)
-            }
-            Sorted::Cards(place) => {
-                let mut now = self.card_order(*place);
-                match pick {
-                    OrderPick::Cards(key) if key != now.key => now = CardOrder { by_year: now.by_year, ..CardOrder::new(key) },
-                    OrderPick::ByYear(on) => now.by_year = on,
-                    OrderPick::Desc(desc) => now.desc = desc,
-                    _ => (),
-                }
-                if *place == apple::Place::Albums {
-                    self.extra.album_order = Some(now)
-                } else {
-                    // The playlists in the sidebar follow their page.
-                    self.extra.playlist_order = Some(now);
-                    self.extra.library_sort = now.key
-                }
             }
         }
         self.save()
@@ -1010,8 +968,6 @@ impl Desk {
                 let shift = ctx.input.modifiers.shift;
                 list.push(if shift {
                     Entry::new(Icon::Link, tr("Copy link"), Do::Copy(uri.clone()))
-                } else if css::apple() {
-                    Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(uri.clone()))
                 } else {
                     Entry::new(Icon::Share, tr("Share"), Do::Share(uri.clone()))
                 });
@@ -1228,7 +1184,7 @@ impl Desk {
                     list.push(Entry::new(icon, label, Do::Change(Change::Save(item.clone(), !saved))).divider())
                 }
                 // The page has no other button for the rest. What it shows itself is left out.
-                let shares = !self.v.apple.share_folded;
+                let shares = true;
                 let there = |e: &Entry| match &e.action {
                     Some(Do::Play(_) | Do::Open(_) | Do::Change(Change::Save(..)) | Do::Download(_) | Do::DownloadRemove(_) | Do::DownloadCancel(_)) => true,
                     Some(Do::Copy(_)) => shares,
@@ -1247,16 +1203,6 @@ impl Desk {
                 }
             }
             Sorting(what) => {
-                let loved = self.v.apple.loved;
-                let (all, some) = match what {
-                    Sorted::Songs { liked, .. } => (tr("All songs"), !*liked),
-                    Sorted::Cards(apple::Place::Albums) => (tr("All albums"), false),
-                    Sorted::Cards(_) | Sorted::Episodes(_) | Sorted::Records => (tr("All playlists"), false),
-                };
-                list.push(Entry::mark(all, !loved, Do::Loved(false)));
-                if some {
-                    list.push(Entry::mark(tr("Only favourites"), loved, Do::Loved(true)))
-                }
                 list.push(Entry::submenu(Icon::Decrease, tr("Sort options"), SubKind::Order(what.clone())).divider())
             }
             Side(entry, menu) => {
@@ -1307,17 +1253,6 @@ impl Desk {
                     let pace = self.extra.paces.of(&t.uri);
                     let entry = Entry::new(Icon::Metronome, tr("Tempo"), Do::Tempo);
                     list.push(if pace == 1. { entry } else { entry.hint(song_tempo::percent(pace)) })
-                }
-                // What a narrow player has no room for.
-                if self.v.apple.transport_folded && !self.v.expanded && self.audio.context_uri != rustify_core::dj::URI {
-                    if self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
-                        list.push(Entry::new(Icon::Forward, tr("Next"), Do::Skip).divider())
-                    } else {
-                        let (icon, label) = self.shuffle_look(true);
-                        list.push(Entry::switch(icon, label, self.audio.shuffle, Do::Shuffle).divider());
-                        let (icon, label) = if self.audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
-                        list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
-                    }
                 }
                 for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Speaker, tr("Audio output"), Pane::AudioOutput)].into_iter().enumerate() {
                     let entry = Entry::switch(icon, label, self.v.pane == pane, Do::Flip(pane));
@@ -1409,7 +1344,6 @@ impl Desk {
             });
             let need = words.fold(0., f32::max) + MENU_INDENT + 18. + 2. * MENU_PAD;
             let least = match m {
-                _ if css::apple() => 200.,
                 Song(..) | Short(..) | Record(_) | Artist { .. } => 286.,
                 _ => 278.,
             };
@@ -1427,7 +1361,7 @@ impl Desk {
             ProfileEdit { .. } => 330.,
             Delete(..) | Block(..) | Clear => 206.,
             // One that is empty says so.
-            _ => (content + pad * 2. + 2.).clamp(if css::apple() && !entries.is_empty() { 0. } else { 62. }, (ctx.screen.height() - 24.).max(62.)),
+            _ => (content + pad * 2. + 2.).clamp(62., (ctx.screen.height() - 24.).max(62.)),
         };
         (w, h, pad)
     }
@@ -1563,7 +1497,7 @@ impl Desk {
             return;
         };
         if let Record(i) = &m {
-            self.want(&Route::item(&i.uri))
+            self.ensure(&Route::item(&i.uri))
         }
         let mut entries = match &self.v.menu_exit {
             Some(exit) => exit.entries.iter().map(Entry::picture).collect(),
@@ -1701,18 +1635,9 @@ impl Desk {
         let mut pick_action: Option<PickAction> = None;
         let mut open_sub: Option<(SubKind, Rect, Id)> = None;
         let mut plain_hover = false;
-        // The lines of a menu that grows pass under the pointer, which may be outside of where it ends up. In
-        // Music they wait until it is there, and only then something can open next to one of them.
-        const GROWS: f64 = 0.35;
-        let age = ctx.time - self.v.menu_time;
-        let inside = !css::apple() || ctx.input.pointer.is_some_and(|p| area.contains(p));
-        let settled = !css::apple() || age >= GROWS || ctx.theme.reduce_motion;
-        // Whoever went to a line meanwhile and stays there means it.
-        let went = ctx.input.pointer.is_some_and(|p| (p - self.v.menu_pos).length() > 6.);
-        let arrives = css::apple() && settled && went && age - (ctx.dt as f64) < GROWS;
-        if !settled {
-            ctx.request_repaint()
-        }
+        let inside = true;
+        let settled = true;
+        let arrives = false;
         let shown = picture(&entries);
         let id = Id::new(("options", self.v.menu_time.to_bits()));
         let from = self.v.menu_anchor.map_or(PopupFrom::Point(self.v.menu_pos), PopupFrom::from);
@@ -1895,10 +1820,7 @@ impl Desk {
                                     continue;
                                 }
                                 let (r, hv) = hit_line(ui, ("menu-item", n), b, &entry.label);
-                                // On a Mac the entry stays lit while its own menu is open.
-                                let held = css::apple()
-                                    && submenu.as_ref().zip(entry.submenu.as_ref()).is_some_and(|(sub, kind)| Self::same_submenu(sub, kind));
-                                let hv = if held { 1. } else if inside || ui.ctx.shows_focus(r.id) { hv } else { 0. };
+                                let hv = if inside || ui.ctx.shows_focus(r.id) { hv } else { 0. };
                                 let down = press(ui, &r);
                                 let item = b.shrink(down * 1.5);
                                 let danger = entry.danger;
@@ -2154,14 +2076,6 @@ impl Desk {
                 Do::Next(menu) => self.popup_from(ctx, menu, self.v.menu_anchor),
                 Do::Order(what, pick) => self.set_order(&what, pick),
                 Do::Column(..) => (),
-                Do::Loved(on) => {
-                    self.v.apple.loved = on;
-                    if on {
-                        // They tell which songs are liked.
-                        self.ensure(&Route::item(LIKED))
-                    }
-                    ctx.request_repaint()
-                }
                 Do::Hide(entry, hide) => {
                     self.extra.side_hidden.retain(|h| (&h.group, &h.key) != (&entry.group, &entry.key));
                     if hide {

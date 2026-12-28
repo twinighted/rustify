@@ -259,11 +259,9 @@ impl Picker {
             (None, Some(c)) => tf("{drive}:   ·   Unavailable", &[("drive", &c.to_string())]),
             _ => tr("Choose drive").to_string(),
         };
-        let mut glass = ui.ctx.theme.regular;
-        glass.shadow_radius = 8.;
-        glass.refraction = 7.;
-        glass.tint = Some(Color::hex(0x9f99dd).fade(0.09 + hover * 0.11));
-        ui.glass(ui.make_id("drive-glass"), a, Corner::Capsule, glass, false);
+        // Spotify's pill: a flat dark button that brightens under the pointer.
+        let fill = Color::hex(0x2a2a2a).lerp(Color::hex(0x3a3a3a), hover);
+        ui.painter().fill(a, Corner::Capsule, fill);
         let icon = self.icons.unwrap()[drive.is_some_and(|d| d.removable) as usize];
         ui.painter()
             .image(sub(a, 9., 5., 38., 38.), 0., icon, UV, Color::WHITE);
@@ -332,12 +330,8 @@ impl Picker {
         );
         let layer = ctx.layer(Id::new("drive-dismiss"), Order::Modal);
         let shade = t * (1. - drag / height).clamp(0., 1.);
-        let blur = !ctx.theme.reduce_motion && ctx.quality != Quality::Low;
         {
             let mut painter = ctx.painter(layer, screen);
-            if blur && shade > 0.01 {
-                painter.blur(screen, 0., 10. * shade);
-            }
             painter.fill(screen, 0., Color::black(0.36 * shade));
         }
         ctx.interact(
@@ -353,15 +347,12 @@ impl Picker {
         }
         let selected = letter(path);
         let mut choice = None;
-        let mut glass = ctx.theme.thick;
-        glass.blur = 29.;
-        glass.tint = Some(Color::hex(0x29233e).fade(0.46));
-        glass.rim = 0.7;
+        let plain = Material { tint: Some(Color::hex(0x282828)), shadow: 14., ..Material::REGULAR };
         Panel::new("drive-list", area)
             .order(Order::Popup)
             .presence(t)
-            .material(glass)
-            .corner(36.)
+            .material(plain)
+            .corner(12.)
             .padding(0.)
             .show(ctx, |ui| {
                 let a = ui.available();

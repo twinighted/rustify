@@ -39,7 +39,7 @@ pub enum Event {
     Page(Route, u64, Result<Arc<Page>, &'static str>),
     /// `Err(true)` if the server does not have the picture. The bool is true
     /// when the bytes came from a local/disk cache and should show without a fade.
-    Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>, bool),
+    Art(String, Result<(u32, u32, Vec<u8>, u32), bool>, bool),
     SearchMore(Route, SearchGroup, u64, Result<SearchData, &'static str>),
     Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
     Movie(String, u64, Vec<Arc<Vec<u8>>>),
@@ -385,7 +385,7 @@ impl Jobs {
                 };
                 Some(slot)
             };
-            let (data, gone, cached) = if let Some(bytes) = themes::bundled(&url).or_else(|| local_cover_bytes(&url)) {
+            let (data, gone, cached) = if let Some(bytes) = local_cover_bytes(&url) {
                 (Some(bytes), false, true)
             } else if let Some(bytes) = cover_cache::load(&url) {
                 (Some(bytes), false, true)
@@ -410,14 +410,6 @@ impl Jobs {
                 let img = image::load_from_memory(&data).ok()?;
                 drop(data);
                 let avg = img.thumbnail_exact(1, 1).to_rgb8().get_pixel(0, 0).0;
-                let mut backdrop = img.thumbnail_exact(80, 80).blur(3.2).to_rgba8().into_raw();
-                // Lift dark covers and preserve the original hue under the contrast scrim.
-                for px in backdrop.chunks_exact_mut(4) {
-                    let l = (px[0] as f32 + px[1] as f32 + px[2] as f32) / 3.;
-                    for c in &mut px[..3] {
-                        *c = (l * 1.12 + (*c as f32 - l) * 1.62).clamp(0., 255.) as u8
-                    }
-                }
                 // The big player at a scale of 2. Larger originals only cost memory.
                 let most = if full { 1280 } else { COVER_PX };
                 let img = if img.width().max(img.height()) > most {
@@ -430,7 +422,6 @@ impl Jobs {
                     img.height(),
                     img.into_rgba8().into_raw(),
                     u32::from_be_bytes([0, avg[0], avg[1], avg[2]]),
-                    backdrop,
                 ))
             })
             .await

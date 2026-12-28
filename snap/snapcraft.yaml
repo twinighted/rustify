@@ -2,10 +2,10 @@ name: rustify
 title: Rustify
 base: core24
 version: '0.2.1'
-summary: Independent Spotify client with Liquid Glass UI
+summary: Independent Spotify client with Spotify-style UI
 description: |
   Rustify is an independent native Spotify client written in Rust with its
-  own playback engine, catalog, and Liquid Glass interface.
+  own playback engine, catalog, and Spotify-style interface.
 
   It supports browsing, search, library, playlists, queue/autoplay, lyrics,
   a 12-band equalizer with effects, local files, MPRIS2 media controls, and

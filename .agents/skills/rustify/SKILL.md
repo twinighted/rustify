@@ -27,9 +27,9 @@ In `crates/rustify/src`:
 - `main.rs` holds the window and `Desk`, the state of the app. `session.rs` handles events and pages,
   `worker.rs` everything that waits for the network, `model.rs` the settings (`Extras`) and what is open
   (`View`).
-- `shell.rs`, `library.rs`, `pages.rs`, `playback.rs`, `stage.rs` and `menus.rs` draw the glass version,
-  `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in the Spotify version, and `apple.rs` what
-  is different in Apple Music. All share the widgets of `ui_kit.rs`.
+- `spotify.rs` lays out the window in the style of Spotify, `sidebar.rs` draws the library, and `shell.rs`,
+  `library.rs`, `pages.rs`, `playback.rs`, `stage.rs` and `menus.rs` draw the shared parts of the pages, the
+  player and the menus. All share the widgets of `ui_kit.rs`.
 - `css.rs` and `themes.rs` are colors and themes, `appearance.rs` is the tab with the settings of each theme,
   `lab` is the test bench for the UI.
 
@@ -48,8 +48,8 @@ cargo build --release --locked -p rustify
 - Tests marked `#[ignore]` need what is written there. Those that need a signed-in account run only when
   the person asks for it.
 - `scripts/ui-lab.sh walk <name>` clicks through the UI on made-up data and saves pictures (Linux, also in
-  WSL, and `scripts/ui-lab-macos.sh` on a Mac). Look at the pictures of all three versions after a change to
-  the UI. The walks are in `crates/rustify/src/lab/walk.rs`.
+  WSL, and `scripts/ui-lab-macos.sh` on a Mac). Look at the pictures after a change to the UI. The walks are
+  in `crates/rustify/src/lab/walk.rs`.
 - The **Test** workflow has to pass on all three systems. Code for one of them goes behind `#[cfg(...)]`,
   and the others must still compile.
 - After a change to `Cargo.lock` run `python scripts/generate-flatpak-sources.py`. A new dependency needs
@@ -57,9 +57,9 @@ cargo build --release --locked -p rustify
 
 ## Rules
 
-- **Both versions.** A change to the UI has to look right in Liquid Glass and in Spotify, in a small
-  window, and with a theme. Take colors from `accent_color()`, `text_color()` and `muted_color()`, and
-  widgets from `ui_kit.rs`.
+- **Spotify design.** The app has one design, in the style of Spotify. A change to the UI has to look right
+  in a small window and with a color theme. Take colors from `accent_color()`, `text_color()` and
+  `muted_color()`, and widgets from `ui_kit.rs`.
 - **Languages.** Text goes through `tr("...")` with the English text as the key, or `tf` with values. A new
   key needs a translation in every language of `crates/rustify/src/i18n`, and a test compares them. What
   follows `|` in a key tells two meanings apart and is not shown.

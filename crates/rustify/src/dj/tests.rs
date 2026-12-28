@@ -51,7 +51,6 @@ mod frames {
             std::env::set_var("SPOTIFY_ACCESS_TOKEN", "fixture");
             let out = PathBuf::from(std::env::var_os("LAB_OUT").unwrap());
             std::fs::create_dir_all(&out).unwrap();
-            css::set_skin(skin);
             let size = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
             let mut host = Headless::new(size.0, size.1, scale).unwrap();
             host.ctx.theme.dark = true;
@@ -101,9 +100,9 @@ mod frames {
     #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
     async fn talk_frames() {
         for (tag, skin, size, scale) in [
-            ("glass", Skin::Glass, (520, 640), 1.5),
             ("spotify", Skin::Spotify, (520, 640), 1.5),
-            ("low", Skin::Glass, (360, 540), 1.),
+            ("large", Skin::Spotify, (520, 640), 1.5),
+            ("low", Skin::Spotify, (360, 540), 1.),
         ] {
             let mut s = Shot::new(tag, skin, size, scale).await;
             s.frames(3);
@@ -219,13 +218,12 @@ mod frames {
             }
             s.frames(60);
         }
-        css::set_skin(Skin::Glass);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
     async fn the_panel_opens_and_closes_at_every_refresh_rate() {
-        for skin in [Skin::Glass, Skin::Spotify] {
+        for skin in [Skin::Spotify] {
             let mut s = Shot::new("rate", skin, (520, 640), 1.).await;
             s.frames(3);
             for rate in [30, 60, 144, 240, 360, 540, 1000] {
@@ -243,13 +241,12 @@ mod frames {
                 assert_eq!(split(&mut s), 0., "{skin:?} {rate} Hz");
             }
         }
-        css::set_skin(Skin::Glass);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
     async fn the_keyboard_stays_with_ideas_that_can_be_seen() {
-        let mut s = Shot::new("keys", Skin::Glass, (520, 640), 1.).await;
+        let mut s = Shot::new("keys", Skin::Spotify, (520, 640), 1.).await;
         let ideas = |s: &Shot| s.host.ctx.access_nodes().iter().filter(|n| SUGGESTIONS.contains(&n.label.as_str())).cloned().collect::<Vec<_>>();
         let on = |s: &Shot| s.host.ctx.access_nodes().iter().find(|n| s.host.ctx.shows_focus(n.id)).map(|n| n.label.clone()).unwrap_or_default();
         s.app.0.open_dj();
@@ -292,13 +289,12 @@ mod frames {
             assert!(there > bounds.left() && there < bounds.right() - 50., "{up}: {there} in {bounds:?}");
             s.host.ctx.set_focus(None);
         }
-        css::set_skin(Skin::Glass);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
     async fn talk_without_motion_and_in_other_languages() {
-        let mut s = Shot::new("still", Skin::Glass, (520, 640), 1.).await;
+        let mut s = Shot::new("still", Skin::Spotify, (520, 640), 1.).await;
         s.host.ctx.theme.reduce_motion = true;
         s.app.0.extra.reduce = true;
         s.app.0.open_dj();
@@ -323,7 +319,7 @@ mod frames {
         assert_eq!(s.host.ctx.get::<Spring>(Id::new("dj-chat").with("split")).value, 0.);
 
         for language in i18n::Language::ALL {
-            let mut s = Shot::new(&format!("{language:?}"), Skin::Glass, (440, 600), 1.).await;
+            let mut s = Shot::new(&format!("{language:?}"), Skin::Spotify, (440, 600), 1.).await;
             i18n::set(language);
             s.app.0.open_dj();
             s.frames(90);

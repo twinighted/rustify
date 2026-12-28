@@ -2,7 +2,6 @@
 //! watch feed. A small framed cover in the glass at the top of the page opens it.
 
 use super::*;
-use artist_modal::SHEET_CORNER;
 use changes::Change;
 use menus::Menu;
 use playback::Movie;
@@ -333,7 +332,7 @@ impl Desk {
         } else if f.quiet {
             self.end_feed(&mut f, now, false)
         }
-        if self.route != f.route || !css::apple() {
+        if self.route != f.route {
             self.end_feed(&mut f, now, true)
         }
         let closing = f.closing.is_some();
@@ -395,10 +394,10 @@ impl Desk {
         let low = (roll.max(0.) as usize).min(last);
         let glow = ground(self, low).lerp(ground(self, (low + 1).min(last)), (roll - low as f32).clamp(0., 1.));
         ctx.clear_focus_list();
-        Panel::new(("feed", f.opened.to_bits()), area).presence(t).order(Order::Popup).padding(0.).corner(SHEET_CORNER).show(ctx, |ui| {
+        Panel::new(("feed", f.opened.to_bits()), area).presence(t).order(Order::Popup).padding(0.).corner(12.).show(ctx, |ui| {
             ui.opacity = t;
             let full = ui.available();
-            ui.mask = ui.painter().add_mask(full, SHEET_CORNER, false, Feather::default());
+            ui.mask = ui.painter().add_mask(full, 12., false, Feather::default());
             ui.clip = full;
             ui.painter().fill(full, 0., Color::hex(0x0c0c0e));
             ui.painter().gradient(full, 0., glow.fade(0.12), glow, vec2(1., 0.));
@@ -427,7 +426,7 @@ impl Desk {
             let y = full.top() + 30.;
             if !f.songs.is_empty() {
                 let (i, label) = if f.muted { (Icon::VolumeX, tr("Unmute  ·  M")) } else { (Icon::Volume, tr("Mute  ·  M")) };
-                if apple::glyph(ui, "mute", vec2(full.right() - PAD - 84., y), 20., i, label, 0.85, false).clicked() {
+                if icon(ui, "mute", Rect::from_center_size(vec2(full.right() - PAD - 84., y), Vec2::splat(30.)), i, label, false) {
                     f.muted = !f.muted;
                     self.player.send(PlayerCommand::MuteClip(f.muted))
                 }
@@ -438,12 +437,12 @@ impl Desk {
                     let at = vec2(full.right() - PAD, full.bottom() - PAD - up);
                     if !there {
                         ui.painter().icon(at, 20., i, Color::white(0.25))
-                    } else if apple::glyph(ui, key, at, 20., i, label, 0.85, false).clicked() {
+                    } else if icon(ui, key, Rect::from_center_size(at, Vec2::splat(30.)), i, label, false) {
                         f.go(step, now)
                     }
                 }
             }
-            close |= apple::glyph(ui, "close", vec2(full.right() - PAD, y), 17., Icon::Close, tr("Close"), 0.9, false).clicked()
+            close |= icon(ui, "close", Rect::from_center_size(vec2(full.right() - PAD, y), Vec2::splat(30.)), Icon::Close, tr("Close"), false)
         });
         ctx.set_negative(light);
         if close {
@@ -653,14 +652,14 @@ impl Desk {
     fn feed_tools(&mut self, ui: &mut Ui, f: &Feed, a: Rect) {
         let Some(t) = f.preview().map(|p| p.track.clone()) else { return };
         let at = |n: f32| vec2(a.right() - PAD, a.center().y + (n - 1.5) * 46.);
-        if apple::glyph(ui, "more", at(0.), 21., Icon::Ellipsis, tr("More options"), 0.85, false).clicked() {
+        if icon(ui, "more", Rect::from_center_size(at(0.), Vec2::splat(30.)), Icon::Ellipsis, tr("More options"), false) {
             self.popup(ui.ctx, Menu::Short(Box::new(t.clone()), None))
         }
         let b = Rect::from_center_size(at(1.), Vec2::splat(30.));
-        if apple::glyph(ui, "share", at(1.), 21., Icon::Share, tr("Share"), 0.85, false).clicked() {
+        if icon(ui, "share", Rect::from_center_size(at(1.), Vec2::splat(30.)), Icon::Share, tr("Share"), false) {
             self.v.share = Some(chrome::Share { uri: t.uri.clone(), name: t.title.clone(), art: t.art.clone(), from: b })
         }
-        if apple::glyph(ui, "queue", at(2.), 21., Icon::Queue, tr("Add to queue"), 0.85, false).clicked() {
+        if icon(ui, "queue", Rect::from_center_size(at(2.), Vec2::splat(30.)), Icon::Queue, tr("Add to queue"), false) {
             if self.track_blocked(&t) {
                 ui.ctx.toast(Some(Icon::Warning), tr("This artist is blocked."))
             } else {
@@ -670,7 +669,7 @@ impl Desk {
         }
         let b = Rect::from_center_size(at(3.), Vec2::splat(30.));
         // Another song that is liked did not get liked just now.
-        self.heart_apple(ui, ("heart", f.at), b, &t, 1., 20., None, true)
+        self.heart_spotify(ui, ("heart", f.at), b, &t, 1.)
     }
     /// How far the preview is that plays now.
     fn player_clip(&self) -> Option<f32> {

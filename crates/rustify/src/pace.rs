@@ -150,7 +150,7 @@ impl Pace {
     /// For a bug report.
     pub fn summary(&self) -> String {
         let fps = if self.refresh > 0. { format!("up to {:.0} fps", 1. / self.gap().max(self.limit / 1000.)) } else { "refresh rate unknown".into() };
-        format!("{fps}, {} glass", if self.simple { "simple" } else { "fine" })
+        format!("{fps}, {} effects", if self.simple { "fewer" } else { "all" })
     }
 }
 
@@ -248,7 +248,7 @@ mod tests {
         let mut p = Pace::default();
         run_with(&mut p, 144., (30., 25., 1.), 20., true, Some(30.));
         assert!(p.simple() && !p.half, "30 are all there should be");
-        assert_eq!(p.summary(), "up to 30 fps, simple glass");
+        assert_eq!(p.summary(), "up to 30 fps, fewer effects");
     }
     #[test]
     fn a_card_that_tells_nothing_is_judged_by_its_frames() {
@@ -288,7 +288,7 @@ mod tests {
         assert!(p.interval().is_some() && p.simple());
         p.feed(&FrameInfo::default(), None, p.fed + 1.);
         assert_eq!((p.interval(), p.simple()), (None, false), "nothing is known about this display");
-        assert_eq!(p.summary(), "refresh rate unknown, fine glass");
+        assert_eq!(p.summary(), "refresh rate unknown, all effects");
     }
     #[test]
     fn light_in_the_lyrics_keeps_step_with_the_display() {

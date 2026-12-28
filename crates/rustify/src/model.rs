@@ -116,7 +116,8 @@ impl Route {
             ("artist", Some("related")) => Self::Shelf(artist(), ArtistShelf::Related),
             ("artist", Some("appears-on")) => Self::Shelf(artist(), ArtistShelf::AppearsOn),
             ("artist", Some("featuring")) => Self::Shelf(artist(), ArtistShelf::Featuring),
-            ("artist", Some("discography")) => Self::Records(artist()),
+            // Records had a page of its own in the Apple Music design; the artist page lists them now.
+            ("artist", Some("discography")) => Self::item(&artist()),
             ("audiobook", _) => Self::item(&format!("spotify:show:{id}")),
             ("chapter", _) => Self::item(&format!("spotify:episode:{id}")),
             ("track" | "playlist" | "artist" | "album" | "episode" | "show" | "collection", _) => Self::item(&format!("spotify:{k}:{id}")),
@@ -452,16 +453,16 @@ pub enum Appearance {
 impl Appearance {
     pub const ALL: [(Self, &'static str); 3] = [(Self::System, "System"), (Self::Light, "Light"), (Self::Dark, "Dark")];
 }
-/// The versions of the interface.
+/// The design of the interface. Only the Spotify design is left. The names of the two
+/// designs that were removed still load, so that old settings keep the rest of their choices.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Skin {
     #[default]
-    Glass,
+    #[serde(alias = "Glass", alias = "Apple")]
     Spotify,
-    Apple,
 }
 impl Skin {
-    pub const ALL: [(Self, &'static str); 3] = [(Self::Apple, "Apple Music"), (Self::Spotify, "Spotify"), (Self::Glass, "Liquid Glass")];
+    pub const ALL: [(Self, &'static str); 1] = [(Self::Spotify, "Spotify")];
 }
 /// How the line that is being sung lights up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -507,7 +508,7 @@ impl LibraryView {
     ];
     pub fn icon(self) -> Icon {
         match self {
-            Self::List if css::spotify() => Icon::Listing,
+            Self::List => Icon::Listing,
             _ => Self::ALL[self as usize].2,
         }
     }
@@ -560,7 +561,6 @@ pub type ListLook = (PlaylistSortSetting, Option<String>);
 pub enum Sorted {
     /// `plays` tells whether Spotify counted how often these songs were played.
     Songs { uri: String, liked: bool, plays: bool },
-    Cards(apple::Place),
     /// The discography of an artist.
     Records,
     /// The episodes of this podcast.
@@ -835,10 +835,6 @@ pub struct Extras {
     /// Element color overrides shared by both interface versions.
     #[serde(default)]
     pub colors: crate::css::ThemeColors,
-    #[serde(skip_serializing)]
-    pub glass: Option<glass::GlassStyle>,
-    /// The glass of each theme. [`Extras::glass`] is that of the one in use.
-    pub glasses: std::collections::BTreeMap<String, glass::GlassStyle>,
     pub skip_dj_speech: bool,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
@@ -994,7 +990,6 @@ impl Extras {
 pub type Pages = HashMap<Route, Arc<Page>>;
 #[derive(Default)]
 pub struct View {
-    pub apple: apple::State,
     pub card_seq: u64,
     pub eq: equalizer::Editor,
     pub plan: String,
@@ -1093,7 +1088,6 @@ pub struct View {
     pub pane_at: f64,
     /// The pointer is on the strip that opens the song, where the right edge is drawn, and how far a drag has pulled the panel.
     pub side_peek: bool,
-    pub inspector_edge: Rect,
     pub side_pull: f32,
     /// 0 for the queue, 1 for what was played before.
     pub queue_tab: u8,
@@ -1196,7 +1190,7 @@ pub struct View {
     /// It gets there without a motion, once.
     pub player_at_once: bool,
     /// What `Desk::look` was made from.
-    pub look_from: Option<(Skin, [Option<f32>; crate::css::SIZES.len()])>,
+    pub look_from: Option<[Option<f32>; crate::css::SIZES.len()]>,
     pub media_tried: bool,
     /// The keys that other windows were asked for last, or `None` while they are off.
     pub hotkeys_for: Option<hotkeys::Keys>,
@@ -1207,7 +1201,6 @@ pub struct View {
     pub loading_since: Option<f64>,
     pub page_in_at: f64,
     /// The last page that was there, which the background goes by.
-    pub wall_route: Option<Route>,
     pub cover_morph: Option<CoverMorph>,
     pub morph_back: Option<MorphBack>,
     pub flight: Option<Flight>,

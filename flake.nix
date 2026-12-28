@@ -74,7 +74,7 @@
           '';
 
           meta = with lib; {
-            description = "Independent native Spotify client with a Liquid Glass UI";
+            description = "Independent native Spotify client with a Spotify-style UI";
             homepage = "https://github.com/Davidonchik/rustify";
             license = with licenses; [ mit cc-by-nc-sa-40 ];
             platforms = platforms.linux;

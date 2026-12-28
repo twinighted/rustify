@@ -18,19 +18,9 @@ pub enum Move {
     Shelves,
 }
 
-/// How many times as fast as in the other versions. What is large glides, and menus are there quickly.
-pub fn speed(m: Move) -> f32 {
-    if !css::apple() {
-        return 1.;
-    }
-    match m {
-        Move::Page => 1.5,
-        Move::Panel => 0.8,
-        Move::Lyrics => 0.75,
-        Move::Menus => 1.25,
-        Move::Covers => 0.7,
-        Move::Shelves => 0.5,
-    }
+/// How many times as fast as the base time. All at the same pace.
+pub fn speed(_m: Move) -> f32 {
+    1.
 }
 /// [`speed`] for what counts in the time of a frame.
 pub fn rate(m: Move) -> f64 {
@@ -45,14 +35,8 @@ pub fn tune(m: Move, base: Tuning) -> Tuning {
 }
 
 #[test]
-fn only_music_has_a_pace_of_its_own() {
-    for skin in [Skin::Glass, Skin::Spotify] {
-        css::set_skin(skin);
-        for m in [Move::Page, Move::Panel, Move::Lyrics, Move::Menus, Move::Covers, Move::Shelves] {
-            assert_eq!((secs(m, 0.26), tune(m, Tuning::SMOOTH)), (0.26, Tuning::SMOOTH), "{m:?} in {skin:?}")
-        }
+fn every_motion_has_the_base_pace() {
+    for m in [Move::Page, Move::Panel, Move::Lyrics, Move::Menus, Move::Covers, Move::Shelves] {
+        assert_eq!((secs(m, 0.26), tune(m, Tuning::SMOOTH)), (0.26, Tuning::SMOOTH), "{m:?}")
     }
-    css::set_skin(Skin::Apple);
-    assert_eq!((secs(Move::Shelves, 0.3), tune(Move::Shelves, Tuning::new(0.17, 1.))), (0.6, Tuning::new(0.34, 1.)));
-    css::set_skin(Skin::Glass)
 }

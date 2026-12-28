@@ -2,7 +2,7 @@
 pkgname=rustify
 pkgver=0.1.8
 pkgrel=1
-pkgdesc="Independent Spotify client with Liquid Glass UI"
+pkgdesc="Independent Spotify client with Spotify-style UI"
 arch=('x86_64')
 url="https://github.com/Davidonchik/rustify"
 license=('MIT' 'CC-BY-NC-SA-4.0')

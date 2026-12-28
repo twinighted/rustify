@@ -19,33 +19,20 @@ const YELLOW: u32 = 0xf8c828;
 const PURPLE: u32 = 0xef97ff;
 const NARROWEST: f32 = 296.;
 
-/// A line with a choice. In glass the artwork behind it shows through.
+/// A line with a choice.
 fn field_color(hover: f32) -> Color {
-    if css::spotify() {
-        Color::hex(CARD_BG).lerp(Color::hex(0x2a2a2a), hover)
-    } else {
-        Color::white(0.07 + 0.06 * hover)
-    }
+    Color::hex(CARD_BG).lerp(Color::hex(0x2a2a2a), hover)
 }
-/// What a button between the waves is made of: it has to stand out from any of them, so it is glass
-/// over them, or a plain fill in the Spotify version. Returns where it is now, how much larger than
-/// at rest, and the color of what is on it.
+/// What a button between the waves is made of: it has to stand out from any of them. Returns where
+/// it is now, how much larger than at rest, and the color of what is on it.
 fn wave_bezel(ui: &mut Ui, r: &Response, a: Rect, hover: f32) -> (Rect, f32, Color) {
-    if css::spotify() {
-        let b = a.shrink(press(ui, r));
-        ui.painter().fill(b, 12., Color::hex(0x454545).lerp(Color::hex(0x616161), hover));
-        ui.painter().stroke(b, 12., 1., Color::white(0.12));
-        return (b, 1., WHITE);
-    }
-    // The waves are its page, not the glass of the panel below them.
-    let panel = std::mem::replace(&mut ui.surface, Surface::Content { dark: true });
-    let (gel, ink) = bezel(ui, r, Tone::Main, 0.);
-    ui.surface = panel;
-    (gel.rect, gel.scale, ink)
+    let b = a.shrink(press(ui, r));
+    ui.painter().fill(b, 12., Color::hex(0x454545).lerp(Color::hex(0x616161), hover));
+    ui.painter().stroke(b, 12., 1., Color::white(0.12));
+    (b, 1., WHITE)
 }
-/// Corners are rounder in glass.
 fn corner(r: f32) -> f32 {
-    if css::spotify() { r } else { r + 4. }
+    r
 }
 
 /// Where the editor is.
@@ -59,9 +46,7 @@ pub(crate) struct Place {
 fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let gel = PressEffect::update(ui.ctx, &r, enabled as u8 as f32);
-    let bg = if !css::spotify() {
-        accent_color().lerp(WHITE, 0.2 * h).fade(if enabled { 1. } else { 0.3 })
-    } else if enabled {
+    let bg = if enabled {
         accent_color().lerp(Color::hex(0x3be478), h)
     } else {
         Color::hex(0x174c2c)
@@ -97,11 +82,7 @@ impl Desk {
         let most = (s.width() - left - 3. * gap - 310.).clamp(NARROWEST, 560.);
         let w = self.mixer.panel_width.unwrap_or(s.width() * 0.23).clamp(NARROWEST, most);
         let right = s.right() - gap;
-        let docked = if css::spotify() {
-            Rect { min: vec2(right - w * t, top), max: vec2(right, bottom) }
-        } else {
-            rect(s.right() - (w + gap) * t, top, w, bottom - top)
-        };
+        let docked = Rect { min: vec2(right - w * t, top), max: vec2(right, bottom) };
         let whole = Rect { min: vec2(gap, top), max: vec2(right, bottom) };
         let corner = |a: Vec2, b: Vec2| vec2(lerp(a.x, b.x, full), lerp(a.y, b.y, full));
         Place { docked, now: Rect { min: corner(docked.min, whole.min), max: corner(docked.max, whole.max) }, most }

@@ -18,19 +18,19 @@ pub(super) const SIZES: [&str; css::SIZES.len() - 2] = [
 type Picked = (&'static str, &'static str, fn(&CustomTheme) -> Option<Color>, Color);
 /// Name, variable, field, and what it is in a version that says nothing about it.
 const COLORS: [Picked; 13] = [
-    ("Accent", "--accent", |t| t.accent, ACCENT),
-    ("Text", "--text", |t| t.text, WHITE),
-    ("Muted text", "--muted", |t| t.muted, MUTED),
-    ("Icons", "--icon-color", |t| t.icon_color, MUTED),
-    ("Background", "--bg-top", |t| t.bg_top, css::USUAL_BG[0]),
-    ("Background at the bottom", "--bg-bottom", |t| t.bg_bottom, css::USUAL_BG[1]),
-    ("Panels and cards", "--surface-bg", |t| t.surface_bg, Color::hex(0x3c3650)),
-    ("Buttons", "--button-bg", |t| t.button_bg, Color::hex(0x4a4163)),
-    ("Button text", "--button-color", |t| t.button_color, WHITE),
-    ("Active buttons", "--button-active-bg", |t| t.button_active_bg, Color::BLUE),
-    ("Active button text", "--button-active-color", |t| t.button_active_color, WHITE),
-    ("Play button", "--play-bg", |t| t.play_bg, WHITE),
-    ("Play icon", "--play-color", |t| t.play_color, INK),
+    ("Accent", "--accent", |t| t.accent, Color::hex(0x1ed760)),
+    ("Text", "--text", |t| t.text, Color::hex(0xffffff)),
+    ("Muted text", "--muted", |t| t.muted, Color::hex(0xb3b3b3)),
+    ("Icons", "--icon-color", |t| t.icon_color, Color::hex(0xb3b3b3)),
+    ("Background", "--bg-top", |t| t.bg_top, Color::BLACK),
+    ("Background at the bottom", "--bg-bottom", |t| t.bg_bottom, Color::BLACK),
+    ("Panels and cards", "--surface-bg", |t| t.surface_bg, Color::hex(0x282828)),
+    ("Buttons", "--button-bg", |t| t.button_bg, Color::hex(0x2a2a2a)),
+    ("Button text", "--button-color", |t| t.button_color, Color::hex(0xffffff)),
+    ("Active buttons", "--button-active-bg", |t| t.button_active_bg, Color::hex(0xffffff)),
+    ("Active button text", "--button-active-color", |t| t.button_active_color, Color::BLACK),
+    ("Play button", "--play-bg", |t| t.play_bg, Color::hex(0x1ed760)),
+    ("Play icon", "--play-color", |t| t.play_color, Color::BLACK),
 ];
 
 /// The style sheet with spaces where its comments are, so that every place in it stays the same.
@@ -129,10 +129,6 @@ impl Desk {
         let (mut change, mut done) = (None, false);
         for (n, name) in SIZES.into_iter().enumerate() {
             let (var, _, least, most) = css::SIZES[n];
-            // The panels, the sidebar and the lines of Music have sizes that belong together.
-            if skin == Skin::Apple && !matches!(var, "--button-radius" | "--cover-radius" | "--cover-size" | "--cover-space") {
-                continue;
-            }
             let usual = usual[n].unwrap_or(least);
             let now = own[n].unwrap_or(usual);
             let Some(b) = self.setting(ui, tr(name)) else { continue };
@@ -170,7 +166,7 @@ impl Desk {
 
         ui.space(10.);
         section_title(ui, tr("Colors|theme"));
-        let shown = css::resolve(self.themes.colors(theme));
+        let shown = css::resolve_in(self.themes.colors(theme));
         for (label, var, field, usual) in COLORS {
             let own = field(&theme.colors);
             let mut value = own.map(|c| c.to_hex() & 0xffffff);

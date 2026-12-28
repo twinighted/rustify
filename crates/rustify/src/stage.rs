@@ -109,10 +109,6 @@ impl Desk {
                 self.v.expanded = false;
                 self.v.fullscreen = false
             }
-            // The bar that has it otherwise is gone by now.
-            if t > 0.5 && !css::spotify() && !self.v.fullscreen {
-                self.dj_button(ui, sub(a, a.width() - 40., 0., 40., 40.))
-            }
             let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
             if !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
                 self.v.expanded = false;
@@ -303,8 +299,7 @@ impl Desk {
                 ui.space(24.);
                 self.people(ui, &song)
             }
-            // The queue of the Apple Music version tells that.
-            if let Some(item) = self.audio.upcoming.first().filter(|_| !css::apple()).cloned() {
+            if let Some(item) = self.audio.upcoming.first().cloned() {
                 ui.space(24.);
                 section_title(ui, tr("Next"));
                 ui.space(4.);
@@ -368,7 +363,7 @@ impl Desk {
     }
     pub fn people(&mut self, ui: &mut Ui, song: &Track) {
         let a = row(ui, 32.);
-        text(ui, a, tr("Credits"), if css::spotify() { 16. } else { section_size() }, Weight::Bold, WHITE);
+        text(ui, a, tr("Credits"), 16., Weight::Bold, WHITE);
         for (n, a) in song.artists.iter().enumerate() {
             let b = row(ui, 44.);
             let name = sub(b, 0., 4., b.width(), 20.);

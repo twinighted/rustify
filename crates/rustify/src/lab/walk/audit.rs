@@ -245,23 +245,19 @@ fn crop(w: &Walk, name: &str, at: Rect) {
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU, and half an hour"]
 async fn audit_of_all_languages() {
     let mut a = Audit::new();
-    for (skin, name) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify"), (Skin::Apple, "apple")] {
-        for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
-            if !a.wants(name) && a.only.as_ref().is_some_and(|o| o.iter().any(|s| ["glass", "spotify", "apple"].contains(&s.as_str()))) || a.only.as_ref().is_some_and(|o| o.iter().any(|s| ["small", "normal"].contains(&s.as_str())) && !a.wants(tag)) {
-                continue;
-            }
-            a.tag = format!("{name}-{tag}");
-            audit(&mut a, skin, size).await;
+    for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
+        if a.only.as_ref().is_some_and(|o| o.iter().any(|s| s == "spotify")) && !a.wants("spotify") || a.only.as_ref().is_some_and(|o| o.iter().any(|s| ["small", "normal"].contains(&s.as_str())) && !a.wants(tag)) {
+            continue;
         }
+        a.tag = format!("spotify-{tag}");
+        audit(&mut a, size).await;
     }
     i18n::set(i18n::Language::English);
-    css::set_skin(Skin::Glass);
     println!("{} findings in {} places", a.found.len(), a.places);
 }
 
-async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
+async fn audit(a: &mut Audit, size: (u32, u32)) {
     let mut w = Walk::playing(size).await;
-    w.app.0.set_skin(&mut w.host.ctx, skin);
     w.wait().await;
     let part = |a: &Audit, s: &str| a.only.as_ref().is_none_or(|o| !o.iter().any(|s| ["pages", "settings", "panes", "menus", "player"].contains(&s.as_str())) || o.iter().any(|p| p == s));
     if part(a, "pages") {
@@ -288,13 +284,9 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             ("files", Route::Files, 1),
             ("error", Route::item(BAD_OFFLINE), 1),
             ("empty", Route::item(BAD_EMPTY), 1),
-            ("records", Route::Records("spotify:artist:juno".into()), 1),
             ("themes", Route::Themes, 2),
             ("theme", Route::Theme("nord".into()), 2),
         ] {
-            if matches!(route, Route::Records(_)) && skin != Skin::Apple {
-                continue;
-            }
             w.go(route).await;
             screens_of(a, &mut w, name, screens).await;
         }
@@ -489,7 +481,7 @@ fn audit_of_the_fonts() {
     let out = PathBuf::from(std::env::var("LAB_OUT").unwrap_or("target/ui-lab/shots".into()));
     let mut ctx = Context::new();
     load_fonts(&mut ctx);
-    fonts(&mut ctx, Skin::Glass);
+    fonts(&mut ctx, Skin::Spotify);
     let mut text = String::new();
     for language in i18n::Language::ALL {
         ctx.text.set_locale(language.glyphs());
@@ -609,10 +601,9 @@ async fn audit_of_small_windows() {
         }
     };
     let words: Vec<_> = i18n::Language::ALL.into_iter().map(|l| (l, Words::of(l))).collect();
-    for (skin, name) in Skin::ALL {
+    for (_, name) in Skin::ALL {
         for (size, open, tag) in [((320, 420), false, "cover"), ((420, 150), false, "line"), ((380, 620), true, "lyrics")] {
             let mut w = Walk::playing(size).await;
-            w.app.0.set_skin(&mut w.host.ctx, skin);
             w.wait().await;
             let (glow, mut usual) = (w.app.1, HashSet::new());
             for (language, words) in &words {
@@ -627,24 +618,6 @@ async fn audit_of_small_windows() {
         }
     }
     let out = PathBuf::from(std::env::var("LAB_OUT").unwrap_or("target/ui-lab/shots".into()));
-    for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
-        let (mut host, mut usual) = (Headless::new(size.0, size.1, 1.).expect("a GPU"), HashSet::new());
-        host.ctx.theme.dark = true;
-        load_fonts(&mut host.ctx);
-        fonts(&mut host.ctx, Skin::Glass);
-        host.ctx.set_accessibility(true);
-        for (language, words) in &words {
-            i18n::set(*language);
-            host.settle(&mut Choice(None), 0.6);
-            note(&format!("choice {tag}"), *language, faults(&host.ctx, words, &[]), &mut usual);
-            if matches!(language, i18n::Language::Russian | i18n::Language::German) {
-                let image = image::RgbaImage::from_raw(size.0, size.1, host.pixels()).expect("a full frame");
-                image.save(out.join(format!("au-choice-{tag}-{language:?}.png"))).expect("a writable folder");
-            }
-        }
-        i18n::set(i18n::Language::English);
-    }
-    css::set_skin(Skin::Glass);
     let mut text = String::new();
     for ((kind, key), (seen, languages)) in &found {
         let _ = writeln!(text, "{kind}  [{key}]  {seen:?}\n    {}", languages.iter().cloned().collect::<Vec<_>>().join(", "));

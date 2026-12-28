@@ -2,11 +2,11 @@
 
 | | What it is | Who gets it |
 | --- | --- | --- |
-| **A theme** | A whole look, like Spotify, Liquid Glass and Apple Music. Written in Rust, a part of the app | Everyone, with the next version of Rustify |
+| **A theme** | A whole look, like Spotify. Written in Rust, a part of the app | Everyone, with the next version of Rustify |
 | **A color theme** | One CSS file in this folder that only names colors. Goes with every theme | Everyone, in the gallery of the app |
 | **A change for yourself** | The settings of the theme in use, and Custom CSS over every theme | Only you |
 
-CSS does not make a theme. A file that gives Liquid Glass other corners and colors stays with you, and a pull
+CSS does not make a theme. A file that gives Spotify other corners and colors stays with you, and a pull
 request with one is not merged. Its colors alone can become a color theme.
 
 ## Suggest a theme
@@ -16,8 +16,7 @@ and [AGENTS.md](AGENTS.md#part-one-a-theme) says where it goes and what it has t
 [settings of its own](AGENTS.md#settings-of-its-own). It is a lot of work, so show the idea in an
 [issue](https://github.com/Davidonchik/rustify/issues) first.
 
-[`spotify.css`](spotify.css), [`liquid-glass.css`](liquid-glass.css) and [`apple-music.css`](apple-music.css)
-are not the themes themselves. They say who made them and what their sizes are.
+[`spotify.css`](spotify.css) is not the theme itself. It says who made it and what its sizes are.
 
 ## Suggest a color theme
 
@@ -45,7 +44,7 @@ To change yours later, raise its `@version` in the same way. People who have it 
 
 ## Only for yourself
 
-- **Settings of the theme in use** are under **Themes > Appearance**: the glass, corners, sizes and whatever else
+- **Settings of the theme in use** are under **Themes > Appearance**: corners, sizes and whatever else
   the theme offers. Every theme keeps its own.
 - **A color theme** of your own does not have to be suggested to anybody.
 - **Custom CSS** lies over every theme. A color or two that should always be so belong there, and

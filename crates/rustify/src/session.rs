@@ -253,7 +253,7 @@ fn usual_sort(liked: bool) -> PlaylistSortSetting {
 }
 impl Desk {
     pub fn playlist_sort_for(&self, uri: &str, liked: bool) -> PlaylistSortSetting {
-        if css::spotify() && self.mixes(uri) {
+        if self.mixes(uri) {
             return PlaylistSortSetting::new(PlaylistSort::Custom);
         }
         self.extra.playlist_sort.get(uri).copied().unwrap_or_else(|| usual_sort(liked))
@@ -270,10 +270,8 @@ impl Desk {
         self.save()
     }
     /// The order of the songs of a record, where the listener picked one.
-    pub fn album_order(&self, a: &AlbumPage) -> Option<Vec<usize>> {
-        let sort = Some(self.playlist_sort_for(&a.uri, false))
-            .filter(|s| css::apple() && !self.mixes(&a.uri) && s.key != PlaylistSort::Custom)?;
-        Some(playlist_sort_order(&a.tracks, sort))
+    pub fn album_order(&self, _a: &AlbumPage) -> Option<Vec<usize>> {
+        None
     }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {
         self.extra.show_sort.get(uri).copied().unwrap_or_default()
@@ -329,9 +327,6 @@ impl Desk {
                 ..Default::default()
             },
         };
-        if user_data::OWN_NAME.is_some() {
-            extra.skin.get_or_insert(Skin::Apple);
-        }
         let language_first = extra.language.is_none();
         if language_first {
             extra.language = Some(crate::i18n::Language::detect());
@@ -359,7 +354,6 @@ impl Desk {
             extra.last_volume = extra.last_volume.map(moved)
         }
         css::set_colors(extra.colors);
-        css::set_backdrop(extra.theme_choice("background") == "From the theme", false);
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();
@@ -465,10 +459,7 @@ impl Desk {
             updater: Default::default(),
             news: if user_data::OWN_NAME.is_none() { updater::News::startup() } else { None },
             v: View::default(),
-            #[cfg(not(feature = "lab"))]
             look: Look::of(skin),
-            #[cfg(feature = "lab")]
-            look: if skin == Skin::Glass { lab::look() } else { Look::of(skin) },
             #[cfg(feature = "lab")]
             lab: Default::default(),
         };
@@ -504,9 +495,6 @@ impl Desk {
                 d.ensure(&r);
                 d.v.restore = Some(r)
             }
-        }
-        if d.extra.skin == Some(Skin::Apple) {
-            d.v.pane = d.extra.side_open.unwrap_or_default()
         }
         d.v.history_loading = true;
         d.v.transition = Transition::Reveal;
@@ -674,11 +662,6 @@ impl Desk {
             self.reload(Route::Profile);
             return;
         }
-        if apple::Place::of(&r).is_some() {
-            // Made of what is here already, so Spotify is not asked for it.
-            self.pages.insert(r, Arc::new(Page::Cards(CardPage::default())));
-            return;
-        }
         self.serial += 1;
         self.errors.remove(&r);
         self.loading.insert(r.clone(), self.serial);
@@ -718,40 +701,29 @@ impl Desk {
             self.uncover(&r)
         }
     }
-    /// Closes the lyrics where they lie over the page that opens. In the Apple Music version the settings
-    /// have their switches at the edge that the sheet takes, so they close whatever lies there.
-    fn uncover(&mut self, r: &Route) {
-        let settings = css::apple() && *r == Route::Settings;
-        if self.v.pane == Pane::Lyrics && css::spotify() || settings {
+    /// Closes the lyrics where they lie over the page that opens.
+    fn uncover(&mut self, _r: &Route) {
+        if self.v.pane == Pane::Lyrics {
             self.v.pane = Pane::None;
-            // Not sliding away over the settings.
-            self.v.pane_at_once = settings
+            self.v.pane_at_once = false
         }
     }
     pub fn switch(&mut self, r: Route) {
         // The page that is left lies under the lyrics or the big player. It does not show up again
         // only to go.
-        let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
+        let covered = self.v.expanded || self.v.pane == Pane::Lyrics;
         self.v.menu = None;
         self.v.cover_view = None;
         self.v.selecting = false;
         self.v.selected_tracks.clear();
         self.v.selection_uri.clear();
         self.v.selection_anchor = None;
-        self.v.apple.line = None;
-        self.v.apple.mark = None;
         (self.v.list_look, self.v.list_old) = (None, None);
-        if r.uri() == LIKED || apple::Place::of(&r) == Some(apple::Place::Songs) {
+        if r.uri() == LIKED {
             // All songs again, and the page that is left keeps its own until it is gone.
             (self.v.moods.on, self.v.moods.asked) = (None, None)
         }
         self.v.people.retain(|_, p| p.known);
-        if r == Route::Files {
-            // It begins with the downloads on each visit of the Music version.
-            if css::apple() {
-                self.v.files_tab = 1
-            }
-        }
         self.v.search_history_open = false;
         self.v.suggest_open = false;
         self.v.editing = false;
@@ -783,13 +755,6 @@ impl Desk {
                 _ => false,
             })
             .unwrap_or(Transition::Reveal);
-        // Music does not slide its pages or fly covers; pages hold and cross-dissolve.
-        let transition = match transition {
-            Transition::Slide(_) | Transition::SlideX(_) | Transition::Morph if css::apple() => {
-                Transition::Reveal
-            }
-            t => t,
-        };
         if !(matches!(transition, Transition::None)
             && matches!((&old_route, &r), (Route::Home(_), Route::Home(_))))
         {
@@ -810,18 +775,6 @@ impl Desk {
         {
             self.v.prev_route = Some(old_route.clone());
             self.v.prev_page = old_page;
-        } else if css::apple() && !covered && matches!(transition, Transition::Reveal) {
-            // The page that is left stays until the next one is there. One that never came does not
-            // take the place of what is still seen.
-            if old_page.is_some()
-                || old_route == Route::Settings
-                || apple::Place::of(&old_route).is_some()
-                || self.v.prev_route.is_none()
-            {
-                self.v.apple.held = 1.;
-                self.v.prev_route = Some(old_route.clone());
-                self.v.prev_page = old_page;
-            }
         } else {
             self.v.prev_route = None;
             self.v.prev_page = None;
@@ -887,9 +840,6 @@ impl Desk {
         self.go(r);
     }
     fn reverse_morph_for(&self, target: &Route, old: &Route) -> Option<CoverMorph> {
-        if css::apple() {
-            return None;
-        }
         let b = self
             .v
             .morph_back
@@ -915,9 +865,6 @@ impl Desk {
         })
     }
     fn forward_morph_for(&self, target: &Route, old: &Route) -> Option<CoverMorph> {
-        if css::apple() {
-            return None;
-        }
         let b = self
             .v
             .morph_back
@@ -946,9 +893,6 @@ impl Desk {
             return;
         };
         self.v.forward.push(self.route.clone());
-        if self.step_artist(&r, false) {
-            return;
-        }
         let old = self.v.side_index;
         let target = sidebar_index(&r);
         if let Some(index) = target {
@@ -982,9 +926,6 @@ impl Desk {
             return;
         };
         self.v.past.push(self.route.clone());
-        if self.step_artist(&r, true) {
-            return;
-        }
         let old = self.v.side_index;
         let target = sidebar_index(&r);
         if let Some(index) = target {
@@ -1271,7 +1212,7 @@ impl Desk {
     pub fn set_shuffle_active(&mut self, on: bool) {
         if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.set_shuffle(&id, on);
-        } else if on && css::spotify() && self.mixes(&self.audio.context_uri) {
+        } else if on && self.mixes(&self.audio.context_uri) {
             self.mixer.confirm = Some(mixer::MixAction::Shuffle);
         } else {
             self.player.set_shuffle(on);
@@ -2139,7 +2080,6 @@ impl Desk {
                                                 || self.v.forward.contains(k)))
                                         || Some(k) == self.v.restore.as_ref()
                                         || Some(k) == self.v.pending_play.as_ref()
-                                        || self.v.apple.wants.contains(k)
                                 });
                             }
                             if self.v.edit_when_ready.as_deref() == Some(r.uri()) && self.route == r
@@ -2621,17 +2561,12 @@ impl Desk {
         if let Some(m) = &mut self.media {
             self.v.media_error = m.sync(&self.audio).is_err()
         }
-        // macOS shows a still picture of the window while it goes to the whole screen or back. The player has
-        // to be in that picture, and this runs before the frame is shown, so one more has to follow.
-        let waits = css::apple() && self.v.player_rests < 2;
-        if !waits {
-            let (to, has) = self.v.screen.step(self.v.fullscreen, w.fullscreen().is_some());
-            self.v.fullscreen = has;
-            if let Some(whole) = to {
-                #[cfg(not(target_os = "macos"))]
-                chrome::native_frame(w, !whole);
-                w.set_fullscreen(whole.then_some(Fullscreen::Borderless(None)))
-            }
+        let (to, has) = self.v.screen.step(self.v.fullscreen, w.fullscreen().is_some());
+        self.v.fullscreen = has;
+        if let Some(whole) = to {
+            #[cfg(not(target_os = "macos"))]
+            chrome::native_frame(w, !whole);
+            w.set_fullscreen(whole.then_some(Fullscreen::Borderless(None)))
         }
         self.v.whole_screen = w.fullscreen().is_some()
     }

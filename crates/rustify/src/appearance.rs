@@ -42,12 +42,8 @@ impl Setting {
 }
 /// What a theme lets people change, in the order it is shown in. Corners and sizes come below that by
 /// themselves.
-pub fn settings_of(skin: Skin) -> &'static [Setting] {
-    match skin {
-        Skin::Glass => glass::SETTINGS,
-        Skin::Spotify => spotify::SETTINGS,
-        Skin::Apple => apple::SETTINGS,
-    }
+pub fn settings_of(_skin: Skin) -> &'static [Setting] {
+    spotify::SETTINGS
 }
 
 impl Extras {
@@ -82,23 +78,15 @@ impl Extras {
             None => all.remove(key),
         };
     }
-    /// What was changed about the glass of the theme in use.
-    pub fn glass(&self) -> glass::GlassStyle {
-        self.glasses.get(self.worn()).copied().unwrap_or_default()
-    }
-    pub fn glass_mut(&mut self) -> &mut glass::GlassStyle {
-        self.glasses.entry(self.worn().into()).or_default()
-    }
     /// Whether anything about the theme in use is not as it comes.
     fn theme_changed(&self) -> bool {
         let id = self.worn();
-        self.theme_settings.get(id).is_some_and(|all| !all.is_empty()) || self.shapes.get(id).is_some_and(|all| !all.is_empty()) || self.glass() != Default::default()
+        self.theme_settings.get(id).is_some_and(|all| !all.is_empty()) || self.shapes.get(id).is_some_and(|all| !all.is_empty())
     }
     fn reset_theme(&mut self) {
         let id = self.worn();
         self.theme_settings.remove(id);
         self.shapes.remove(id);
-        self.glasses.remove(id);
     }
 }
 
@@ -261,7 +249,7 @@ impl Desk {
             self.pace = Default::default();
             self.save()
         }
-        self.say(ui, tr("Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass."));
+        self.say(ui, tr("Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the smallest details."));
         if self.setting_switch(ui, tr("Energy saver, 30 fps"), self.extra.eco) {
             self.extra.eco ^= true;
             self.save()
@@ -303,26 +291,17 @@ mod tests {
     }
     #[test]
     fn themes_keep_their_settings_apart() {
-        let mut e = Extras { skin: Some(Skin::Glass), ..Default::default() };
-        assert!(e.theme_switch("blurred-artwork") && e.theme_choice("background") == "From the music");
-        e.set_theme_setting("blurred-artwork", Some(false.into()));
-        e.set_theme_setting("background", Some("From the theme".into()));
-        e.glass_mut().blur = Some(10);
-        e.skin = Some(Skin::Spotify);
-        assert_eq!((e.theme_number("cover-color"), e.theme_choice("background"), e.glass()), (100., "", Default::default()));
+        let mut e = Extras { skin: Some(Skin::Spotify), ..Default::default() };
+        assert_eq!(e.theme_number("cover-color"), 100.);
         e.set_theme_setting("cover-color", Some(40f32.into()));
         let mut e: Extras = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
         assert_eq!(e.theme_number("cover-color"), 40.);
         e.set_theme_setting("cover-color", None);
         assert_eq!(e.theme_number("cover-color"), 100.);
-        e.skin = Some(Skin::Glass);
-        assert!(!e.theme_switch("blurred-artwork") && e.theme_choice("background") == "From the theme" && e.glass().blur == Some(10));
-        assert!(e.theme_changed());
-        e.reset_theme();
-        assert!(!e.theme_changed() && e.theme_switch("blurred-artwork") && e.theme_choice("background") == "From the music" && e.glass().blur.is_none());
+        assert!(!e.theme_changed());
         // Another version may have kept something else under these names.
-        let odd = r#"{ "skin": "Glass", "theme_settings": { "liquid-glass": { "blurred-artwork": "no", "background": [7] }, "of-tomorrow": { "a": null } } }"#;
+        let odd = r#"{ "skin": "Glass", "theme_settings": { "spotify": { "cover-color": [7] }, "of-tomorrow": { "a": null } } }"#;
         let e: Extras = serde_json::from_str(odd).unwrap();
-        assert!(e.theme_switch("blurred-artwork") && e.theme_choice("background") == "From the music");
+        assert_eq!((e.skin, e.theme_number("cover-color")), (Some(Skin::Spotify), 100.));
     }
 }

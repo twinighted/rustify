@@ -1,5 +1,4 @@
-//! The panel the DJ button opens: glass that flows out of the button, or a plain card in the
-//! Spotify version.
+//! The panel the DJ button opens: a plain card in the Spotify design.
 
 use super::thread::{Paint, LINE};
 use super::*;
@@ -18,23 +17,6 @@ const TAIL: f32 = 12. + IDEAS + 12. + FIELD + PAD;
 const HELLO: f32 = 148.;
 /// Size of the DJ mark in the greeting and at the top.
 const MARK: (f32, f32) = (76., 30.);
-
-/// The glass on its way from the button `home` to the panel `target`. It reaches out to its far
-/// edge first and lets go of the button last.
-fn liquid_panel(home: Rect, target: Rect, above: bool, t: f32) -> (Rect, f32) {
-    let spread = smoothstep(0.10, 0.96, t);
-    let reach = smoothstep(0., 0.94, t);
-    let lift = smoothstep(0.28, 1., t);
-    let release = smoothstep(0.78, 1., t);
-    let mut body = home.lerp(&target, spread);
-    body.min.y = lerp(home.top(), target.top(), if above { reach } else { lift });
-    body.max.y = lerp(home.bottom(), target.bottom(), if above { lift } else { reach });
-    let diameter = home.width().min(home.height());
-    let cap = body.width().min(body.height()) * 0.5;
-    let inset = (home.center().x - body.left()).min(body.right() - home.center().x);
-    let radius = lerp(inset.max(diameter * 0.5).min(42.), 30., release).min(cap);
-    (body, radius)
-}
 
 /// The ideas with their widths, and where each is when all of them are shown.
 struct Ideas {
@@ -180,16 +162,10 @@ impl Desk {
             ctx.set(split, Spring::new(self.dj.open as u8 as f32));
             self.dj.open as u8 as f32
         } else {
-            // A card only has to fade in, and glass has a way to go.
-            let tuning = match (css::spotify(), self.dj.open) {
-                (true, true) => Tuning::new(0.3, 1.),
-                (true, false) => Tuning::new(0.22, 1.),
-                (false, true) => Tuning::new(0.52, 0.86),
-                (false, false) => Tuning::new(0.4, 0.95),
-            };
+            let tuning = if self.dj.open { Tuning::new(0.3, 1.) } else { Tuning::new(0.22, 1.) };
             ctx.animate_bool(split, self.dj.open, tuning).clamp(0., 1.)
         };
-        let (screen, flat) = (ctx.screen, css::spotify());
+        let screen = ctx.screen;
         let layer = ctx.layer(id, Order::Popover);
         let margin = 14.;
         let bar = self.v.floating[0];
@@ -201,7 +177,7 @@ impl Desk {
         };
         // From the player it opens above all of it, so that no other button is covered.
         let gap = if bar.contains(home.center()) { home.top() - bar.top() + 8. } else { 10. };
-        let w = if flat { 392f32 } else { 412. }.min((screen.width() - 2. * margin).max(1.));
+        let w = 392f32.min((screen.width() - 2. * margin).max(1.));
         let empty = self.dj.thread.is_empty();
         let refill = self.dj.job.as_ref().is_some_and(|job| job.append);
         let laid = self.dj.thread.lay_out(&mut Ui::new(ctx, layer, id, screen), w - 2. * PAD, refill);
@@ -242,44 +218,25 @@ impl Desk {
         let whole = move |v: f32| (v * ppp).round() / ppp;
         let y = whole(y.clamp(margin, (screen.bottom() - margin - h).max(margin)));
         let mut target = rect(whole(x), y, w, whole(h));
-        let (a, radius) = if flat {
-            target = target.translate(vec2(0., whole(if above { 10. } else { -10. } * (1. - t))));
-            (target, 12.)
-        } else {
-            liquid_panel(home, target, above, t)
-        };
+        target = target.translate(vec2(0., whole(if above { 10. } else { -10. } * (1. - t))));
+        let (a, radius) = (target, 12.);
         if self.dj.open {
             self.dj.bounds = a
         }
-        let mut glass = (!flat).then(|| {
-            // Denser than other glass: covers lie behind small words here.
-            let dense = Material { dark_range: (0.05, 0.19), ..ctx.theme.thick.over_text() };
-            let mut glass = Glass::new(a, radius, dense);
-            ctx.prepare_glass(id, &mut glass, false);
-            glass.presence = smoothstep(0., 0.2, t);
-            glass
-        });
         let mut ui = Ui::new(ctx, layer, id, target);
         ui.surface = Surface::Glass { dark: 1. };
-        if let Some(glass) = glass.take() {
-            ui.painter().glass(&glass)
-        } else {
-            ui.opacity = t;
-            let mut p = ui.painter();
-            p.shadow(a.translate(vec2(0., 8.)), radius, 22., Color::black(0.55));
-            p.fill(a, radius, Color::hex(0x1f1f1f))
-        }
+        ui.opacity = t;
+        let mut p = ui.painter();
+        p.shadow(a.translate(vec2(0., 8.)), radius, 22., Color::black(0.55));
+        p.fill(a, radius, Color::hex(0x1f1f1f));
+        drop(p);
         // Behind the panel nothing is hovered or scrolled. The button stays free in between.
         ui.interact(id.with("block"), a.intersect(target), Sense::Hover);
-        let edge = if flat { 0. } else { (1. - smoothstep(0.65, 1., t)) * (a.width().min(a.height()) * 0.14).min(36.) };
-        let soft = rust_glass::paint::Feather { left: edge, top: edge, right: edge, bottom: edge };
+        let soft = rust_glass::paint::Feather::default();
         ui.mask = ui.painter().add_mask(a, radius, false, soft);
         ui.clip = a;
-        if !flat {
-            ui.opacity = smoothstep(0.3, 0.86, t)
-        }
         let sky = sub(target, 0., 0., w, 190f32.min(h));
-        let (from, k) = if flat { (Color::hex(0x14508f), 0.62) } else { (Color::hex(0x1c74ff), 0.24) };
+        let (from, k) = (Color::hex(0x14508f), 0.62);
         ui.painter().gradient(sky, 0., from.fade(k), from.fade(0.), vec2(0., 1.));
         ui.enabled = self.dj.open;
 
@@ -302,19 +259,7 @@ impl Desk {
         self.dj.thread.draw(&mut ui, view, &laid, talk, corner);
         // The mark of the greeting goes to the top when the talk begins, and comes back after it.
         let (big, small) = (vec2(view.center().x, view.top() + 44.), vec2(target.left() + PAD + 15., target.top() + HEAD * 0.5));
-        let (mut at, mut size) = (small.lerp(big, hello), lerp(MARK.1, MARK.0.min(view.height() * 0.55), hello));
-        if !flat {
-            // It comes out of the button together with the glass, and goes back into it.
-            let k = smoothstep(0.02, 0.92, t);
-            at = vec2(lerp(home.center().x, at.x, k), lerp(home.center().y, at.y, smoothstep(0., 0.86, t)));
-            size = lerp(home.width() - 2., size, k);
-            // While the glass is smaller than the panel, the mark stays within it.
-            let inside = |v: f32, from: f32, to: f32| v.clamp((from + size * 0.5 + 3.).min((from + to) * 0.5), (to - size * 0.5 - 3.).max((from + to) * 0.5));
-            at = vec2(inside(at.x, a.left(), a.right()), inside(at.y, a.top(), a.bottom()));
-            // In the narrow neck there is no corner to sit in.
-            at.x = lerp(a.center().x, at.x, smoothstep(70., 210., a.width()));
-            ui.opacity = 1.
-        }
+        let (at, size) = (small.lerp(big, hello), lerp(MARK.1, MARK.0.min(view.height() * 0.55), hello));
         mark::logo(&mut ui, at, size, time, level);
         if !self.dj.open {
             // What fades out takes no presses any more.
@@ -332,7 +277,7 @@ impl Desk {
         }
         let label = tr("Auto-skip voice");
         let scale = 0.82;
-        let (wide, tall) = if css::spotify() { (42. * scale, 24. * scale + 4.) } else { (60. * scale, 27. * scale + 4.) };
+        let (wide, tall) = (42. * scale, 24. * scale + 4.);
         let switch = sub(a, a.width() - 46. - wide, (a.height() - tall) * 0.5, wide, tall);
         let room = switch.left() - 10. - (a.left() + 40. + name + 14.);
         let words = ui.ctx.measure(label, 13.5, Weight::Medium).x.ceil().min(room) + 1.;
@@ -343,7 +288,7 @@ impl Desk {
         if r.clicked() {
             self.extra.skip_dj_speech = !self.extra.skip_dj_speech
         }
-        let tint = if css::spotify() { accent_color() } else { Color::GREEN };
+        let tint = accent_color();
         let toggle = ui.in_rect("auto", switch, |ui| ui.add(Toggle::new(&mut self.extra.skip_dj_speech).tint(tint).scale(scale)));
         ui.ctx.access_label(toggle.id, label);
         if r.clicked() || toggle.changed() {
@@ -630,28 +575,6 @@ mod tests {
                 assert!(a.x + widths[n].min(edge) <= edge, "{widths:?} {at:?}");
                 for (m, b) in at.iter().enumerate().skip(n + 1).filter(|(_, b)| b.y == a.y) {
                     assert!(b.x >= a.x + widths[n] + GAP || a.x >= b.x + widths[m] + GAP, "{widths:?} {at:?}")
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_glass_flows_out_of_the_button_on_both_sides() {
-        for size in [18., 30., 54.] {
-            for above in [true, false] {
-                for x in [14., 220., 466. - size] {
-                    let home = rect(x, 450., size, size);
-                    let target = rect(14., if above { 116. } else { home.bottom() + 10. }, 452., 324.);
-                    assert_eq!(liquid_panel(home, target, above, 0.).0, home);
-                    assert_eq!(liquid_panel(home, target, above, 1.), (target, 30.));
-                    for step in 1..100 {
-                        let t = step as f32 / 100.;
-                        let (body, radius) = liquid_panel(home, target, above, t);
-                        assert!(body.width().min(body.height()) >= 2. * radius);
-                        assert!(body.left() >= 14. && body.right() <= 466.);
-                        let gap = if above { home.top() - body.bottom() } else { body.top() - home.bottom() };
-                        assert!(gap < 10.5, "it does not run ahead of its place");
-                    }
                 }
             }
         }

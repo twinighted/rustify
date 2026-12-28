@@ -1,7 +1,4 @@
-use crate::{
-    model::Skin,
-    ui_kit::{ACCENT, FAINT, INK, MUTED, WHITE},
-};
+use crate::ui_kit::{ACCENT, FAINT, INK, MUTED, WHITE};
 use rust_glass::{prelude::*, winit::window::Window};
 use rustify_core::user_data;
 use std::{
@@ -152,16 +149,6 @@ impl CustomTheme {
     pub fn has_custom_bg(&self) -> bool {
         self.bg_top.is_some() || self.bg_bottom.is_some()
     }
-    /// How much of the blurred artwork shows. A background of one's own hides it, unless the style
-    /// says how strong it is.
-    pub fn wallpaper_alpha(&self) -> f32 {
-        let solid = |c: Option<Color>| c.is_none_or(|c| c.a >= 0.99);
-        match self.wallpaper_opacity {
-            Some(op) => op.clamp(0., 1.),
-            None if self.has_custom_bg() && solid(self.bg_top) && solid(self.bg_bottom) => 0.,
-            None => 1.,
-        }
-    }
     /// Colors of the Spotify desktop app.
     fn spotify() -> Self {
         let gray = |hex| Some(Color::hex(hex));
@@ -189,57 +176,13 @@ impl CustomTheme {
             ..Default::default()
         }
     }
-    /// Colors of the Music app of macOS. Pages tint themselves, so greys are white with little
-    /// opacity here and work on any of them.
-    fn apple() -> Self {
-        let clear = Some(Color::TRANSPARENT);
-        let (white, black) = (Some(Color::WHITE), Some(Color::BLACK));
-        Self {
-            bg_top: Some(crate::apple::PAGE),
-            bg_bottom: Some(crate::apple::PAGE),
-            bg_glow: clear,
-            accent: Some(if LIGHT.get() { crate::apple::BLUE_LIGHT } else { crate::apple::BLUE }),
-            text: Some(Color::white(0.96)),
-            muted: Some(Color::white(0.56)),
-            faint: Some(Color::white(0.36)),
-            ink: black,
-            button_bg: Some(Color::white(0.12)),
-            button_hover_bg: Some(Color::white(0.2)),
-            button_border: clear,
-            button_active_bg: white,
-            button_active_color: black,
-            play_bg: white,
-            play_color: black,
-            icon_hover_bg: Some(Color::white(0.12)),
-            surface_bg: Some(Color::white(0.07)),
-            surface_border: clear,
-            ..Default::default()
-        }
-    }
-    fn of(skin: Skin) -> Self {
-        match skin {
-            Skin::Glass => Self::default(),
-            Skin::Spotify => Self::spotify(),
-            Skin::Apple => Self::apple(),
-        }
-    }
-    /// On the way to another theme. What neither of them names stays as the usual glass has it.
+    /// On the way to another theme. What neither of them names stays as the usual colors have it.
     fn toward(self, to: Self, t: f32) -> Self {
-        let usual = Self {
-            bg_top: Some(Color::hex(0x211c38)),
-            bg_bottom: Some(Color::hex(0x090911)),
-            accent: Some(ACCENT),
-            text: Some(WHITE),
-            muted: Some(MUTED),
-            faint: Some(FAINT),
-            ink: Some(INK),
-            ..Default::default()
-        };
+        let usual = Self::spotify();
         let (a, b) = (self.over(usual), to.over(usual));
         macro_rules! blend {
             ($($field:ident)*) => { Self {
                 $($field: match (a.$field, b.$field) { (Some(a), Some(b)) => Some(a.lerp(b, t)), (_, b) => b },)*
-                wallpaper_opacity: Some(self.wallpaper_alpha() * (1. - t) + to.wallpaper_alpha() * t),
                 ..b
             } };
         }
@@ -267,29 +210,19 @@ thread_local! {
     static OWN: Cell<CustomTheme> = Cell::new(CustomTheme::default());
     /// The chosen theme, below that file.
     static THEME: Cell<CustomTheme> = Cell::new(CustomTheme::default());
-    /// Whether the glass version shows the background of the theme, and not the cover of the song.
-    static BACKDROP: Cell<bool> = const { Cell::new(false) };
     /// What was shown when the theme changed, and how much of the way to the new one is done.
     static FADE: Cell<Option<(CustomTheme, f32)>> = const { Cell::new(None) };
     static COLORS: RefCell<ThemeColors> = RefCell::new(ThemeColors::default());
-    static SKIN: Cell<Skin> = const { Cell::new(Skin::Glass) };
-    /// Whether the window is light, which only the Apple Music version can be.
-    static LIGHT: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn active() -> CustomTheme {
     ACTIVE_THEME.with(|cell| *cell.borrow())
 }
 
-/// `own` colors over those of the version that is shown.
-pub fn resolve(own: CustomTheme) -> CustomTheme {
-    resolve_in(own, SKIN.get())
-}
-
-pub fn resolve_in(own: CustomTheme, skin: Skin) -> CustomTheme {
-    let flat = skin == Skin::Spotify;
-    let mut theme = own.over(CustomTheme::of(skin));
-    if let Some(color) = own.surface_bg.filter(|_| flat) {
+/// `own` colors over those of the Spotify design.
+pub fn resolve_in(own: CustomTheme) -> CustomTheme {
+    let mut theme = own.over(CustomTheme::spotify());
+    if let Some(color) = own.surface_bg {
         // The color is that of the panels. Cards on them stay as much apart from it as usual.
         let below = theme.bg_top.unwrap_or(Color::BLACK);
         let panel = below.lerp(Color { a: 1., ..color }, color.a);
@@ -306,29 +239,9 @@ pub fn resolve_in(own: CustomTheme, skin: Skin) -> CustomTheme {
     theme
 }
 
-/// The background of a glass theme that brings none along: its upper and its lower color.
-pub const USUAL_BG: [Color; 2] = [Color::hex(0x4a3a82), Color::hex(0x161430)];
-
-/// `own` colors over the chosen theme, whose background only shows when it is wanted: otherwise the
-/// cover of the song lies over it. A background of the listener's own stays in any case.
-fn over_theme(own: CustomTheme) -> CustomTheme {
-    let theme = THEME.get();
-    let all = own.over(theme);
-    if spotify() || apple() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
-        return all;
-    }
-    if BACKDROP.get() {
-        let glow = all.accent.unwrap_or(crate::ui_kit::ACCENT).fade(0.3);
-        let [top, bottom] = USUAL_BG.map(Some);
-        return all.over(CustomTheme { bg_top: top, bg_bottom: bottom, bg_glow: Some(glow), ..Default::default() });
-    }
-    let cover = theme.has_custom_bg().then_some(1.);
-    own.over(CustomTheme { bg_glow: None, wallpaper_opacity: cover, bg_overlay_opacity: None, ..theme })
-}
-
 fn refresh_active() {
     let palette = COLORS.with(|cell| cell.borrow().to_theme());
-    let theme = resolve(over_theme(palette.over(OWN.get())));
+    let theme = resolve_in(palette.over(OWN.get()).over(THEME.get()));
     let shown = match FADE.get() {
         Some((from, t)) => from.toward(theme, t * t * (3. - 2. * t)),
         None => theme,
@@ -349,14 +262,6 @@ pub fn theme_has_bg() -> bool {
     THEME.get().has_custom_bg()
 }
 
-/// Chooses between the background of the theme and the cover of the song.
-pub fn set_backdrop(of_theme: bool, fade: bool) {
-    if BACKDROP.replace(of_theme) != of_theme {
-        FADE.set(fade.then(|| (active(), 0.)));
-        refresh_active()
-    }
-}
-
 /// Moves on from the theme before.
 pub fn tick(ctx: &mut Context) {
     let Some((from, t)) = FADE.get() else { return };
@@ -369,7 +274,7 @@ pub fn tick(ctx: &mut Context) {
 /// The active skin and custom CSS without the element-color overrides, for
 /// showing the fallback color in the color settings.
 pub fn base_active() -> CustomTheme {
-    resolve(over_theme(OWN.get()))
+    resolve_in(OWN.get().over(THEME.get()))
 }
 
 pub fn set_active(theme: CustomTheme) {
@@ -382,43 +287,13 @@ pub fn set_colors(colors: ThemeColors) {
     refresh_active();
 }
 
-/// Whether the Spotify version of the interface is drawn.
-pub fn spotify() -> bool {
-    SKIN.get() == Skin::Spotify
-}
-
-/// Whether the Apple Music version of the interface is drawn.
-pub fn apple() -> bool {
-    SKIN.get() == Skin::Apple
-}
-
-pub fn set_skin(skin: Skin) {
-    if SKIN.replace(skin) != skin {
-        refresh_active()
-    }
-}
-
-pub fn set_light(on: bool) {
-    if LIGHT.replace(on) != on {
-        refresh_active()
-    }
-}
-
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
     ctx.theme.control_corner = t.button_radius.map_or(Corner::Capsule, Corner::Radius);
-    if let Some(tint) = t.glass_tint.or(t.glass_opacity) {
-        ctx.theme.glass_tint = tint.clamp(0.0, 1.0);
-    }
-    // Menus and dialogs of the Spotify version go with the panels of a theme.
+    // Menus and dialogs of the Spotify design go with the panels of a theme.
     if t.panel.is_some_and(|c| c != PANEL) && ctx.theme.flat.is_some() {
         ctx.theme.flat = t.surface_bg.map(|c| Color { a: 1., ..c }.lerp(Color::WHITE, 0.03))
-    }
-    if let Some(blur) = t.blur {
-        let thick = blur.max(0.0);
-        ctx.theme.thick.blur = thick;
-        ctx.theme.regular.blur = (thick * 0.75).max(0.0);
     }
 }
 
@@ -431,46 +306,37 @@ const TEMPLATE_CSS: &str = r#"/* Rustify Custom CSS — changes apply immediatel
  * Examples:
  *
  * :root {
- *   --bg-top: #181825;
- *   --bg-bottom: #11111b;
- *   --bg-glow: rgba(137, 180, 250, 0.35);
- *   --wallpaper-opacity: 0.25;
- *   --accent: #cba6f7;
- *   --text-color: #cdd6f4;
- *   --muted-color: #a6adc8;
- *   --glass-opacity: 0.22;
- *   --blur: 32px;
+ *   --bg-top: #121212;
+ *   --bg-bottom: #000000;
+ *   --accent: #1ed760;
+ *   --text-color: #ffffff;
+ *   --muted-color: #b3b3b3;
+ *   --radius: 14px;
+ *   --cover-radius: 10px;
  * }
  *
  * body {
- *   background: linear-gradient(#1e1e2e, #11111b);
+ *   background: linear-gradient(#1c1c1c, #000000);
  * }
  *
  * button {
- *   background-color: rgba(255, 255, 255, 0.12);
+ *   background-color: #2a2a2a;
  *   color: #ffffff;
- *   border-color: rgba(255, 255, 255, 0.18);
  *   opacity: 1.0;
  * }
  *
  * button:hover {
- *   background-color: rgba(203, 166, 247, 0.28);
+ *   background-color: #3a3a3a;
  * }
  *
  * button.primary {
- *   background-color: #cba6f7;
- *   color: #11111b;
+ *   background-color: #1ed760;
+ *   color: #000000;
  * }
  *
  * .surface {
  *   background-color: rgba(255, 255, 255, 0.08);
- *   border-color: rgba(255, 255, 255, 0.12);
  *   opacity: 1.0;
- * }
- *
- * .glass {
- *   opacity: 0.22;
- *   backdrop-filter: blur(28px);
  * }
  */
 "#;
@@ -1890,7 +1756,7 @@ mod tests {
         watcher.set_enabled(true);
         watcher.poll();
         assert!(!path.exists());
-        assert_eq!(active(), CustomTheme::default());
+        assert_eq!(active(), CustomTheme::spotify());
         ensure_template(&path);
         assert!(path.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1914,7 +1780,7 @@ mod tests {
 
         let mut watcher = CssWatcher::new(path.clone());
         assert!(!watcher.poll());
-        assert_eq!(active(), CustomTheme::default());
+        assert_eq!(active(), CustomTheme::spotify());
         watcher.set_enabled(true);
         watcher.poll();
         assert_eq!(active().bg_top, Some(Color::hex(0x101010)));
@@ -1938,7 +1804,7 @@ mod tests {
         assert_eq!(active().button_opacity, Some(0.6));
 
         watcher.set_enabled(false);
-        assert_eq!(active(), CustomTheme::default());
+        assert_eq!(active(), CustomTheme::spotify());
 
         drop(watcher);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1991,32 +1857,18 @@ mod tests {
     }
 
     #[test]
-    fn a_stated_wallpaper_opacity_counts_on_any_background() {
-        let solid = CustomTheme { bg_top: Some(Color::BLACK), bg_bottom: Some(Color::BLACK), ..Default::default() };
-        assert_eq!(solid.wallpaper_alpha(), 0.);
-        assert_eq!(CustomTheme { wallpaper_opacity: Some(0.25), ..solid }.wallpaper_alpha(), 0.25);
-        assert_eq!(CustomTheme { bg_bottom: Some(Color::white(0.5)), ..solid }.wallpaper_alpha(), 1.);
-        assert_eq!(CustomTheme::default().wallpaper_alpha(), 1.);
-    }
-
-    #[test]
-    fn the_color_of_panels_fills_the_panels_of_the_spotify_version() {
+    fn the_color_of_panels_fills_the_panels() {
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let skin = SKIN.get();
         set_active(CustomTheme::default());
-        set_skin(Skin::Spotify);
         assert_eq!((active().panel, active().surface_bg), (Some(PANEL), Some(CARD)));
         set_colors(ThemeColors { panels: Some(0x203040), ..Default::default() });
         assert_eq!(active().panel, Some(Color::hex(0x203040)));
         assert!(active().surface_bg.unwrap().r > Color::hex(0x203040).r, "cards stand out");
         assert_eq!(active().surface_bg, active().surface_bg_bottom);
         assert_eq!(base_active().panel, Some(PANEL));
-        set_skin(Skin::Glass);
-        assert_eq!((active().panel, active().surface_bg), (None, Some(Color::hex(0x203040))));
         set_colors(ThemeColors::default());
-        set_skin(skin);
     }
 
     #[test]
@@ -2024,24 +1876,14 @@ mod tests {
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let skin = SKIN.get();
-        set_skin(Skin::Glass);
         let (red, blue) = (Color::hex(0xff0000), Color::hex(0x0000ff));
         let theme = CustomTheme { accent: Some(blue), text: Some(blue), bg_top: Some(red), ..Default::default() };
         set_active(CustomTheme { accent: Some(red), ..Default::default() });
         set_theme(theme, false);
-        assert_eq!((active().accent, active().text), (Some(red), Some(blue)));
-        // The cover lies over the background of a theme, until that is asked for.
-        assert_eq!((active().bg_top, active().wallpaper_alpha()), (Some(red), 1.));
-        set_active(CustomTheme { accent: Some(red), bg_bottom: Some(blue), ..Default::default() });
-        assert_eq!(active().wallpaper_alpha(), 0., "a background of one's own is seen");
-        set_active(CustomTheme { accent: Some(red), ..Default::default() });
-        set_backdrop(true, false);
-        assert_eq!(active().wallpaper_alpha(), 0.);
+        assert_eq!((active().accent, active().text, active().bg_top), (Some(red), Some(blue), Some(red)));
 
         set_theme(CustomTheme::default(), true);
         assert_eq!(active().text, Some(blue), "nothing jumps");
-        assert_eq!(active().wallpaper_alpha(), 0.);
         let mut ctx = Context::default();
         ctx.dt = 0.1;
         tick(&mut ctx);
@@ -2050,12 +1892,8 @@ mod tests {
         for _ in 0..5 {
             tick(&mut ctx)
         }
-        assert_eq!((active().text, active().bg_top), (None, Some(USUAL_BG[0])));
-        assert_eq!(active().wallpaper_alpha(), 0., "a theme without a background is not the music either");
-        set_backdrop(false, false);
-        assert_eq!((active().bg_top, active().wallpaper_alpha()), (None, 1.));
+        assert_eq!((active().text, active().bg_top), (Some(Color::WHITE), Some(Color::hex(0))));
         set_active(CustomTheme::default());
-        set_skin(skin);
     }
 
     #[test]
@@ -2073,8 +1911,6 @@ mod tests {
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let skin = SKIN.get();
-        set_skin(Skin::Glass);
         set_active(CustomTheme::default());
         set_colors(ThemeColors {
             accent: Some(0x112233),
@@ -2085,8 +1921,9 @@ mod tests {
         assert_eq!(active().accent, Some(Color::hex(0x112233)));
         assert_eq!(active().bg_top, Some(Color::hex(0x101010)));
         assert_eq!(active().bg_bottom, Some(Color::hex(0x101010)));
-        assert_eq!(active().button_bg, Some(Color::hex(0x203040)));
-        assert_eq!(active().button_bg_bottom, Some(Color::hex(0x203040)));
+        assert_eq!(active().panel, Some(PANEL));
+        assert_eq!(active().surface_bg, CustomTheme::spotify().surface_bg);
+        assert!(active().button_bg.is_some());
         assert!(active().button_hover_bg.is_some());
 
         set_active(CustomTheme {
@@ -2099,10 +1936,9 @@ mod tests {
 
         set_colors(ThemeColors::default());
         assert_eq!(active().accent, Some(Color::hex(0xabcdef)));
-        assert_eq!(active().button_bg, None);
-        assert_eq!(active().bg_top, None);
+        assert_eq!(active().button_bg, Some(Color::hex(0x2a2a2a)));
+        assert_eq!(active().bg_top, Some(Color::hex(0)));
 
         set_active(CustomTheme::default());
-        set_skin(skin);
     }
 }

@@ -8,7 +8,7 @@
   <description>
     <p>
       Rustify is an independent native Spotify client written in Rust with its own
-      playback engine, catalog, and Liquid Glass interface. It does not require the
+      playback engine, catalog, and Spotify-style interface. It does not require the
       official Spotify client to be installed.
     </p>
     <p>Features:</p>

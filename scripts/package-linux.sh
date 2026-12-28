@@ -80,7 +80,7 @@ Maintainer: Rustify <rustify@localhost>
 Installed-Size: ${SIZE}
 Depends: libc6 (>= ${GLIBC_MIN}), libasound2t64, libssl3t64, libgcc-s1, libzstd1, zlib1g, libxkbcommon0, libx11-6, libwayland-client0, libvulkan1
 Recommends: xdg-utils, zenity | kdialog, mesa-vulkan-drivers
-Description: Independent Spotify client with Liquid Glass UI
+Description: Independent Spotify client with Spotify-style UI
  Rustify is a native Spotify client built in Rust with its own playback engine.
  It supports browsing, search, library, playlists, queue/autoplay, lyrics,
  equalizer with effects, local files and Discord Rich Presence.
@@ -96,7 +96,7 @@ cat > "$WORK/rpmbuild/SPECS/rustify.spec" <<EOF
 Name: rustify
 Version: ${RPM_VERSION}
 Release: ${RPM_RELEASE}
-Summary: Independent Spotify client with Liquid Glass UI
+Summary: Independent Spotify client with Spotify-style UI
 License: MIT AND CC-BY-NC-SA-4.0
 BuildArch: x86_64
 Source0: rustify-${VERSION}.tar.gz
@@ -210,7 +210,7 @@ cat > "$AROOT/.PKGINFO" <<EOF
 pkgname = rustify
 pkgbase = rustify
 pkgver = ${ARCH_VERSION}-1
-pkgdesc = Independent Spotify client with Liquid Glass UI
+pkgdesc = Independent Spotify client with Spotify-style UI
 builddate = ${BUILDDATE}
 packager = Rustify <rustify@localhost>
 size = ${SIZE}

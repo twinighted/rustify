@@ -11,7 +11,7 @@ impl App for Demo {
 
 fn signed_out_app(host: &mut Headless) -> Rustify {
     load_fonts(&mut host.ctx);
-    fonts(&mut host.ctx, Skin::Glass);
+    fonts(&mut host.ctx, Skin::Spotify);
     Rustify {
         #[cfg(windows)]
         start_minimized: false,
@@ -29,7 +29,6 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
         display_at: 0.,
         stored_zoom: 0,
         stored_reduce: false,
-        stored_skin: Some(Skin::Glass),
         mini: mini::MiniWindow::default(),
     }
 }
@@ -441,7 +440,6 @@ fn memory_playback() {
                         600,
                         vec![160; 600 * 600 * 4],
                         0,
-                        vec![160; 80 * 80 * 4],
                     )),
                 );
                 self.1 += 1;

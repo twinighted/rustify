@@ -57,7 +57,7 @@ fn slab(id: &str, a: Rect) -> Panel {
 }
 /// How round the panels are. What is on them comes close to their corners.
 fn corner() -> f32 {
-    css::active().radius.map_or(8., |r| r.min(24.))
+    css::active().radius.map_or(12., |r| r.min(24.))
 }
 
 impl Desk {
@@ -129,10 +129,10 @@ impl Desk {
         }
         if !full_page {
             let search_body = matches!(&self.route, Route::Search(q) if !q.is_empty());
-            let body = if css::spotify() && !search_body {
+            let body = if !search_body {
                 main
             } else {
-                main.shrink2(vec2(if css::spotify() { SIDE + 24. } else { SIDE }, 0.))
+                main.shrink2(vec2(SIDE + 24., 0.))
             };
             match song.as_ref().filter(|_| lyrics_mode) {
                 Some(song) => self.lyrics_page(ctx, main, song, 1. - expand),

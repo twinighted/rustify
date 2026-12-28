@@ -93,7 +93,6 @@ struct Setup {
     existing: bool,
     remove: bool,
     window: Option<Arc<Window>>,
-    glow: Option<ImageId>,
     since: Option<f64>,
     task: Option<mpsc::Receiver<Result<(), String>>>,
     browsing: Option<mpsc::Receiver<Option<String>>>,
@@ -354,11 +353,11 @@ impl App for Setup {
         ctx.theme.body_size = 15.;
         ctx.theme.scroll_bars = false;
         ctx.theme.control_height = 40.;
-        ctx.theme.accent = Color::hex(0x518fff);
+        ctx.theme.accent = Color::hex(0x1ed760);
         load_fonts(ctx);
-        fonts(ctx, Skin::Glass);
+        fonts(ctx, Skin::Spotify);
+        Look::of(Skin::Spotify).apply(ctx);
         ctx.quality = Quality::Reduced;
-        self.glow = Some(glow(ctx));
         if !self.remove {
             self.drives.setup(ctx);
         }
@@ -369,7 +368,8 @@ impl App for Setup {
         if self.task.is_none() && ctx.input.take_key(Key::Escape) {
             ctx.host_commands.push(HostCommand::Close);
         }
-        background(ctx, self.glow.unwrap(), 0x8056fa);
+        let all = ctx.screen;
+        ctx.background().fill(all, 0., Color::BLACK);
         let now = ctx.time;
         let t = if ctx.theme.reduce_motion {
             1.
@@ -395,10 +395,11 @@ impl App for Setup {
 #[ignore = "needs a GPU"]
 fn audit_of_the_setup() {
     use rust_glass::{headless::Headless, input::Event as E};
-    struct Preview(updater::News, ImageId);
+    struct Preview(updater::News);
     impl App for Preview {
         fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
-            background(ctx, self.1, 0x8364ff);
+            let all = ctx.screen;
+            ctx.background().fill(all, 0., Color::BLACK);
             self.0.show(ctx);
         }
     }
@@ -412,7 +413,7 @@ fn audit_of_the_setup() {
             }
             app.setup(&mut host.ctx);
             if name == "updated" {
-                host.settle(&mut Preview(updater::News::default(), app.glow.unwrap()), 1.)
+                host.settle(&mut Preview(updater::News::default()), 1.)
             } else {
                 host.step(&mut app, 0.02, &[E::Focus(true)]);
                 host.settle(&mut app, 0.8)
@@ -502,20 +503,21 @@ fn setup_screens() {
     host.step(&mut app, 0.04, &[E::PointerDown]);
     host.step(&mut app, 0.04, &[E::PointerUp]);
     assert!(!app.desktop);
-    struct Preview(updater::News, ImageId, bool);
+    struct Preview(updater::News, bool);
     impl App for Preview {
         fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
-            background(ctx, self.1, 0x8364ff);
-            self.2 = self.0.show(ctx);
+            let all = ctx.screen;
+            ctx.background().fill(all, 0., Color::BLACK);
+            self.1 = self.0.show(ctx);
         }
     }
-    let mut preview = Preview(updater::News::default(), app.glow.unwrap(), false);
+    let mut preview = Preview(updater::News::default(), false);
     host.settle(&mut preview, 1.);
     save(&host, "updated.png");
-    assert!(!preview.2);
+    assert!(!preview.1);
     host.step(&mut preview, 0.04, &[E::PointerMoved(vec2(300., 406.))]);
     host.step(&mut preview, 0.04, &[E::PointerDown]);
     host.step(&mut preview, 0.04, &[E::PointerUp]);
     host.settle(&mut preview, 0.5);
-    assert!(preview.2);
+    assert!(preview.1);
 }

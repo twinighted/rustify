@@ -1,5 +1,5 @@
 use super::*;
-use artist_modal::{SHEET, SHEET_CORNER, SHEET_PAD, SHEET_PART};
+use artist_modal::SHEET_PAD;
 use rust_glass::context::HostCommand;
 
 #[derive(Clone, Default)]
@@ -11,10 +11,9 @@ pub struct Modal {
     pub closing: Option<f64>,
 }
 
-/// Whether `uri` is one of the artists of the song. Spotify has a page for composers and others too, but
-/// mostly there is nothing on it, so in Music only the names of the artists lead anywhere.
-pub fn performs(t: &Track, uri: &str) -> bool {
-    uri.starts_with("spotify:artist:") && (!css::apple() || t.artists.iter().any(|a| a.uri == uri))
+/// Whether `uri` is the page of an artist.
+pub fn performs(_t: &Track, uri: &str) -> bool {
+    uri.starts_with("spotify:artist:")
 }
 impl Desk {
     pub fn open_credits(&mut self, ctx: &mut Context, track: Track) {
@@ -31,7 +30,7 @@ impl Desk {
     }
 
     pub fn credits_modal(&mut self, ctx: &mut Context) {
-        let Some(mut m) = self.v.credits.take() else {
+        let Some(m) = self.v.credits.take() else {
             return;
         };
         let reduce = self.extra.reduce;
@@ -56,12 +55,7 @@ impl Desk {
         }
         let screen = ctx.screen;
         // As large as the window about an artist there, and as tall as what is in it, once that is known.
-        let (w, h) = if css::apple() {
-            let most = screen.height() * SHEET_PART;
-            (SHEET.min(screen.width() - 32.), ctx.try_get::<f32>(Self::credits_tall(&m)).unwrap_or(260.).min(most))
-        } else {
-            ((screen.width() - 80.).clamp(480., 680.), (screen.height() - 110.).clamp(420., 640.))
-        };
+        let (w, h) = ((screen.width() - 80.).clamp(480., 680.), (screen.height() - 110.).clamp(420., 640.));
         let area = Rect::from_center_size(screen.center(), vec2(w, h));
         let block = ctx.layer(Id::new("credits-scrim"), Order::Modal);
         ctx.interact(
@@ -85,23 +79,6 @@ impl Desk {
         let mut open_uri: Option<String> = None;
         let panel_rect = area.scale_from_center(1. - 0.05 * (1. - t), 1. - 0.05 * (1. - t));
         ctx.clear_focus_list();
-        if css::apple() {
-            Panel::new(("credits-modal", m.opened.to_bits()), panel_rect).presence(t).order(Order::Popup).padding(0.).corner(SHEET_CORNER).show(ctx, |ui| {
-                ui.opacity = t;
-                let full = ui.available();
-                ScrollArea::new().id("credits-list").fade(48., 48.).show(ui, |ui| {
-                    ui.spacing = 0.;
-                    let top = ui.next_pos().y;
-                    ui.space(54.);
-                    (open_uri, retry) = self.credits_text(ui, &m);
-                    ui.space(30.);
-                    let whole = ui.next_pos().y - top;
-                    ui.ctx.set(Self::credits_tall(&m), whole)
-                });
-                close |= apple::glyph(ui, "credits-close", vec2(full.left() + 29., full.top() + 25.), 16., Icon::Close, tr("Close"), 0.9, false).clicked()
-            });
-            return self.credits_done(ctx, m, open_uri, retry, close);
-        }
         Panel::new(("credits-modal", m.opened.to_bits()), panel_rect)
             .presence(t)
             .order(Order::Popup)
@@ -289,9 +266,6 @@ impl Desk {
         }
         self.v.credits = Some(m);
     }
-    fn credits_tall(m: &Modal) -> Id {
-        Id::new(("credits-tall", &m.track.uri))
-    }
     /// The song and who made it, laid out like the facts about an artist. Returns the artist who was
     /// clicked, and whether to ask once more.
     fn credits_text(&mut self, ui: &mut Ui, m: &Modal) -> (Option<String>, bool) {
@@ -381,15 +355,11 @@ fn by_name(people: &[CreditPerson]) -> Vec<(&str, String, Option<&str>)> {
     out
 }
 #[test]
-fn in_music_only_artists_of_the_song_lead_anywhere() {
+fn artists_lead_anywhere() {
     let p = |name: &str, role: &str| CreditPerson { name: name.into(), role: role.into(), uri: Some(format!("spotify:artist:{name}")) };
     let people = [p("a", "Composer"), p("b", "Author"), p("a", "Lyricist")];
     let rows = by_name(&people);
     assert_eq!(rows.iter().map(|r| (r.0, r.1.as_str())).collect::<Vec<_>>(), [("a", "Composer, Lyricist"), ("b", "Author")]);
     let t = Track { artists: vec![ArtistRef { name: "b".into(), uri: "spotify:artist:b".into() }], ..Default::default() };
-    css::set_skin(Skin::Apple);
-    let in_music = (performs(&t, "spotify:artist:b"), performs(&t, "spotify:artist:a"));
-    css::set_skin(Skin::Glass);
-    assert!(performs(&t, "spotify:artist:a") && !performs(&t, "spotify:user:a"), "elsewhere everybody does");
-    assert_eq!(in_music, (true, false));
+    assert!(performs(&t, "spotify:artist:a") && !performs(&t, "spotify:user:a"));
 }

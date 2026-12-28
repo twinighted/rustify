@@ -840,32 +840,12 @@ fn remote_lyrics_route(uri: &str) -> Option<Route> {
 
 /// Shared normal/local/remote adapter renderer. A remote command is emitted
 /// only from an enabled widget; the adapter rechecks the current restrictions.
-fn mini_background(ctx: &mut Context, glow: ImageId, wall: Option<ImageId>, tint: u32) {
+fn mini_background(ctx: &mut Context, glow: ImageId, tint: u32) {
     background_bleed(ctx, glow, glow_color(tint), 64.);
-    if css::spotify() {
-        return;
-    }
-    let Some(wall) = wall else { return };
-    let theme = css::active();
-    // The Music version has a color for pages, and the player lies on its cover.
-    let alpha = if css::apple() { theme.wallpaper_opacity.unwrap_or(1.).clamp(0., 1.) } else { theme.wallpaper_alpha() };
-    if alpha <= 0.001 {
-        return;
-    }
-    let s = ctx.screen;
-    let mut p = ctx.background();
-    p.image(s, 0., wall, rect(0.03, 0.06, 0.94, 0.88), Color::white(alpha));
-    p.gradient(
-        s,
-        0.,
-        Color::hex(0x080714).fade(0.48 * alpha),
-        Color::hex(0x080714).fade(0.75 * alpha),
-        vec2(-0.14, 1.),
-    );
 }
 
 pub fn draw(
-    ctx: &mut Context, glow: ImageId, wall: Option<ImageId>, tint: u32, snapshot: &Snapshot,
+    ctx: &mut Context, glow: ImageId, tint: u32, snapshot: &Snapshot,
     artwork: impl FnOnce(&mut Ui, Rect),
 ) -> Option<MiniAction> {
     use rustify_player::{AbRepeatAction,MIN_AB_GAP_MS};
@@ -873,9 +853,8 @@ pub fn draw(
     let a=ctx.screen;
     let compact=if snapshot.lyrics.open {rect(a.left(),a.top(),a.width(),LYRICS_HEADER_H.min(a.height()))} else {a};
     let l=layout(compact);
-    // The regular Rustify palette, custom CSS and device-local Glass
-    // settings now feed the mini player exactly as they do the main shell.
-    mini_background(ctx, glow, wall, tint);
+    // The regular Rustify palette and custom CSS feed the mini player as they do the main shell.
+    mini_background(ctx, glow, tint);
     let cover=l.shape==MiniShape::Cover;
     let art=artwork_bounds(l);
     let radius=artwork_radius(art);
@@ -1090,7 +1069,6 @@ impl Desk {
                 }
             }else{self.v.mini_lyrics.clear();LyricsPanel{open:true,..Default::default()}};
         let tint = song.as_ref().and_then(|t| t.color.or_else(|| self.art.color(&t.art))).unwrap_or(0x8056fa);
-        let wall = song.as_ref().and_then(|t| self.art.mini_backdrop(ctx, &t.art));
         let snap=Snapshot {
             track_key:song.as_ref().map(|t|format!("{}:{}",t.uri,self.audio.playback_generation)).unwrap_or_default(),
             title:song.as_ref().map(|t|t.title.clone()).unwrap_or_else(||tr("Nothing playing").into()),
@@ -1102,7 +1080,7 @@ impl Desk {
             lyrics:lyric_panel,lyric_mode:self.extra.lyric_mode,lyric_offset:self.extra.offset as i64,light_gap:self.light_gap(),
             shortcuts:self.extra.shortcuts.clone(),
         };
-        draw(ctx,glow,wall,tint,&snap,|ui,a| {
+        draw(ctx,glow,tint,&snap,|ui,a| {
             if let Some(t)=&song {
                 if local_files::is_playable_local(&t.uri) {
                     self.v.mini_artwork.draw_uri(ui,a,Some(&t.uri));
@@ -1326,7 +1304,7 @@ mod tests {
         impl App for Demo {
             fn update(&mut self,ctx:&mut Context,_:&FrameInfo) {
                 let cover=self.cover;
-                if let Some(a)=draw(ctx,self.glow,None,0x8056fa,&self.snapshot,|ui,r|ui.painter().image(r,0.,cover,UV,WHITE)) {
+                if let Some(a)=draw(ctx,self.glow,0x8056fa,&self.snapshot,|ui,r|ui.painter().image(r,0.,cover,UV,WHITE)) {
                     self.actions.push(a);
                     match a {
                         MiniAction::Toggle=>self.snapshot.playing=!self.snapshot.playing,
@@ -1518,7 +1496,7 @@ mod tests {
         use rust_glass::{headless::Headless,input::Event as E,accessibility::Role};
         struct Demo{snapshot:Snapshot,glow:ImageId,actions:Vec<MiniAction>}
         impl App for Demo{fn update(&mut self,ctx:&mut Context,_:&FrameInfo){
-            if let Some(a)=draw(ctx,self.glow,None,0x8056fa,&self.snapshot,default_art){
+            if let Some(a)=draw(ctx,self.glow,0x8056fa,&self.snapshot,default_art){
                 self.actions.push(a);
                 if a==MiniAction::Lyrics{self.snapshot.lyrics.open=!self.snapshot.lyrics.open;}
             }

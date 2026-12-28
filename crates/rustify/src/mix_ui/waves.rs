@@ -430,7 +430,7 @@ impl Desk {
         b: &Blend,
         enabled: bool,
     ) {
-        let (bg, edge) = if css::spotify() { (Color::hex(CARD_BG), Color::hex(0x333333)) } else { (Color::black(0.24), Color::white(0.1)) };
+        let (bg, edge) = (Color::hex(CARD_BG), Color::hex(0x333333));
         ui.painter().fill(a, corner(4.), bg);
         ui.painter().stroke(a, corner(4.), 2., edge);
         let a = a.shrink(2.);
@@ -540,7 +540,7 @@ impl Desk {
         let margin = (a.height() * 0.085).clamp(10., 32.);
         let clip = ui.clip;
         ui.clip = clip.expand2(vec2(16., 0.)).intersect(frame);
-        ui.painter().fill(card, 16., if css::spotify() { Color::hex(0x252525) } else { Color::black(0.3) });
+        ui.painter().fill(card, 16., Color::hex(0x252525));
 
         let mut lanes = [Rect::default(); 2];
         let mut inners = [Rect::default(); 2];
@@ -585,10 +585,9 @@ impl Desk {
         }
 
         let show_bars = b.bars > 0 && !bars.is_empty();
-        let flat = css::spotify();
-        let (size, mut bar_size) = if flat { (vec2(48., 32.), vec2(80., 32.)) } else { (Vec2::splat(46.), vec2(88., 36.)) };
+        let (size, mut bar_size) = (vec2(48., 32.), vec2(80., 32.));
         let words = tf("{n} bars", &[("n", &b.bars.to_string())]);
-        bar_size.x = bar_size.x.max((ui.ctx.measure(&words, 12., Weight::Medium).x + if flat { 36. } else { 46. }).ceil());
+        bar_size.x = bar_size.x.max((ui.ctx.measure(&words, 12., Weight::Medium).x + 36.).ceil());
         let btn = Rect::from_center_size(card.center() - vec2(if show_bars { (bar_size.x + 6.) * 0.5 } else { 0. }, 0.), size);
         let bar_area = rect(btn.right() + 6., btn.center().y - bar_size.y * 0.5, bar_size.x, bar_size.y);
         let over_controls = btn.expand(4.).contains(ui.ctx.pointer_or(vec2(-10000., -10000.)))
@@ -920,17 +919,16 @@ impl Desk {
                 let mut p = ui.painter();
                 if stop < 0.99 {
                     // A triangle looks centered a little to the right.
-                    let at = now.center() + vec2(if flat { 0. } else { 1. }, 0.);
-                    p.icon(at, if flat { 15. } else { 21. } * scale * (1. - 0.45 * stop), Icon::Play, ink.fade(1. - stop))
+                    p.icon(now.center(), 15. * scale * (1. - 0.45 * stop), Icon::Play, ink.fade(1. - stop))
                 }
                 if stop > 0.01 {
-                    let (side, round) = if flat { (12., 1.) } else { (15., 4.) };
+                    let (side, round) = (12., 1.);
                     p.fill(Rect::from_center_size(now.center(), Vec2::splat(side * scale * (0.55 + 0.45 * stop))), round, ink.fade(stop))
                 }
                 if let Some(pending) = &e.pending {
                     if pending.ring {
                         let frac = ((ui.ctx.time - pending.started) / (pending.deadline - pending.started).max(0.001)).clamp(0., 1.) as f32;
-                        outline_progress(ui, btn.expand(1.), if flat { 13. } else { btn.height() }, frac, 2., Color::white(0.75));
+                        outline_progress(ui, btn.expand(1.), 13., frac, 2., Color::white(0.75));
                         ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 25 } else { 250 }));
                     }
                 }
@@ -949,7 +947,7 @@ impl Desk {
                     let (now, _, ink) = wave_bezel(ui, &r, bar_area, h);
                     let labels: Vec<_> = bars.iter().map(|n| tf("{n} bars", &[("n", &n.to_string())])).collect();
                     let selected = bars.iter().position(|&n| n == b.bars).unwrap_or(0);
-                    let inset = if flat { 0. } else { 4. };
+                    let inset = 0.;
                     center(ui, sub(now, inset, 0., now.width() - 18. - 2. * inset, now.height()), &labels[selected], 12., Weight::Medium, ink);
                     ui.painter().icon(vec2(now.right() - 12. - inset, now.center().y), 14., Icon::ChevronDown, ink);
                     if r.clicked() {

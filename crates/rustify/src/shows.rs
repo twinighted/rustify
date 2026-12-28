@@ -328,7 +328,7 @@ impl Desk {
         self.facts_heard(ui, sub(b, 114., 78., w, 20.), &self.episode_facts(e), e, 12.5, Weight::Medium, WHITE);
         let y = b.center().y;
         let saved = self.saved(&e.uri);
-        if apple::round(ui, ("keep", i), vec2(b.right() - 84., y), 32., if saved { Icon::Check } else { Icon::Plus }, if saved { tr("Saved") } else { tr("Save") }, false) {
+        if icon(ui, ("keep", i), Rect::from_center_size(vec2(b.right() - 84., y), Vec2::splat(32.)), if saved { Icon::Check } else { Icon::Plus }, if saved { tr("Saved") } else { tr("Save") }, saved) {
             self.like(ui.ctx, t)
         } else if play(ui, ("play", i), Rect::from_center_size(vec2(b.right() - 33., y), Vec2::splat(38.)), self.playing(&e.uri), on && self.audio.audio_loading) {
             self.play_index(&s.show.name, &s.show.uri, tracks, i, ui.ctx.time)
