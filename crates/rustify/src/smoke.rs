@@ -13,8 +13,6 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
     load_fonts(&mut host.ctx);
     fonts(&mut host.ctx, Skin::Spotify);
     Rustify {
-        #[cfg(windows)]
-        start_minimized: false,
         window: None,
         auth: Auth::Start("Connect your Spotify account to get started."),
         auth_device: false,
@@ -23,7 +21,6 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
         desk: None,
         glow: Some(glow(&mut host.ctx)),
         login_since: None,
-        proxy: None,
         display: None,
         display_at: 0.,
         stored_zoom: 0,
@@ -35,7 +32,7 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
 #[test]
 #[ignore = "needs a GPU"]
 fn audit_of_the_sign_in() {
-    for name in ["start", "retry", "waiting", "checking", "proxy"] {
+    for name in ["start", "retry", "waiting", "checking"] {
         crate::lab::walk::audit::screen_audit(&format!("login-{name}"), || {
             let mut host = Headless::new(760, 540, 1.).unwrap();
             host.ctx.theme.dark = true;
@@ -47,9 +44,6 @@ fn audit_of_the_sign_in() {
                 "waiting" => Auth::Waiting { code: "ABCD 1234".into(), url: "https://spotify.com/pair".into(), base: "spotify.com/pair".into(), end: Instant::now() + Duration::from_secs(180) },
                 _ => Auth::Checking,
             };
-            if name == "proxy" {
-                app.proxy = Some(proxy::Form::default())
-            }
             host.step(&mut app, 0.02, &[E::Focus(true)]);
             host.settle(&mut app, 0.8);
             host
@@ -82,52 +76,6 @@ fn login_screens() {
     save(&host, "pairing.png");
     host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
     assert!(matches!(app.auth, Auth::Start(_)));
-    for (w, h, tag) in [(760, 540, "small"), (1340, 844, "normal")] {
-        let mut host = Headless::new(w, h, 1.).unwrap();
-        host.ctx.theme.dark = true;
-        host.ctx.set_accessibility(true);
-        app.glow = Some(glow(&mut host.ctx));
-        app.auth = Auth::Checking;
-        app.login_since = None;
-        let save = |host: &Headless, name: &str| {
-            if let Some(dir) = std::env::var_os("RUSTIFY_SETUP_SHOTS") {
-                image::RgbaImage::from_raw(w, h, host.pixels())
-                    .unwrap().save(PathBuf::from(dir).join(format!("proxy-{tag}-{name}.png"))).unwrap();
-            }
-        };
-        let press = |host: &mut Headless, app: &mut Rustify, label: &str| {
-            let at = host.ctx.access_nodes().iter().rev().find(|n| n.label == label).unwrap_or_else(|| panic!("no widget named {label:?}")).rect.center();
-            for e in [E::PointerMoved(at), E::PointerDown, E::PointerUp] {
-                host.step(app, 0.04, &[e]);
-            }
-            host.settle(app, 0.8);
-        };
-        host.step(&mut app, 0.02, &[E::Focus(true)]);
-        host.settle(&mut app, 0.6);
-        save(&host, "checking");
-        press(&mut host, &mut app, tr("Proxy settings"));
-        save(&host, "auto");
-        press(&mut host, &mut app, tr("Auto"));
-        save(&host, "types");
-        // The first Escape closes the menu, not the form.
-        host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
-        host.settle(&mut app, 0.8);
-        assert!(app.proxy.is_some());
-        press(&mut host, &mut app, tr("Auto"));
-        press(&mut host, &mut app, "SOCKS5");
-        save(&host, "empty");
-        for (label, text) in [("Host", "proxy.example.com"), ("Port", "1080"), ("Username", "listener"), ("Password", "secret")] {
-            assert!(host.ctx.access_nodes().iter().any(|n| n.label == tr("Apply and reconnect") && n.disabled) == matches!(label, "Host" | "Port"));
-            press(&mut host, &mut app, tr(label));
-            host.step(&mut app, 0.04, &[E::Text(text.into())]);
-        }
-        host.settle(&mut app, 0.5);
-        save(&host, "filled");
-        host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
-        assert!(app.proxy.is_some(), "it only leaves the field");
-        host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
-        assert!(app.proxy.is_none() && matches!(app.auth, Auth::Checking));
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -135,7 +83,7 @@ fn login_screens() {
 async fn live_home_news() {
     let mut host = Headless::new(1100, 760, 1.).unwrap();
     host.ctx.theme.dark = true;
-    let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
+    let mut desk = Desk::new(AuthSession::from_default().await.expect("session"));
     desk.v.restore = None;
     desk.news = Some(updater::News::default());
     let mut app = Demo(desk, glow(&mut host.ctx));
@@ -167,7 +115,7 @@ async fn live_home_news() {
 async fn live_profile_and_sign_out_dialog() {
     let mut host = Headless::new(1100, 760, 1.).unwrap();
     host.ctx.theme.dark = true;
-    let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
+    let mut desk = Desk::new(AuthSession::from_default().await.expect("session"));
     desk.v.restore = None;
     desk.extra.reduce = false;
     desk.go(Route::Settings);
@@ -209,14 +157,11 @@ async fn live_profile_and_sign_out_dialog() {
         host.settle(app, 0.2);
         assert!(app.0.v.menu.is_none() && !app.0.v.logout);
     };
-    let dj = app.0.dj.anchor.center();
     open(&mut host, &mut app);
     if let Some(dir) = std::env::var_os("RUSTIFY_SETUP_SHOTS") {
         let frame = image::RgbaImage::from_raw(1100, 760, host.pixels()).unwrap();
         image::imageops::crop_imm(&frame, 230, 180, 640, 400)
             .to_image().save(PathBuf::from(&dir).join("sign-out.png")).unwrap();
-        image::imageops::crop_imm(&frame, dj.x as u32 - 60, dj.y as u32 - 48, 120, 96)
-            .to_image().save(PathBuf::from(dir).join("sign-out-dj.png")).unwrap();
     }
     host.step(&mut app, 0.03, &[E::Key(Key::F(11))]);
     assert!(!app.0.v.fullscreen);
@@ -231,10 +176,6 @@ async fn live_profile_and_sign_out_dialog() {
     }
     host.settle(&mut app, 0.2);
     assert!(app.0.v.menu.is_none() && !app.0.v.logout);
-    open(&mut host, &mut app);
-    click(&mut host, &mut app, dj);
-    finish_cancel(&mut host, &mut app);
-    assert!(!app.0.dj.open);
     open(&mut host, &mut app);
     host.step(&mut app, 0.03, &[E::Key(Key::Escape)]);
     finish_cancel(&mut host, &mut app);
@@ -252,10 +193,6 @@ async fn live_profile_and_sign_out_dialog() {
     open(&mut host, &mut app);
     click(&mut host, &mut app, vec2(430., 425.));
     assert!(app.0.v.menu.is_none() && !app.0.v.logout);
-    app.0.v.expanded = true;
-    host.settle(&mut app, 0.35);
-    click(&mut host, &mut app, dj);
-    assert!(app.0.dj.open);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -278,9 +215,8 @@ async fn live_memory_navigation() {
     }
     let mut host = Headless::new(1100, 760, 1.).unwrap();
     host.ctx.theme.dark = true;
-    let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
+    let mut desk = Desk::new(AuthSession::from_default().await.expect("session"));
     desk.v.restore = None;
-    desk.player.set_auto_advance(false);
     desk.player.set_volume(0.);
     let mut app = Demo(desk, glow(&mut host.ctx));
     settle(&mut host, &mut app).await;
@@ -370,7 +306,6 @@ fn memory_playback() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let session = rt.block_on(AuthSession::from_default()).ok().unwrap();
     let player = Player::spawn_with(session, cache.clone());
-    player.set_auto_advance(false);
     player.set_volume(0.);
     let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
     wait(400);
@@ -435,7 +370,6 @@ fn memory_playback() {
     eprintln!("end");
     drop(host);
     player.set_repeat(RepeatMode::Track);
-    player.set_auto_advance(true);
     for (name, duration_ms) in [("vorbis", 240000), ("normal", 240000), ("large", 420000)] {
         eprintln!("repeat {name}");
         let serial = player.snapshot().finished_serial;
@@ -464,191 +398,27 @@ fn memory_playback() {
         player.stop();
         wait(350);
     }
-    player.set_auto_advance(false);
-    let mp3 = std::fs::read(cache.dir().join("local.mp3")).unwrap();
-    player.play_track(Track {
-        narration: Some(rustify_core::dj::Clip::from_mp3(mp3, "Test".into())),
-        duration_ms: 5000,
-        playable: true,
-        ..Default::default()
-    });
-    wait(700);
-    let state = player.snapshot();
-    assert!(state.is_playing() && state.position_ms > 200 && state.dj_level > 0.);
-    player.stop();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "uses a signed-in Premium account, audio output and a GPU; sends a DJ request"]
-async fn live_ui_dj() {
-    let mut host = Headless::new(1100, 760, 1.).unwrap();
-    host.ctx.theme.dark = true;
-    host.ctx.set_accessibility(true);
-    let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
-    desk.v.restore = None;
-    desk.player.set_volume(0.);
-    desk.extra.skip_dj_speech = false;
-    desk.player.send(PlayerCommand::SkipDjSpeech(false));
-    let mut app = Demo(desk, glow(&mut host.ctx));
-    fn preview(h: &Headless, name: &str) {
-        let Ok(dir) = std::env::var("RUSTIFY_DJ_PREVIEW_DIR") else {
-            return;
-        };
-        let _ = std::fs::create_dir_all(&dir);
-        if let Some(frame) = image::RgbaImage::from_raw(1100, 760, h.pixels()) {
-            let _ = frame.save(std::path::Path::new(&dir).join(name));
-        }
-    }
-    fn click(h: &mut Headless, app: &mut Demo, x: f32, y: f32) {
-        h.step(app, 0.04, &[E::PointerMoved(vec2(x, y))]);
-        h.step(app, 0.04, &[E::PointerDown]);
-        h.step(app, 0.04, &[E::PointerUp]);
-    }
-    /// Presses the DJ button, wherever the layout has put it.
-    fn button(h: &mut Headless, app: &mut Demo) {
-        let p = app.0.dj.anchor.center();
-        click(h, app, p.x, p.y);
-    }
-    /// Presses a control of the open DJ panel.
-    fn panel(h: &mut Headless, app: &mut Demo, label: &str) {
-        let inside = app.0.dj.bounds;
-        let p = h.ctx.access_nodes().iter().rev().find(|n| n.label == tr(label) && inside.contains(n.rect.center()));
-        let p = p.unwrap_or_else(|| panic!("no {label:?} in the panel")).rect.center();
-        click(h, app, p.x, p.y);
-    }
-    fn advance(h: &mut Headless, app: &mut Demo, secs: f64) {
-        for _ in 0..(secs * 60.).round() as usize {
-            h.step(app, 1.0 / 60., &[]);
-        }
-    }
-    async fn playing(h: &mut Headless, app: &mut Demo, voice: bool) {
-        let start = Instant::now();
-        loop {
-            h.step(app, 0.06, &[]);
-            let a = &app.0.audio;
-            assert!(a.error.is_none(), "audio output failed: {:?}", a.error);
-            if a.is_playing()
-                && a.position_ms > 200
-                && a.context_uri == rustify_core::dj::URI
-                && a.now_playing
-                    .as_ref()
-                    .is_some_and(|t| t.narration.is_some() == voice)
-            {
-                return;
-            }
-            assert!(
-                start.elapsed().as_secs() < 45,
-                "DJ playback timed out (voice={voice})"
-            );
-            tokio::time::sleep(Duration::from_millis(70)).await;
-        }
-    }
-    host.step(&mut app, 0.03, &[E::Focus(true)]);
-    // Rapid toggles while the liquid is still moving must not drop a click.
-    for i in 0..4 {
-        button(&mut host, &mut app);
-        host.step(&mut app, 0.05, &[]);
-        assert_eq!(app.0.dj.open, i % 2 == 0, "rapid DJ click {i}");
-    }
-    host.settle(&mut app, 0.5);
-    assert!(!app.0.dj.open);
-    button(&mut host, &mut app);
-    advance(&mut host, &mut app, 0.12);
-    preview(&host, "opening.png");
-    advance(&mut host, &mut app, 0.14);
-    preview(&host, "opening2.png");
-    advance(&mut host, &mut app, 0.16);
-    preview(&host, "opening3.png");
-    host.settle(&mut app, 0.55);
-    assert!(app.0.dj.open && !app.0.audio.playing);
-    preview(&host, "idle.png");
-    click(&mut host, &mut app, 1092., 740.);
-    assert!(!app.0.dj.open, "outside click should close DJ");
-    button(&mut host, &mut app);
-    host.settle(&mut app, 0.55);
-    assert!(app.0.dj.open);
-    panel(&mut host, &mut app, "Let DJ pick");
-    advance(&mut host, &mut app, 0.27);
-    assert!(app.0.dj.waiting());
-    preview(&host, "thinking.png");
-    advance(&mut host, &mut app, 0.35);
-    preview(&host, "thinking2.png");
-    playing(&mut host, &mut app, true).await;
-    host.settle(&mut app, 0.4);
-    preview(&host, "speech.png");
-    panel(&mut host, &mut app, "Skip speech");
-    playing(&mut host, &mut app, false).await;
-    panel(&mut host, &mut app, "Collapse DJ");
-    assert!(!app.0.dj.open);
-    advance(&mut host, &mut app, 0.12);
-    preview(&host, "closing.png");
-    host.settle(&mut app, 0.55);
-    button(&mut host, &mut app);
-    host.settle(&mut app, 0.55);
-    panel(&mut host, &mut app, "Ask DJ for music…");
-    assert!(app.0.dj.editing);
-    host.step(&mut app, 0.04, &[E::Text("Late night synthwave".into())]);
-    host.settle(&mut app, 0.2);
-    panel(&mut host, &mut app, "Send request");
-    assert!(app.0.dj.waiting());
-    advance(&mut host, &mut app, 0.27);
-    preview(&host, "sending.png");
-    playing(&mut host, &mut app, true).await;
-    host.settle(&mut app, 0.4);
-    preview(&host, "reply.png");
-    panel(&mut host, &mut app, "Auto-skip voice");
-    assert!(app.0.extra.skip_dj_speech);
-    playing(&mut host, &mut app, false).await;
-    assert!(app
-        .0
-        .audio
-        .upcoming
-        .iter()
-        .all(|u| u.track.narration.is_none()));
-    host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
-    assert!(!app.0.dj.open && app.0.audio.is_playing());
-    host.settle(&mut app, 0.5);
-    app.0.expand_player();
-    host.settle(&mut app, 0.6);
-    button(&mut host, &mut app);
-    host.settle(&mut app, 0.55);
-    assert!(app.0.dj.open);
-    panel(&mut host, &mut app, "Ask DJ for music…");
-    assert!(app.0.dj.editing);
-    preview(&host, "over-player.png");
-    panel(&mut host, &mut app, "Send request");
-    assert!(!app.0.dj.waiting(), "an empty request must not be sent");
-    panel(&mut host, &mut app, "Ask DJ for music…");
-    host.step(&mut app, 0.04, &[E::Text("Chill jazz for cooking".into())]);
-    host.step(&mut app, 0.04, &[E::Key(Key::Enter)]);
-    assert!(app.0.dj.waiting(), "Enter should submit the request");
-    host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
-    assert!(!app.0.dj.open);
-    app.0.player.stop()
 }
 
 // Run explicitly on a signed-in development machine. Never print server payloads.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the current Spotify session"]
 async fn live_catalog() {
-    let s = AuthSession::from_default().await.ok().expect("session");
+    let s = AuthSession::from_default().await.expect("session");
     let api = ApiClient::from_session(&s);
     let pf = Pathfinder::new(api.clone());
     let (songs, spoken) = load_search_with_shows(&pf, "Lex Fridman")
         .await
-        .ok()
         .expect("search");
     assert!(!spoken.is_empty() || songs.top.is_some());
-    let (plan, country) = actions::account_summary(&api).await.ok().expect("summary");
+    let (plan, country) = actions::account_summary(&api).await.expect("summary");
     assert!(!plan.is_empty() && !country.is_empty());
     let show = podcast::load_show(&pf, "spotify:show:6SL7O7EJ83lk4ONyCCyWY7", 0, 10)
         .await
-        .ok()
         .expect("book");
     assert!(show.show.is_audiobook && !show.episodes.is_empty());
     let ep = podcast::load_episode(&pf, "spotify:episode:7Cc2IgwpnRm2OS32OWIPqX")
         .await
-        .ok()
         .expect("episode");
     assert!(!ep.show_uri.is_empty());
 }
@@ -660,7 +430,7 @@ async fn live_search_scroll() {
     host.ctx.theme.dark = true;
     host.ctx.theme.glass_tint = 0.22;
     host.ctx.theme.thick.blur = 32.;
-    let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
+    let mut desk = Desk::new(AuthSession::from_default().await.expect("session"));
     desk.v.restore = None;
     desk.news = None;
     let route = Route::Search("hello world".into());

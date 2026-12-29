@@ -17,7 +17,7 @@ pub(crate) fn write_varint(out: &mut Vec<u8>, mut value: u64) {
 }
 
 pub(crate) fn field_varint(out: &mut Vec<u8>, field: u32, value: u64) {
-    write_varint(out, ((field as u64) << 3) | 0);
+    write_varint(out, (field as u64) << 3);
     write_varint(out, value);
 }
 

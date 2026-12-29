@@ -120,11 +120,8 @@ pub struct Preferences {
     #[serde(default)]
     pub volume_steps: bool,
     pub shuffle: bool,
-    /// Similar songs are mixed into what is shuffled.
-    pub smart_shuffle: bool,
     /// "off" | "context" | "track"
     pub repeat: String,
-    pub auto_advance: bool,
     /// Similar songs go on after the last one of what was played.
     pub autoplay: bool,
     /// Maximum size of the decrypted audio cache in MiB.
@@ -150,9 +147,7 @@ impl Default for Preferences {
             volume_curve: true,
             volume_steps: true,
             shuffle: false,
-            smart_shuffle: false,
             repeat: "off".into(),
-            auto_advance: true,
             autoplay: true,
             audio_cache_limit_mb: 512,
             last_context_uri: String::new(),
@@ -174,9 +169,11 @@ impl Preferences {
             return None;
         }
         let power = if std::mem::replace(&mut self.volume_curve, true) { 3. } else { 1. };
-        let moved = move |old: f32| if old > 0. { (1. + 0.4 * power * old.min(1.).log10()).max(0.01) } else { 0. };
-        self.volume = moved(self.volume);
-        Some(moved)
+        fn moved(old: f32, power: f32) -> f32 {
+            if old > 0. { (1. + 0.4 * power * old.min(1.).log10()).max(0.01) } else { 0. }
+        }
+        self.volume = moved(self.volume, power);
+        Some(move |old| moved(old, power))
     }
 
     /// Notes one audio file. `false` when it is known, or a folder has it anyway. The scan of a
@@ -400,15 +397,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rustify-prefs-test-{}", std::process::id()));
         let path = dir.join("prefs.json");
         let _ = fs::remove_dir_all(&dir);
-        let mut p = Preferences::default();
-        p.volume = 0.42;
-        p.shuffle = true;
-        p.smart_shuffle = true;
+        let mut p = Preferences { volume: 0.42, shuffle: true, ..Default::default() };
         p.repeat = "track".into();
         save_preferences_to(&path, &p).unwrap();
         let loaded = load_preferences_from(&path);
         assert!((loaded.volume - 0.42).abs() < 1e-6);
-        assert!(loaded.shuffle && loaded.smart_shuffle);
+        assert!(loaded.shuffle);
         assert_eq!(loaded.repeat, "track");
         p.last_account = "listener".into();
         p.last_track_uri = "spotify:track:test".into();

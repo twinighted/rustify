@@ -1,8 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::large_enum_variant)]
 mod appearance;
 mod artist_modal;
-#[cfg(windows)]
-mod autostart;
 mod chrome;
 mod connect;
 mod cover_cache;
@@ -12,17 +11,13 @@ mod css;
 mod debug_info;
 mod device_names;
 mod devices;
-mod dj;
-mod equalizer;
 mod feed;
 mod friends;
-mod hotkeys;
 mod i18n;
 mod icons;
 mod instance;
 #[cfg(feature = "lab")]
 mod lab;
-mod media;
 mod mixer;
 mod mix_ui;
 mod model;
@@ -38,14 +33,12 @@ mod offline;
 mod pace;
 mod pages;
 mod playback;
-mod proxy;
 mod session;
 mod session_lock;
 mod shows;
 #[cfg(windows)]
 mod setup;
 mod shell;
-mod shortcuts;
 mod sidebar;
 mod sparks;
 #[cfg(test)]
@@ -72,7 +65,7 @@ use rustify_core::{
     user_data::{self, Preferences},
     ApiClient, AudioCache, AuthSession, Pathfinder, SpClient, SpotifyError,
 };
-use rustify_player::{Player, PlayerCommand, PlayerState, RepeatMode, EQ_BANDS, EQ_MAX_DB};
+use rustify_player::{Player, PlayerCommand, PlayerState, RepeatMode};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
@@ -95,8 +88,6 @@ enum Auth {
     Approved(login::StoredSession),
 }
 struct Rustify {
-    #[cfg(windows)]
-    start_minimized: bool,
     window: Option<Arc<Window>>,
     auth: Auth,
     /// Whether the last connect attempt started the browser device flow.
@@ -106,8 +97,6 @@ struct Rustify {
     desk: Option<Desk>,
     glow: Option<ImageId>,
     login_since: Option<f64>,
-    /// The proxy form of the sign-in screen, while it is open.
-    proxy: Option<proxy::Form>,
     /// See [`display_scale`]. `None` until there was a monitor to measure.
     display: Option<f32>,
     /// When the monitor was last looked at.
@@ -189,9 +178,6 @@ impl Rustify {
                 }
             }
         }
-        if let Some(d) = self.desk.as_mut() {
-            d.pump_hotkeys(ctx)
-        }
         if quit {
             ctx.host_commands.push(HostCommand::Close);
         } else if show {
@@ -224,8 +210,6 @@ impl Rustify {
             if let Some(r) = &d.presence {
                 r.clear()
             }
-            d.media = None;
-            d.hotkeys = None;
         }
         tray::shutdown();
     }
@@ -235,7 +219,6 @@ impl Rustify {
                 Auth::Ready(s) => {
                     self.desk = Some(Desk::new(s));
                     self.login_since = None;
-                    self.proxy = None;
                     self.auth = Auth::Checking;
                 }
                 Auth::Approved(s) => {
@@ -337,25 +320,8 @@ impl Rustify {
         welcome_panel("sign", ctx.screen, t, 0.).show(ctx, |ui| {
             let a = ui.available();
             let w = a.width();
-            let start = self.proxy.is_none() && matches!(self.auth, Auth::Start(_));
+            let start = matches!(self.auth, Auth::Start(_));
             let (secondary, primary) = updater::two_buttons(ui, a, if start { tr("Retry") } else { tr("Cancel") });
-            if let Some(form) = &mut self.proxy {
-                welcome_header(ui, tr("Proxy settings"), "", t, false);
-                text_snug(ui, sub(a, 0., 124., w - 276., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
-                form.mode(ui, sub(a, w - 266., 124., 266., 36.));
-                // Escape first leaves the field. That happens while it is drawn, so ask before.
-                let typing = form.typing;
-                ui.in_rect("proxy", sub(a, 0., 172., w, 122.), |ui| form.fields(ui));
-                let applied = ui.add_enabled(form.ready(), |ui| update_primary(ui, primary, tr("Apply and reconnect"), false, 0., false)) && form.apply(ui.ctx);
-                if applied || update_secondary(ui, secondary, tr("Cancel")) || !typing && ui.ctx.input.take_key(Key::Escape) {
-                    self.proxy = None
-                }
-                if applied && !(signed_out().exists() && matches!(self.auth, Auth::Start(_))) {
-                    // A saved login may only have needed a way to Spotify.
-                    self.connect(self.auth_device && login::load_stored_session().is_none())
-                }
-                return;
-            }
             match &self.auth {
                 Auth::Waiting {
                     code,
@@ -453,13 +419,6 @@ impl Rustify {
                     ui.ctx.request_repaint_after(Duration::from_millis(100));
                 }
             }
-            if !matches!(self.auth, Auth::Waiting { .. }) {
-                let label = tr("Proxy settings");
-                let size = ui.ctx.measure(label, 14., Weight::Semibold).x + 36.;
-                if pill(ui, "proxy-settings", sub(a, (w - size) * 0.5, 255., size, 34.), label, None, false) {
-                    self.proxy = Some(proxy::Form::default())
-                }
-            }
         });
     }
 }
@@ -517,9 +476,6 @@ impl App for Rustify {
             d.poll_remote_ab_minimized(&a);
             d.local = a.clone();
             d.mix_tick();
-            if let Some(media) = &mut d.media {
-                d.v.media_error = media.sync(&a).is_err();
-            }
             if d.v.connect_remote.is_empty() {
                 d.audio = a;
             }
@@ -542,7 +498,6 @@ impl App for Rustify {
     fn sleep(&mut self, _ctx: &mut Context) {
         self.glow = None;
         if let Some(d) = &mut self.desk {
-            d.v.app_icons = None;
             d.art.sleep();
         }
         memory::give_back()
@@ -564,10 +519,6 @@ impl App for Rustify {
         icons::follow(&w);
         tray::init(w.clone());
         tray::set_visible(true);
-        #[cfg(windows)]
-        if self.start_minimized {
-            chrome::show_minimized(&w);
-        }
         self.window = Some(w);
         self.measure_display();
     }
@@ -626,7 +577,6 @@ impl App for Rustify {
         self.sync_tray_visibility();
         self.poll_auth();
         if let Some(d) = self.desk.as_mut() {
-            d.pump_hotkeys(ctx);
             let limit = chosen_limit(d);
             d.pace.feed(info, limit, ctx.time);
         }
@@ -661,13 +611,6 @@ impl App for Rustify {
                     let _ = std::fs::remove_file(signed_out());
                     ctx.toast(Some(Icon::Warning), tr("Couldn’t sign out. Try again."))
                 }
-            }
-            if let Some(d) = self.desk.as_mut().filter(|d| d.v.reconnect) {
-                self.stored_zoom = d.extra.zoom;
-                self.stored_reduce = d.extra.reduce;
-                d.shutdown(ctx);
-                self.desk = None;
-                self.connect(false);
             }
         } else {
             self.apply_skin(ctx);
@@ -721,16 +664,6 @@ fn run_app() -> Result<(), String> {
         .any(|arg| arg.to_str() == Some("--replace-instance"));
     #[cfg(windows)]
     rustify_core::time_zone::set_platform_lookup(native::time_zone);
-    #[cfg(windows)]
-    let startup = autostart::Mode::from_arg(
-        std::env::args_os()
-            .nth(1)
-            .as_deref()
-            .and_then(std::ffi::OsStr::to_str),
-    );
-    #[cfg(windows)]
-    let background = startup != autostart::Mode::Off;
-    #[cfg(not(windows))]
     let background = false;
     let instance = match instance::acquire(handoff, background) {
         instance::Start::First(guard) => guard,
@@ -747,10 +680,7 @@ fn run_app() -> Result<(), String> {
     let stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
-    icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
     let app = Rustify {
-        #[cfg(windows)]
-        start_minimized: startup == autostart::Mode::Minimized,
         window: None,
         auth: Auth::Start(tr("Sign in to listen on this device.")),
         auth_device: false,
@@ -759,7 +689,6 @@ fn run_app() -> Result<(), String> {
         desk: None,
         glow: None,
         login_since: None,
-        proxy: None,
         display: None,
         display_at: 0.,
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
@@ -767,11 +696,9 @@ fn run_app() -> Result<(), String> {
     };
     let result = run(
         Options {
-            #[cfg(windows)]
-            visible: !app.start_minimized,
             title: user_data::OWN_NAME.unwrap_or(tr("Rustify")).into(),
             app_id: APP_ID.into(),
-            icon: Some(icons::chosen().picture(64)),
+            icon: Some(icons::picture(64)),
             size: (1340. * USUAL, 844. * USUAL),
             min_size: MIN_SIZE,
             ..Default::default()
@@ -830,18 +757,12 @@ fn main() {
 
 struct Desk {
     #[cfg(windows)]
-    startup: Option<(Instant, autostart::Mode)>,
-    #[cfg(windows)]
     setup_child: Option<std::process::Child>,
-    dj: dj::PanelState,
-    dj_access: Option<bool>,
     connect: connect::Receiver,
-    media: Option<media::Media>,
     /// What the window title last said, so it only changes when the song does.
     window_title: String,
     /// The song and artist the title was made from, so the same text is not made every frame.
     window_song: Option<(String, String, String)>,
-    hotkeys: Option<hotkeys::Hotkeys>,
     pace: pace::Pace,
     jobs: Jobs,
     rx: mpsc::Receiver<Event>,

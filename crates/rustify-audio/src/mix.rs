@@ -1,6 +1,6 @@
 //! How one song goes over into the next: the curves, the filters, and where a song is while its
 //! speed changes.
-use crate::eq::{Biquad, State};
+use crate::filter::{Biquad, State};
 use serde::{Deserialize, Serialize};
 
 const MIN_BLEND_MS: u64 = 250;

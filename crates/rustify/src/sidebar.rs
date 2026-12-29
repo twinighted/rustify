@@ -239,7 +239,7 @@ impl Desk {
             let (r, h) = hit(ui, ("queue-tab", i), a, label);
             let on = ui.ctx.animate_bool(r.id.with("on"), self.v.queue_tab == i as u8, Tuning::SNAP).clamp(0., 1.);
             text(ui, a.expand2(vec2(1., 0.)).translate(vec2(1., 0.)), label, SMALL, Weight::Bold, muted_color().lerp(text_color(), h.max(on)));
-            ui.painter().fill(rect(x, head.top() + 43., w, 1.8), 0.9, if css::see_through() { accent_color() } else { SPOTIFY_GREEN }.fade(on));
+            ui.painter().fill(rect(x, head.top() + 43., w, 1.8), 0.9, SPOTIFY_GREEN.fade(on));
             if r.clicked() {
                 self.pick_queue_tab(ui.ctx, i as u8)
             }
@@ -332,8 +332,6 @@ impl Desk {
     pub fn play_played(&mut self, ctx: &mut Context, i: &RecentItem) {
         if self.audio.now_playing.as_ref().is_some_and(|t| t.uri == i.uri) {
             self.toggle()
-        } else if rustify_core::dj::is_uri(&i.uri) {
-            self.toggle_dj(ctx);
         } else {
             match Route::link(&i.uri) {
                 Some(route) => self.play_route(ctx, route),
@@ -353,24 +351,26 @@ impl Desk {
             if items.is_empty() {
                 side_title(ui, tr("Nothing played yet"), 42.);
                 let a = row(ui, 20.);
-                text(ui, sub(a, ROW_PAD, 0., a.width() - 2. * ROW_PAD, 20.), tr("What you play shows up here"), SMALL, Weight::Regular, MUTED)
+                text(ui, sub(a, ROW_PAD, 0., a.width() - 2. * ROW_PAD, 20.), tr("What you play shows up here"), SMALL, Weight::Regular, MUTED);
+                return;
             }
-            for (n, i) in items.iter().enumerate() {
-                let b = row(ui, ROW);
-                if !b.intersects(&ui.clip) {
-                    continue;
+            // Only the rows in view are built and copied into the menu targets.
+            ScrollArea::new().id("played-rows").show_rows(ui, ROW, items.len(), |ui, range| {
+                for n in range {
+                    let i = &items[n];
+                    let b = row(ui, ROW);
+                    let (r, h) = hit(ui, ("played", n), b, item_title(&i.uri, &i.title));
+                    let on = self.audio.now_playing.as_ref().is_some_and(|t| t.uri == i.uri);
+                    self.side_row(ui, b, i, false, h, on);
+                    let menu = self.played_menu(i);
+                    self.v.right_targets.push((b, menu.clone()));
+                    if r.secondary_clicked || r.clicked() && on_menu(ui, b) {
+                        self.popup(ui.ctx, menu)
+                    } else if r.clicked() {
+                        self.play_played(ui.ctx, i)
+                    }
                 }
-                let (r, h) = hit(ui, ("played", n), b, item_title(&i.uri, &i.title));
-                let on = self.audio.now_playing.as_ref().is_some_and(|t| t.uri == i.uri);
-                self.side_row(ui, b, i, false, h, on);
-                let menu = self.played_menu(i);
-                self.v.right_targets.push((b, menu.clone()));
-                if r.secondary_clicked || r.clicked() && on_menu(ui, b) {
-                    self.popup(ui.ctx, menu)
-                } else if r.clicked() {
-                    self.play_played(ui.ctx, i)
-                }
-            }
+            });
             ui.space(12.)
         })
     }
@@ -387,9 +387,6 @@ impl Desk {
             });
             ui.painter().icon(row_menu(b).center(), 20., Icon::Ellipsis, muted_color().fade(h))
         }
-        if self.audio.is_suggested(&i.uri) {
-            suggested_badge(ui, art)
-        }
         let x = ROW_PAD + 54.5;
         let w = b.width() - x - lerp(8., 42., h);
         text(ui, sub(b, x, 8.8, w, 20.), item_title(&i.uri, &i.title), TEXT, Weight::Medium, if on { accent_color() } else { WHITE });
@@ -400,7 +397,7 @@ impl Desk {
     pub fn remember_played(&mut self) {
         let Some(t) = self.audio.now_playing.as_ref().filter(|t| self.audio.is_playing() && t.uri != self.v.played_last) else { return };
         self.v.played_last = t.uri.clone();
-        if t.narration.is_some() || local_files::is_local_uri(&t.uri) || self.extra.played.first().is_some_and(|p| p.uri == t.uri) {
+        if local_files::is_local_uri(&t.uri) || self.extra.played.first().is_some_and(|p| p.uri == t.uri) {
             return;
         }
         self.extra.played.insert(0, RecentItem { added_at: session::iso(session::now_ms()), ..recent_item_from_track(t) });
@@ -443,9 +440,9 @@ impl Desk {
         if icon(ui, "hide", place(a.left() + 21.), Icon::Sidebar, tr("Hide Now Playing view"), false) {
             self.v.pane = Pane::None
         }
-        if let Some(t) = self.audio.now_playing.clone() {
+        if let Some(t) = self.audio.now_playing.as_ref() {
             if icon(ui, "song", place(a.right() - 59.), Icon::Ellipsis, tr("Song options"), false) {
-                self.popup(ui.ctx, Menu::track(t, None))
+                self.popup(ui.ctx, Menu::track(t.clone(), None))
             }
             if icon(ui, "expand", place(a.right() - 30.), Icon::ArrowsOut, tr("Expand player"), false) {
                 self.expand_player()
@@ -502,7 +499,7 @@ impl Desk {
                 self.credits_card(ui, song, artist.as_deref());
                 ui.space(GAP)
             }
-            if let Some(next) = self.audio.upcoming.first().cloned() {
+            if let Some(next) = audio.upcoming.first() {
                 self.next_card(ui, &next.track);
                 ui.space(GAP)
             }

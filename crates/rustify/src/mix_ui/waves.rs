@@ -437,8 +437,7 @@ impl Desk {
         let center = a.center().x;
         let duration = songs[0].duration_ms.max(songs[1].duration_ms);
         let px = a.width() / duration.max(1) as f32;
-        for i in 0..2 {
-            let song = &songs[i];
+        for (i, song) in songs.iter().take(2).enumerate() {
             let (pos, min, max, speed) = positions(song, i, b);
             let h = a.height() / 2.;
             let lane = sub(a, 0., i as f32 * h, a.width(), h).shrink2(vec2(0., 3.));
@@ -606,15 +605,15 @@ impl Desk {
             } else if let Some(kind) = e.editing_curve {
                 e.hover_curve = Some(kind);
                 if !over_controls {
-                    'nodes: for lane_i in 0..2 {
+                    'nodes: for (lane_i, inner) in inners.iter().enumerate() {
                         if !curve_visible(kind, b, lane_i == 1) {
                             continue;
                         }
                         let handles = handles_for(kind, b, lane_i == 1);
                         for (idx, p) in handles.points().iter().enumerate() {
                             let pos = vec2(
-                                inners[lane_i].left() + p.position * inners[lane_i].width(),
-                                inners[lane_i].bottom() - p.value * inners[lane_i].height(),
+                                inner.left() + p.position * inner.width(),
+                                inner.bottom() - p.value * inner.height(),
                             );
                             if (pointer - pos).length() <= 13. {
                                 hovered_node = Some((lane_i, idx));
@@ -625,9 +624,9 @@ impl Desk {
                 }
             } else if e.dragging.is_none() && in_card && !over_controls {
                 let mut best = 8.5f32;
-                for lane_i in 0..2 {
+                for (lane_i, inner) in inners.iter().enumerate() {
                     for kind in [CurveKind::Filter, CurveKind::Eq, CurveKind::Volume] {
-                        let Some(path) = curve_points(kind, b, lane_i == 1, inners[lane_i], None) else {
+                        let Some(path) = curve_points(kind, b, lane_i == 1, *inner, None) else {
                             continue;
                         };
                         let d = dist_to_path(pointer, &path);
@@ -640,8 +639,8 @@ impl Desk {
             }
 
             // Enter curve editing on a click on a curve line, and leave it on a click outside.
-            if ui.ctx.input.pressed {
-                if e.curve_drag.is_none() && e.dragging.is_none() {
+            if ui.ctx.input.pressed && e.curve_drag.is_none() && e.dragging.is_none() {
+                {
                     if let Some(kind) = e.editing_curve {
                         if !in_card {
                             e.editing_curve = None;
@@ -673,12 +672,12 @@ impl Desk {
                         } else if !over_controls {
                             // Clicking the curve itself inserts a key point there and starts dragging it.
                             let mut insert = None;
-                            for lane_i in 0..2 {
+                            for (lane_i, inner) in inners.iter().enumerate() {
                                 if !curve_visible(kind, b, lane_i == 1) {
                                     continue;
                                 }
                                 let custom = curve_override(b, kind, lane_i == 1);
-                                let Some(path) = curve_points(kind, b, lane_i == 1, inners[lane_i], custom.is_active().then_some(custom)) else {
+                                let Some(path) = curve_points(kind, b, lane_i == 1, *inner, custom.is_active().then_some(custom)) else {
                                     continue;
                                 };
                                 if dist_to_path(pointer, &path) > 10. {
@@ -790,8 +789,8 @@ impl Desk {
             .or(e.hover_curve);
 
         if enabled {
-            for lane_i in 0..2 {
-                let inner = inners[lane_i];
+            for (lane_i, inner) in inners.iter().enumerate() {
+                let inner = *inner;
                 let incoming = lane_i == 1;
                 for kind in [CurveKind::Eq, CurveKind::Filter, CurveKind::Volume] {
                     let dragged = e

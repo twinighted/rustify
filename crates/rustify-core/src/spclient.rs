@@ -1,7 +1,6 @@
 use crate::cache::AudioCache;
 use crate::client::ApiClient;
 use crate::error::SpotifyError;
-use crate::loudness::SongLoudness;
 use crate::playplay::{PlayPlayEngine, PLAYPLAY_TOKEN, PLAYPLAY_VERSION};
 use crate::proto::{
     field_bytes, field_string, field_varint, first_bytes, first_varint, parse_fields,
@@ -972,15 +971,14 @@ impl SpClient {
         matches!((song(&a), song(&b)), (Some(a), Some(b)) if a.is(&b))
     }
 
-    /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats), and how loud the song is.
+    /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats).
     pub async fn audio_files_for_track(
         &self,
         track_uri: &str,
-    ) -> Result<(Vec<AudioFileEntry>, Option<SongLoudness>), SpotifyError> {
+    ) -> Result<Vec<AudioFileEntry>, SpotifyError> {
         // Audio files = extension kind 5 (verified against live backend).
         let raw = self.extended_metadata(&[track_uri], 5).await?;
         let value_fields = parse_fields(extension_value(&raw)?)?;
-        let loudness = SongLoudness::of_files(&value_fields);
 
         let mut out = Vec::new();
         for field in value_fields {
@@ -1009,7 +1007,7 @@ impl SpClient {
         if out.is_empty() {
             return Err(metadata_error("xmeta: no audio files found"));
         }
-        Ok((out, loudness))
+        Ok(out)
     }
 
     /// `[verified]` POST /playplay/v1/key/{file_id} -> 24-byte raw response.
@@ -1089,7 +1087,7 @@ impl SpClient {
             });
         }
         crate::playplay::preload();
-        let (files, _) = self.audio_files_for_track(track_uri).await?;
+        let files = self.audio_files_for_track(track_uri).await?;
         let candidates = shared_format_access()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1242,7 +1240,7 @@ impl SpClient {
         cache_uri: &str,
         cache: Option<&AudioCache>,
         ready: R,
-        files: Option<Result<(Vec<AudioFileEntry>, Option<SongLoudness>), SpotifyError>>,
+        files: Option<Result<Vec<AudioFileEntry>, SpotifyError>>,
     ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
         // A track fetched for one quality is not the one asked for in another.
         let quality = self.chosen_quality();
@@ -1282,7 +1280,7 @@ impl SpClient {
         cache: Option<&AudioCache>,
         ready: &mut Option<R>,
         quality: AudioQuality,
-        files: Option<Result<(Vec<AudioFileEntry>, Option<SongLoudness>), SpotifyError>>,
+        files: Option<Result<Vec<AudioFileEntry>, SpotifyError>>,
     ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
         if let Some(remaining) = self.license_cooldown_remaining() {
             return Err(SpotifyError::Status {
@@ -1297,21 +1295,17 @@ impl SpClient {
         // Unpacking the decryption engine takes about as long as a request, so
         // it runs next to them.
         let engine = tokio::task::spawn_blocking(PlayPlayEngine::new);
-        let (files, loudness, token) = match files {
-            Some(Ok((files, loudness))) => (files, loudness, self.client_token_cached().await?),
+        let (files, token) = match files {
+            Some(Ok(files)) => (files, self.client_token_cached().await?),
             Some(Err(e)) => return Err(e),
             None => {
                 let (files, token) = tokio::join!(
                     self.audio_files_for_track(track_uri),
                     self.client_token_cached()
                 );
-                let (files, loudness) = files?;
-                (files, loudness, token?)
+                (files?, token?)
             }
         };
-        if let (Some(cache), Some(loudness)) = (cache, loudness) {
-            cache.levels().note(cache_uri, loudness)
-        }
         let mut token = token;
         let candidates = shared_format_access()
             .lock()
@@ -2128,11 +2122,8 @@ mod tests {
             .unwrap();
         rt.block_on(sp.download_from(&[&url], tx)).unwrap();
         let mut got = Vec::new();
-        loop {
-            match rx.try_recv().unwrap() {
-                Chunk::Data(data) => got.extend(data),
-                Chunk::End => break,
-            }
+        while let Chunk::Data(data) = rx.try_recv().unwrap() {
+            got.extend(data);
         }
         assert!(got == body);
         assert_eq!(*seen.lock().unwrap(), ["0-", "120000-"]);

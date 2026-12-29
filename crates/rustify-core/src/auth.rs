@@ -219,7 +219,7 @@ async fn dpop_refresh(
 /// Refreshes a standard (non-DPoP) OAuth refresh token, e.g. one obtained via
 /// the device authorization flow.
 pub async fn refresh_plain(refresh_token: &str) -> Result<RefreshedToken, SpotifyError> {
-    let client = crate::proxy::client_builder()
+    let client = reqwest::Client::builder()
         .user_agent(crate::client::SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
@@ -471,9 +471,7 @@ impl AuthSession {
                 new.is_empty() || old.is_empty() || old.eq_ignore_ascii_case(new)
             });
             let dbrts = fresh.as_ref().unwrap_or(&cached);
-            let nonce = if fresh.is_some() && !dbrts.nonce.is_empty() {
-                dbrts.nonce.clone()
-            } else if state.nonce.is_empty() {
+            let nonce = if fresh.is_some() && !dbrts.nonce.is_empty() || state.nonce.is_empty() {
                 dbrts.nonce.clone()
             } else {
                 state.nonce.clone()
@@ -562,7 +560,7 @@ async fn post_token(
         form_encode(&dbrts.refresh_token),
         CLIENT_ID
     );
-    let client = crate::proxy::client_builder()
+    let client = reqwest::Client::builder()
         .user_agent(crate::client::SPOTIFY_USER_AGENT)
         .build()?;
     let resp = client
@@ -700,7 +698,7 @@ fn der_ecdsa_to_raw(der: &[u8]) -> Result<Vec<u8>, SpotifyError> {
         if v.len() > 32 {
             return Err(SpotifyError::Io(std::io::Error::other("DER integer too long")));
         }
-        out.extend(std::iter::repeat(0).take(32 - v.len()));
+        out.extend(std::iter::repeat_n(0, 32 - v.len()));
         out.extend_from_slice(v);
         pos += len;
     }

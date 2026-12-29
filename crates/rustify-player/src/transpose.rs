@@ -32,7 +32,7 @@ impl Transpose {
         uri.starts_with("spotify:track:") || rustify_core::local_files::is_local_uri(uri)
     }
     pub(crate) fn shift(&self, track: &Track) -> f32 {
-        if Self::moves(&track.uri) && track.narration.is_none() { self.of(&track.uri) as f32 } else { 0. }
+        if Self::moves(&track.uri) { self.of(&track.uri) as f32 } else { 0. }
     }
 }
 

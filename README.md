@@ -51,9 +51,9 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <sub><b>Artist pages</b> — top tracks, albums, singles, bio and verified badges</sub>
     </td>
     <td width="50%">
-      <img src="docs/screenshots/equalizer.png" alt="Equalizer — 6-band Basic mode with Underwater effect">
+      <img src="docs/screenshots/home.png" alt="Home — shelves, recents and your library">
       <br>
-      <sub><b>Equalizer &amp; effects</b> — 6/12 bands, presets, auto preamp, limiter, spectrum and effects</sub>
+      <sub><b>Home</b> — shelves, recents and your library</sub>
     </td>
   </tr>
 </table>
@@ -68,7 +68,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Setup</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
       <br><br>
       <a href="#windows-installation">How to install</a>
     </td>
@@ -77,7 +77,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon &amp; Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">First launch</a>
     </td>
@@ -86,20 +86,20 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify_0.2.3_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.2">Rustify 0.2.2</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.zip">macOS ZIP</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-linux-x86_64.tar.gz">Linux tar.gz</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/SHA256SUMS.txt">SHA-256 checksums</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.3">Rustify 0.2.3</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-windows-x86_64.exe">Windows portable</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-macos-universal.zip">macOS ZIP</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-linux-x86_64.tar.gz">Linux tar.gz</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Choose one block. The packages add Rustify to your application menu. AppImage ru
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb &&
-sudo apt install ./rustify_0.2.2_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify_0.2.3_amd64.deb &&
+sudo apt install ./rustify_0.2.3_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.2.2-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.2.3-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.2.2-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.2.3-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · No root access required
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -181,18 +181,13 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - OAuth device-flow login;
 - Home with filters, search, library, playlists, albums, artists, and podcasts;
 - Podcasts at half to three times their speed, which go on where you stopped;
-- queue, shuffle, Smart Shuffle with similar songs, repeat, autoplay, and smooth track transitions;
+- queue, shuffle, repeat, autoplay, and smooth track transitions;
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;
-- all songs equally loud, like in Spotify, with the levels Loud, Normal and Quiet;
-- Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - One interface in the style of Spotify, with rounded panels and covers;
 - English interface with the Fredoka One typeface, in True Black: nothing but black and white, for OLED screens;
 - Mix: songs of a playlist or an album blend into each other on the beat, with tempo, key and an editor for every transition;
 - Songs in another key or at another tempo, each without changing the other: press the BPM or the key on the player;
 - Discord Rich Presence with a built-in application;
-- system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;
-- shortcuts of your choice, in Rustify and in other windows: turn on **Settings → Keyboard → Shortcuts in other windows**;
-- Spotify DJ for eligible Premium accounts: open DJ beside the volume slider, then type a request, pick a suggestion, or let DJ choose. The button that sends a request also stops it while DJ is still thinking. DJ's spoken introductions bypass the music equalizer. Use **Skip speech** to skip one introduction or **Auto-skip voice** to skip all of them;
 - [Spotify Connect (beta)](#spotify-connect-beta) for two-way playback control and device switching;
 - GitHub Releases auto-updates in an iOS-style sheet: **Update Now / Not Now**, download progress/pause, and SHA-256 verification;
 - one running copy: launching Rustify again brings the open window forward, and reinstalling closes it automatically;
@@ -221,16 +216,6 @@ Sign in to the same Spotify account on both devices and enable **Settings → Pl
 - To play something else in Rustify than in the Spotify app, turn off **Sync with Connect** at the bottom of the same panel. It is the same switch as in the settings.
 
 Remote volume control depends on the device. If the slider is disabled, adjust the volume on the device playing the music.
-
-## Proxy
-
-Choose the proxy in **Settings → Proxy**, or with **Proxy settings** on the sign-in screen:
-
-- **Auto** (default) uses the system proxy on Windows and macOS, and the `HTTPS_PROXY` and `ALL_PROXY` variables on every system. It does not read PAC scripts or a system proxy that is SOCKS only.
-- **No proxy** always connects directly.
-- **HTTP**, **SOCKS4**, and **SOCKS5** need a host and a port. HTTP and SOCKS5 also take a username and password. A SOCKS5 proxy looks up host names itself; with SOCKS4 your system does.
-
-**Apply and reconnect** stops playback and running downloads, and connects to Spotify again. The choice covers everything Rustify loads, including Spotify Connect and updates. The password is stored like your sign-in: encrypted on Windows and macOS, in a file only you can read on Linux.
 
 ## Windows installation
 
@@ -294,7 +279,6 @@ Windows release artifacts are built from this public repository by GitHub Action
 - Widevine / MP4 video tracks (music videos, video podcasts) are not supported;
 - audiobooks on a free account may require Premium (PlayPlay license 403);
 - Connect is experimental. Remote queue reordering, local network pairing, and Jam are unavailable;
-- Spotify DJ plays spoken introductions between tracks.
 
 ## License and third-party resources
 

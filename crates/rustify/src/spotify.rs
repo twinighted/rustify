@@ -1,11 +1,11 @@
 //! The Spotify look of the window: a bar with the search on top, panels on black below it, and
-//! the player along the bottom. Pages, menus and dialogs look at [`css::spotify`] where they differ.
+//! the player along the bottom.
 use super::*;
 use menus::Menu;
 use pages::Head;
 use rust_glass::{
     geometry::{lerp, smoothstep},
-    paint::{Feather, Painter},
+    paint::Feather,
     widgets::press::PressEffect,
 };
 use shell::{PAGE_MIN, RAIL, SLIDE};
@@ -38,11 +38,7 @@ pub fn page_column(w: f32) -> f32 {
 }
 /// From the edge of the page to its column. Plates of glass around the column need less.
 fn side_room() -> f32 {
-    if css::see_through() { SIDE + 6. } else { SIDE + 24. }
-}
-/// How far the plates on a page reach out of its column.
-pub fn plate_out() -> f32 {
-    side_room() - 12.
+    SIDE + 24.
 }
 /// Size of the cover in a page head that is `w` wide.
 pub fn head_cover(w: f32) -> f32 {
@@ -64,12 +60,6 @@ fn slab(id: &str, a: Rect) -> Panel {
 fn corner() -> f32 {
     css::active().radius.map_or(12., |r| r.min(24.))
 }
-/// A light line around what lies on the picture of a color theme. Nothing over a solid panel.
-fn rim(p: &mut Painter<'_>, a: Rect, corner: impl Into<Corner>) {
-    if css::see_through() {
-        p.stroke(a, corner, 1., css::active().surface_border.unwrap_or(Color::white(0.2)))
-    }
-}
 
 impl Desk {
     pub fn spotify_layout(&mut self, ctx: &mut Context) {
@@ -77,7 +67,7 @@ impl Desk {
         let gap = t.gap;
         self.v.library_typing = false;
         let strip = if self.v.fullscreen { 0. } else { chrome::top_inset(34.) };
-        let song = self.audio.now_playing.clone();
+        let has_song = self.audio.now_playing.is_some();
         let mix_editor = self.mixer.editor.is_some();
         let (mix_t, mix_full) = if mix_editor { self.mix_panel_motion(ctx) } else { (0., 0.) };
         // What opens next to the page stays on the side; the strip at the edge holds the song.
@@ -86,13 +76,13 @@ impl Desk {
             self.v.last_pane = self.v.pane;
         }
         // The song that plays leaves a strip at the edge of the window when it is closed.
-        let strip_mode = song.is_some() && !pane_mode && !mix_editor;
+        let strip_mode = has_song && !pane_mode && !mix_editor;
         let peek = ctx.animate_bool(Id::new("side-peek"), strip_mode && self.v.side_peek, Tuning::SMOOTH).max(0.);
         let closed = if strip_mode { lerp(sidebar::STRIP, sidebar::PEEK, peek) } else { 0. };
         // Hovering the closed strip grows it over the page edge; only an opened
         // panel resizes the page and its scroll bar.
         let reserved = if strip_mode { sidebar::STRIP } else { 0. };
-        let edge_strip = if song.is_some() { sidebar::STRIP } else { 0. };
+        let edge_strip = if has_song { sidebar::STRIP } else { 0. };
         let most = s.width() - 3. * gap - PAGE_MIN - edge_strip;
         // The panel opens in place of the strip.
         let side = if pane_mode { Some(self.side_width() + gap - edge_strip) } else { mix_editor.then_some(t.side + gap) };
@@ -129,7 +119,6 @@ impl Desk {
         let over = if covers && pane_mode && !mix_editor { side } else { Rect::default() };
         self.v.floating = [Rect { min: vec2(0., bottom), max: s.max }, over, Rect::default(), Rect::default(), if mix_editor { place.now } else { Rect::default() }];
 
-        self.dj.anchor = dj::NOWHERE;
         if expand < 0.999 {
             self.top_bar(ctx, rect(0., line, s.width(), TOP), 1. - expand);
             if !full_page {
@@ -148,7 +137,7 @@ impl Desk {
             } else {
                 main.shrink2(vec2(SIDE + 24., 0.))
             };
-            let inset = if css::see_through() { side_room() } else { SIDE };
+            let inset = SIDE;
             self.content(ctx, body, (1. - expand * 2.).max(0.), (inset, 32.), (inset, 32.), (0., 0.), 1., 0.);
             // After the page, whose scroll position it follows. It lies in the background all the same.
             self.page_panel(ctx, main, 1. - expand);
@@ -167,25 +156,16 @@ impl Desk {
             });
         }
         if expand < 0.999 {
-            let mut bar = self.v.floating[0];
-            if css::see_through() {
-                // It floats below the page, or below everything where that is too narrow for it.
-                let page = main.width() >= 760.;
-                let (left, right) = if page { (main.left(), main.right()) } else { (gap, s.right() - gap) };
-                bar = rect(left, bar.top(), right - left, BAR)
-            }
+            let bar = self.v.floating[0];
             region(ctx, "player", bar, |ui| {
                 ui.opacity = 1. - expand;
                 self.spotify_bar(ui, bar)
             });
         }
         if expand > 0.001 {
-            let color = self.cover_color(song.as_ref().map(|t| (&t.art, t.color)));
-            if css::see_through() {
-                ctx.background().fill(s, 0., Color::black(0.45 * expand))
-            } else {
-                ctx.background().gradient(s, 0., color.lerp(BLACK, 0.35).fade(expand), color.lerp(BLACK, 0.82).fade(expand), vec2(0., 1.))
-            }
+            let audio = self.audio.clone();
+            let color = self.cover_color(audio.now_playing.as_ref().map(|t| (&t.art, t.color)));
+            ctx.background().gradient(s, 0., color.lerp(BLACK, 0.35).fade(expand), color.lerp(BLACK, 0.82).fade(expand), vec2(0., 1.));
             let right = if pane_mode { side.left() } else { s.right() };
             let area = Rect { min: vec2(SIDE, strip + 16.), max: vec2(right - SIDE, s.bottom() - 16.) };
             self.stage(ctx, area, expand)
@@ -209,9 +189,7 @@ impl Desk {
                 let page_area = Rect { min: vec2(main.left(), top), max: vec2(page_right, bottom) };
                 let outside = p.add_mask(page_area, corner(), true, Feather::default());
                 let x = (page_right - corner()).max(main.left());
-                if !css::see_through() {
-                    p.with_mask(outside, |p| p.fill(rect(x, top, s.right() - x, bottom - top), 0., shade))
-                }
+                p.with_mask(outside, |p| p.fill(rect(x, top, s.right() - x, bottom - top), 0., shade));
                 slab("inspector", Rect { max: a.max + vec2(24., 0.), ..a }).presence(1. - expand).show(ctx, |ui| self.side_strip(ui, a, peek));
             } else {
                 self.v.side_peek = false
@@ -281,11 +259,6 @@ impl Desk {
     }
     /// The panel under the page, tinted by the page down to where its songs begin.
     fn page_panel(&mut self, ctx: &mut Context, a: Rect, shown: f32) {
-        if css::see_through() {
-            let mut p = ctx.background();
-            p.fill(a, corner(), panel_color().fade(shown));
-            return p.stroke(a, corner(), 1., css::active().surface_border.unwrap_or(Color::white(0.2)).fade(shown));
-        }
         let page = self.pages.get(&self.route).cloned();
         let art = match page.as_deref() {
             Some(Page::List(p)) => Some(&p.art),
@@ -356,7 +329,6 @@ impl Desk {
             let on = matches!(self.route, Route::Home(_));
             let round = button_corner(b.height());
             ui.painter().fill(b.expand(h), round, card_color().lerp(WHITE, 0.05 * h));
-            rim(&mut ui.painter(), b.expand(h), round);
             ui.painter().icon(b.center(), 24., Icon::Home, if on { text_color() } else { muted_color().lerp(text_color(), h) });
             if r.clicked() {
                 self.visit(Route::home())
@@ -419,7 +391,6 @@ impl Desk {
                 let (corner, shown) = (button_corner(PLACE), veil(t));
                 let mut p = ui.painter();
                 p.fill(pill, corner, card_color().lerp(WHITE, 0.08).fade(shown));
-                drop(p);
                 let clip = ui.clip;
                 ui.clip = clip.intersect(pill.shrink2(vec2(6., 0.)));
                 let at = rect(b.left() + LEAD - 8. * (1. - t.min(1.)), b.top(), whole - LEAD - 14., PLACE);
@@ -504,9 +475,6 @@ impl Desk {
         let (r, h) = hit(ui, "sort", s, tr("Sort and view"));
         let k = h.max(ui.ctx.popup_open(Self::sort_id()) as u8 as f32);
         let color = muted_color().lerp(text_color(), k);
-        if !on {
-            rim(&mut ui.painter(), s.expand2(vec2(4., -2.)).translate(vec2(-2., 0.)), Corner::Capsule)
-        }
         text(ui, sub(c, w - 24. - word, 2., word + 1., 32.), sort, 14., Weight::Regular, color.fade(named));
         ui.painter().icon(vec2(s.right() - 12., s.center().y), 16., self.extra.library_view.icon(), color);
         self.v.library_sort = s;
@@ -542,7 +510,6 @@ impl Desk {
         let t = ui.ctx.animate_bool(r.id.with("open"), open, Tuning::SNAP);
         let b = a.shrink(press(ui, &r));
         ui.painter().fill(b, button_corner(b.height()), card_color().lerp(WHITE, 0.06 * h.max(t)));
-        rim(&mut ui.painter(), b, button_corner(b.height()));
         let mid = if words { vec2(b.left() + 19., b.center().y) } else { b.center() };
         let color = if words { text_color() } else { muted_color().lerp(text_color(), h.max(t)) };
         let (sin, cos) = (t * std::f32::consts::FRAC_PI_4).sin_cos();
@@ -559,10 +526,6 @@ impl Desk {
     }
     fn spotify_bar(&mut self, ui: &mut Ui, a: Rect) {
         let w = a.width();
-        let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
-        if speaking {
-            self.v.seek = None;
-        }
         let side = w * 0.3;
         let art = sub(a, 12., 12., 56., 56.);
         self.now_cover(ui, art);
@@ -572,12 +535,11 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
-        let song = self.audio.now_playing.clone();
-        let tempo = song.as_ref().filter(|t| t.narration.is_none() && t.uri.starts_with("spotify:track:")).and_then(|t| {
+        let audio = self.audio.clone();
+        let tempo = audio.now_playing.as_ref().filter(|t| t.uri.starts_with("spotify:track:")).and_then(|t| {
             if let Some(tempo) = self.tempo(&t.uri).cloned() {
                 return Some(tempo);
             }
-            let audio = self.audio.clone();
             let ahead = audio.upcoming.iter().map(|i| i.track.uri.as_str());
             self.want_tempos(&t.uri, audio.upcoming.len(), ahead.chain([t.uri.as_str()]));
             None
@@ -585,12 +547,9 @@ impl Desk {
         self.track_line_tempo(ui, sub(a, 80., 20., side - 88., 48.), 14., tempo.as_ref());
         let mid = (w * 0.4).min(722.);
         self.transport(ui, vec2(a.center().x, a.top() + 27.), 0.78);
-        if !speaking {
-            self.progress(ui, sub(a, (w - mid) * 0.5, 45., mid, 32.));
-        }
+        self.progress(ui, sub(a, (w - mid) * 0.5, 45., mid, 32.));
         // What the other tools leave next to the timeline. The slider gets shorter before it goes.
-        let dj = if self.dj_access == Some(true) { 42. } else { 0. };
-        let room = (w - 146. - dj - (w + mid) * 0.5 - 8.).min(134.);
+        let room = (w - 146. - (w + mid) * 0.5 - 8.).min(134.);
         let loud = room >= 90.;
         let mut x = w - 44.;
         self.more_button(ui, sub(a, x, 23., 34., 34.), loud);
@@ -604,7 +563,6 @@ impl Desk {
                 self.flip(pane)
             }
         }
-        self.dj_button(ui, sub(a, x - 40., 22., 36., 36.))
     }
     // ----- page heads -----
 
@@ -699,8 +657,7 @@ impl Desk {
             h.facts.join(" • ")
         };
         text(ui, sub(line, x, 0., w - x, 24.), &facts, 12.5, Weight::Regular, WHITE);
-        let clear = css::see_through();
-        ui.space(if clear { plate_out() + 10. } else { SIDE * 2. });
+        ui.space(SIDE * 2.);
         let a = row(ui, 56.);
         let end = self.actions(ui, a, h, order);
         self.v.head_actions = Rect { min: a.min + vec2(end + 8., 0.), max: a.max };

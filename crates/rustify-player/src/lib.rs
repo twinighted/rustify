@@ -3,7 +3,6 @@
 //! read immutable snapshots.
 
 mod ab_repeat;
-mod level;
 mod loader;
 mod preview;
 mod paces;
@@ -13,13 +12,10 @@ pub use paces::{Paces, SONG_PACE};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
-use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
-pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
+use rustify_audio::{Player as AudioOutput, StreamDecoder};
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
-pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, Spectrum};
 use rustify_core::catalog::{self, Track};
-pub use rustify_core::VolumeLevel;
-use rustify_core::{loudness::Levels, ApiClient, AudioCache, AuthSession, Loudness, SongLoudness, SpClient, SpotifyError};
+use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
 
 /// How many consecutive license-restricted tracks auto-advance may skip before
 /// stopping with the last error.
@@ -131,14 +127,7 @@ pub struct PlayerState {
     pub context_revision: u64,
     pub context_index: usize,
     pub shuffle: bool,
-    /// Songs that are not in the context are mixed into it. Only while it is shuffled.
-    pub smart_shuffle: bool,
-    /// The uris of those songs.
-    pub suggested: Arc<HashSet<String>>,
-    /// While one of them is on: the song of the context to go on from when it cannot come back.
-    pub before_suggested: Option<String>,
     pub repeat: RepeatMode,
-    pub auto_advance: bool,
     /// Similar songs go on after the last one of the context.
     pub autoplay: bool,
     pub audio_loading: bool,
@@ -181,7 +170,6 @@ pub struct PlayerState {
     pub sample_rate: u32,
     /// What the last track was played through. Empty before the first one.
     pub audio_backend: &'static str,
-    pub dj_level: f32,
     pub upcoming: Arc<Vec<UpcomingItem>>,
 }
 
@@ -195,11 +183,7 @@ impl Default for PlayerState {
             context_revision: 0,
             context_index: 0,
             shuffle: false,
-            smart_shuffle: false,
-            suggested: Arc::default(),
-            before_suggested: None,
             repeat: RepeatMode::Off,
-            auto_advance: true,
             autoplay: true,
             audio_loading: false,
             playing: false,
@@ -226,7 +210,6 @@ impl Default for PlayerState {
             stream_format: None,
             sample_rate: 0,
             audio_backend: "",
-            dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
         }
     }
@@ -247,16 +230,11 @@ impl PlayerState {
     }
 
     fn ab_output_available(&self, duration_ms: u64) -> bool {
-        duration_ms >= MIN_AB_GAP_MS && self.now_playing.as_ref().is_some_and(|t| t.narration.is_none())
+        duration_ms >= MIN_AB_GAP_MS
     }
 
     pub fn is_context_active(&self, uri: &str) -> bool {
         self.context_uri == uri && self.now_playing.is_some()
-    }
-
-    /// Whether Smart Shuffle brought this song.
-    pub fn is_suggested(&self, uri: &str) -> bool {
-        self.suggested.contains(uri)
     }
 }
 
@@ -287,23 +265,14 @@ pub enum PlayerCommand {
     SeekMs(u64),
     SetAbRepeat { generation: u64, action: AbRepeatAction },
     SetVolume(f32),
-    SetEqualizer {
-        enabled: bool,
-        gains: [f32; EQ_BANDS],
-    },
-    /// Plays all songs equally loud, or as they are.
-    Normalize(Option<VolumeLevel>),
     /// Plays songs in other keys from here on.
     SetTranspose(Transpose),
     /// Plays songs at other tempos from here on.
     SetPaces(Paces),
     ToggleShuffle,
     SetShuffle(bool),
-    /// Shuffles, and mixes similar songs into the context. Without it the context stays shuffled.
-    SetSmartShuffle(bool),
     CycleRepeat,
     SetRepeat(RepeatMode),
-    SetAutoAdvance(bool),
     /// Whether similar songs go on after the last one of the context.
     SetAutoplay(bool),
     /// How the songs of a context go over into each other, by the uris of the outgoing and the
@@ -334,8 +303,6 @@ pub enum PlayerCommand {
     PlayUpcoming(usize),
     /// Moves a track within the user queue, context order or autoplay tail.
     MoveUpcoming { from: usize, to: usize },
-    AppendDj { revision: u64, tracks: Vec<Track> },
-    SkipDjSpeech(bool),
     /// How fast podcasts are played.
     SetPace(f32),
     Stop,
@@ -405,15 +372,12 @@ fn wake_key(state: &PlayerState) -> u64 {
     put(state.volume.to_bits() as u64);
     put(state.pace.to_bits() as u64);
     put(state.song_pace.to_bits() as u64);
-    // The DJ mark's level moves the panel's own animation, so it is not news for a resting window.
     put(state.ab_repeat_available as u64);
     put(state.duration_ms);
     put(state.context_index as u64);
     put(state.context_len as u64);
     put(state.shuffle as u64);
-    put(state.smart_shuffle as u64);
     put(state.repeat as u64);
-    put(state.auto_advance as u64);
     put(state.autoplay as u64);
     put(state.mix_preview.map_or(0, |p| (p.to_bits() as u64) << 1 | 1));
     put(state.clip.map_or(0, |p| (p.to_bits() as u64) << 1 | 1));
@@ -429,9 +393,8 @@ fn wake_key(state: &PlayerState) -> u64 {
             put(end_ms);
         }
     }
-    // New arcs come with a changed queue or suggestions.
+    // New arcs come with a changed queue.
     put(Arc::as_ptr(&state.upcoming) as usize as u64);
-    put(Arc::as_ptr(&state.suggested) as usize as u64);
     for b in state.context_uri.bytes() {
         put(b as u64);
     }
@@ -467,7 +430,6 @@ type PlaybackWake = Arc<PlaybackNotifier>;
 /// A handle to the background player service.
 #[derive(Clone)]
 pub struct Player {
-    eq: Arc<EqShared>,
     tx: Sender<PlayerCommand>,
     shared: Arc<Mutex<Arc<PlayerState>>>,
     wake: Arc<Wake>,
@@ -487,8 +449,6 @@ impl Player {
         let shared = Arc::new(Mutex::new(Arc::new(PlayerState::default())));
         let wake = Arc::new(Wake::default());
         let shared2 = shared.clone();
-        let eq = Arc::new(EqShared::new());
-        let output_eq = eq.clone();
         let wake_engine = wake.clone();
         let playback_wake = PlaybackWake::default();
         let engine_wake = playback_wake.clone();
@@ -504,11 +464,11 @@ impl Player {
             };
             let sp = loader.sp.clone();
             loader.spawn(async move { sp.warm_up().await });
-            let mut engine = Engine::new(shared2, rx, loader, cache, output_eq, wake_engine);
+            let mut engine = Engine::new(shared2, rx, loader, cache, wake_engine);
             engine.playback_wake = engine_wake;
             engine.run();
         });
-        Self { tx, shared, eq, wake, playback_wake }
+        Self { tx, shared, wake, playback_wake }
     }
 
     /// Calls `wake` when what the window shows changes, so it can rest between changes.
@@ -580,25 +540,12 @@ impl Player {
         self.send(PlayerCommand::ReloadAudio);
     }
 
-    pub fn set_equalizer(&self, enabled: bool, gains: [f32; EQ_BANDS]) {
-        self.eq.set(enabled, &gains);
-    }
-
-    /// Plays all songs equally loud, or as they are.
-    pub fn normalize(&self, level: Option<VolumeLevel>) {
-        self.send(PlayerCommand::Normalize(level));
-    }
-
     pub fn set_transpose(&self, transpose: Transpose) {
         self.send(PlayerCommand::SetTranspose(transpose));
     }
 
     pub fn set_paces(&self, paces: Paces) {
         self.send(PlayerCommand::SetPaces(paces));
-    }
-
-    pub fn equalizer(&self) -> &EqShared {
-        &self.eq
     }
 
     pub fn toggle_shuffle(&self) {
@@ -609,20 +556,12 @@ impl Player {
         self.send(PlayerCommand::SetShuffle(on));
     }
 
-    pub fn set_smart_shuffle(&self, on: bool) {
-        self.send(PlayerCommand::SetSmartShuffle(on));
-    }
-
     pub fn cycle_repeat(&self) {
         self.send(PlayerCommand::CycleRepeat);
     }
 
     pub fn set_repeat(&self, mode: RepeatMode) {
         self.send(PlayerCommand::SetRepeat(mode));
-    }
-
-    pub fn set_auto_advance(&self, on: bool) {
-        self.send(PlayerCommand::SetAutoAdvance(on));
     }
 
     pub fn set_autoplay(&self, on: bool) {
@@ -654,9 +593,6 @@ impl Player {
     }
 }
 
-/// Smart Shuffle has one suggestion after so many songs of the context.
-const SONGS_PER_PICK: usize = 3;
-
 /// Pure queue/context state machine, independent of audio I/O.
 pub struct QueueModel {
     pub context_tracks: Vec<Track>,
@@ -667,19 +603,12 @@ pub struct QueueModel {
     pub repeat: RepeatMode,
     shuffle_order: Vec<usize>,
     shuffle_pos: usize,
-    smart: bool,
-    /// How many songs at the end of `context_tracks` are suggestions. `shuffle_order` spreads them, so
-    /// there are none without it.
-    picks: usize,
     pub up_next: Vec<Track>,
-    pub auto_advance: bool,
     autoplay_tracks: Vec<Track>,
     autoplay_next: usize,
     autoplay_current: Option<usize>,
     seen_uris: HashSet<String>,
-    before_dj: Option<(bool, RepeatMode, bool)>,
     revision: u64,
-    skip_dj_speech: bool,
     blocked_artists: HashSet<String>,
     /// Songs Spotify said cannot be played, and that indeed could not.
     broken: HashSet<String>,
@@ -698,17 +627,12 @@ impl Default for QueueModel {
             repeat: RepeatMode::Off,
             shuffle_order: Vec::new(),
             shuffle_pos: 0,
-            smart: false,
-            picks: 0,
             up_next: Vec::new(),
-            auto_advance: true,
             autoplay_tracks: Vec::new(),
             autoplay_next: 0,
             autoplay_current: None,
             seen_uris: HashSet::new(),
-            before_dj: None,
             revision: 0,
-            skip_dj_speech: false,
             blocked_artists: HashSet::new(),
             broken: HashSet::new(),
             mix_context: String::new(),
@@ -765,23 +689,9 @@ impl QueueModel {
             return;
         }
         let len = tracks.len();
-        let mut start = start.min(len - 1);
-        if uri == rustify_core::dj::URI {
-            if self.skip_dj_speech {
-                start = (start..len).find(|i| tracks[*i].narration.is_none()).unwrap_or(start);
-            }
-            self.before_dj.get_or_insert((self.shuffle, self.repeat, self.auto_advance));
-            self.shuffle = false;
-            self.repeat = RepeatMode::Off;
-            self.auto_advance = true;
-        } else if let Some((shuffle, repeat, advance)) = self.before_dj.take() {
-            self.shuffle = shuffle;
-            self.repeat = repeat;
-            self.auto_advance = advance;
-        }
+        let start = start.min(len - 1);
         self.revision = self.revision.wrapping_add(1);
         self.context_tracks = tracks;
-        self.picks = 0;
         self.context_label = label;
         self.context_uri = uri;
         self.context_index = start;
@@ -801,18 +711,6 @@ impl QueueModel {
 
     pub fn set_single(&mut self, track: Track) {
         self.set_context(track.title.clone(), String::new(), vec![track], 0);
-    }
-
-    fn append_dj(&mut self, revision: u64, tracks: Vec<Track>) {
-        if self.context_uri != rustify_core::dj::URI || self.revision != revision {
-            return;
-        }
-        self.revision = self.revision.wrapping_add(1);
-        // Keep a short rewind history without retaining hours of narration.
-        let drop_count = self.context_index.saturating_sub(32);
-        self.context_tracks.drain(..drop_count);
-        self.context_index -= drop_count;
-        self.context_tracks.extend(tracks);
     }
 
     /// Appends an autoplay continuation, skipping tracks already seen in this
@@ -838,7 +736,7 @@ impl QueueModel {
 
     fn reset_shuffle(&mut self, first: usize) {
         if self.shuffle && !self.context_tracks.is_empty() {
-            self.shuffle_order = self.new_order(first, time_seed(first));
+            self.shuffle_order = shuffle_with_seed(self.context_tracks.len(), first, time_seed(first));
             self.shuffle_pos = 0;
         } else {
             self.shuffle_order.clear();
@@ -861,113 +759,7 @@ impl QueueModel {
             return;
         }
         self.shuffle = on;
-        if !on {
-            self.smart = false;
-            self.drop_picks();
-        }
         self.reset_shuffle(self.context_index);
-    }
-
-    /// Turns Smart Shuffle on, which also shuffles, or off, which leaves the rest shuffled.
-    pub fn set_smart(&mut self, on: bool) {
-        if on {
-            self.set_shuffle(true);
-        } else {
-            self.drop_picks();
-        }
-        self.smart = on;
-    }
-
-    /// How many songs the context has of its own.
-    fn own_len(&self) -> usize {
-        self.context_tracks.len() - self.picks
-    }
-
-    /// While a suggestion is on, the context's own song before it, or the next one if there is none.
-    fn before_pick(&self) -> Option<usize> {
-        let own = self.own_len();
-        if self.context_index < own {
-            return None;
-        }
-        let (played, ahead) = self.shuffle_order.split_at(self.shuffle_pos.min(self.shuffle_order.len()));
-        played.iter().rev().chain(ahead).find(|i| **i < own).copied()
-    }
-
-    #[cfg(test)]
-    fn is_pick(&self, uri: &str) -> bool {
-        self.context_tracks[self.own_len()..].iter().any(|t| t.uri == uri)
-    }
-
-    /// A new shuffled order from `first` on, with the suggestions spread evenly.
-    fn new_order(&self, first: usize, seed: u64) -> Vec<usize> {
-        let (own, len) = (self.own_len(), self.context_tracks.len());
-        if self.picks == 0 || own == 0 {
-            return shuffle_with_seed(len, first, seed);
-        }
-        let from = if first < own { first } else { seed as usize % own };
-        let mut songs = shuffle_with_seed(own, from, seed).into_iter();
-        let mut order = Vec::with_capacity(len);
-        order.extend(if first < own { songs.next() } else { Some(first) });
-        for pick in (own..len).filter(|i| *i != first) {
-            order.extend(songs.by_ref().take(SONGS_PER_PICK));
-            order.push(pick);
-        }
-        order.extend(songs);
-        order
-    }
-
-    /// Whether the suggestions are about to run out while there are songs to put more between.
-    fn wants_picks(&self) -> bool {
-        if !self.smart || !self.shuffle || self.shuffle_order.len() != self.context_tracks.len() {
-            return false;
-        }
-        let own = self.own_len();
-        let ahead = &self.shuffle_order[(self.shuffle_pos + 1).min(self.shuffle_order.len())..];
-        let songs_after = ahead.iter().rev().take_while(|i| **i < own).count();
-        songs_after >= SONGS_PER_PICK && ahead.iter().filter(|i| **i >= own).count() < 2
-    }
-
-    /// Mixes suggestions into what is still to come, after the ones that are there. Returns how many
-    /// found a place. The others are not kept.
-    fn insert_picks(&mut self, tracks: Vec<Track>) -> usize {
-        if !self.smart || !self.shuffle || self.shuffle_order.len() != self.context_tracks.len() {
-            return 0;
-        }
-        let own = self.own_len();
-        let last = self.shuffle_order.iter().rposition(|i| *i >= own).unwrap_or(0);
-        let mut at = last.max(self.shuffle_pos);
-        let before = self.picks;
-        for t in tracks {
-            if at + SONGS_PER_PICK >= self.shuffle_order.len() {
-                break;
-            }
-            if t.uri.is_empty() || !t.is_playable() || self.is_blocked(&t) || !self.seen_uris.insert(t.uri.clone()) {
-                continue;
-            }
-            at += SONGS_PER_PICK + 1;
-            self.shuffle_order.insert(at, self.context_tracks.len());
-            self.context_tracks.push(t);
-            self.picks += 1;
-        }
-        self.picks - before
-    }
-
-    /// Takes the suggestions out again. If one of them plays, the context goes on from its own last song.
-    fn drop_picks(&mut self) {
-        if self.picks == 0 {
-            return;
-        }
-        let own = self.own_len();
-        let played = &self.shuffle_order[..self.shuffle_order.len().min(self.shuffle_pos + 1)];
-        self.shuffle_pos = played.iter().filter(|i| **i < own).count().saturating_sub(1);
-        self.shuffle_order.retain(|i| *i < own);
-        if self.context_index >= own {
-            self.context_index = self.shuffle_order.get(self.shuffle_pos).copied().unwrap_or(0);
-        }
-        for t in self.context_tracks.drain(own..) {
-            self.seen_uris.remove(&t.uri);
-        }
-        self.picks = 0;
     }
 
     pub fn toggle_shuffle(&mut self) {
@@ -990,7 +782,7 @@ impl QueueModel {
         }
         if self.shuffle {
             if self.shuffle_order.len() != len {
-                self.shuffle_order = self.new_order(self.context_index.min(len - 1), time_seed(1));
+                self.shuffle_order = shuffle_with_seed(len, self.context_index.min(len - 1), time_seed(1));
                 self.shuffle_pos = 0;
             }
             let mut n = self.shuffle_pos + 1;
@@ -1003,8 +795,8 @@ impl QueueModel {
                 n += 1;
             }
             if self.repeat == RepeatMode::Context {
-                let start = (time_seed(2) as usize) % self.own_len().max(1);
-                self.shuffle_order = self.new_order(start, time_seed(start));
+                let start = (time_seed(2) as usize) % len.max(1);
+                self.shuffle_order = shuffle_with_seed(len, start, time_seed(start));
                 self.shuffle_pos = 0;
                 return Some(start);
             }
@@ -1036,10 +828,7 @@ impl QueueModel {
             };
             self.context_index = idx;
             if let Some(track) = self.context_tracks.get(idx) {
-                if track.is_playable()
-                    && !self.is_blocked(track)
-                    && !(self.skip_dj_speech && track.narration.is_some())
-                {
+                if track.is_playable() && !self.is_blocked(track) {
                     self.autoplay_current = None;
                     return Some(track.clone());
                 }
@@ -1068,7 +857,7 @@ impl QueueModel {
         let len = self.context_tracks.len();
         let wraps = self.repeat == RepeatMode::Context;
         let song = |i: usize| {
-            self.context_tracks.get(i).filter(plays).filter(|t| !(self.skip_dj_speech && t.narration.is_some()))
+            self.context_tracks.get(i).filter(plays)
         };
         let next = if self.shuffle {
             let next = self.shuffle_order.iter().skip(self.shuffle_pos + 1).find_map(|&i| song(i));
@@ -1085,11 +874,10 @@ impl QueueModel {
 
     /// The song `current` is to be blended into, and how.
     fn next_blend(&self, current: &Track) -> Option<(&Track, Blend)> {
-        if !self.auto_advance || self.repeat == RepeatMode::Track
-            || self.blends.is_empty() || self.context_uri != self.mix_context {
+        if self.repeat == RepeatMode::Track || self.blends.is_empty() || self.context_uri != self.mix_context {
             return None;
         }
-        let next = self.peek_next().filter(|t| t.narration.is_none())?;
+        let next = self.peek_next()?;
         let blend = self.blends.get(&(current.uri.clone(), next.uri.clone()))?;
         Some((next, *blend))
     }
@@ -1144,13 +932,6 @@ impl QueueModel {
                 }
             }
             None
-        } else if self.skip_dj_speech && self.before_dj.is_some() {
-            let idx = (0..self.context_index).rev().find(|i| {
-                let t = &self.context_tracks[*i];
-                t.narration.is_none() && !self.is_blocked(t)
-            })?;
-            self.context_index = idx;
-            self.context_tracks.get(idx).cloned()
         } else {
             if self.context_index > 0 {
                 for idx in (0..self.context_index).rev() {
@@ -1245,9 +1026,6 @@ impl QueueModel {
             }
         } else {
             for idx in self.context_index + 1..len {
-                if self.skip_dj_speech && self.context_tracks[idx].narration.is_some() {
-                    continue;
-                }
                 if self.is_blocked(&self.context_tracks[idx]) {
                     continue;
                 }
@@ -1412,13 +1190,6 @@ struct AutoplayJob {
     rx: Receiver<Result<Vec<Track>, String>>,
 }
 
-/// A request for the suggestions of Smart Shuffle.
-struct PicksJob {
-    /// The context it is for.
-    revision: u64,
-    job: AutoplayJob,
-}
-
 /// The song that is to be mixed into the end of the current one.
 struct ComingSong {
     track: Track,
@@ -1461,21 +1232,11 @@ struct Engine {
     stop_requested: bool,
     autoplay: Option<AutoplayJob>,
     autoplay_suppress: Option<(String, String)>,
-    picks: Option<PicksJob>,
-    picks_suppress: Option<(String, String)>,
-    eq: Arc<EqShared>,
     transpose: Transpose,
     paces: Paces,
-    normalize: Option<VolumeLevel>,
-    levels: Arc<Levels>,
-    /// The state of `levels` that is in the sound.
-    levels_seen: u64,
-    /// Songs whose loudness was or is being measured since the start.
-    measured: HashSet<String>,
     /// The pending track was chosen by playback finishing, not by a user action.
     pending_auto: bool,
     auto_skips: u8,
-    dj_levels: Vec<f32>,
     device_losses: Vec<Instant>,
     coming: Option<ComingSong>,
     bypassed_from: Option<String>,
@@ -1507,13 +1268,9 @@ impl Engine {
         rx: Receiver<PlayerCommand>,
         loader: Loader,
         cache: AudioCache,
-        eq: Arc<EqShared>,
         wake: Arc<Wake>,
     ) -> Self {
-        let state = PlayerState {
-            auto_advance: true,
-            ..Default::default()
-        };
+        let state = PlayerState::default();
         Self {
             output: None,
             shared,
@@ -1523,10 +1280,6 @@ impl Engine {
             rx,
             loader,
             active: None,
-            levels: cache.levels(),
-            levels_seen: 0,
-            measured: HashSet::new(),
-            normalize: Some(VolumeLevel::default()),
             cache,
             queue: QueueModel::new(),
             state,
@@ -1539,14 +1292,10 @@ impl Engine {
             stop_requested: false,
             autoplay: None,
             autoplay_suppress: None,
-            picks: None,
-            picks_suppress: None,
-            eq,
             transpose: Transpose::default(),
             paces: Paces::default(),
             pending_auto: false,
             auto_skips: 0,
-            dj_levels: Vec::new(),
             device_losses: Vec::new(),
             coming: None,
             bypassed_from: None,
@@ -1557,7 +1306,7 @@ impl Engine {
     }
 
     fn can_autoplay(&self) -> bool {
-        self.state.autoplay && self.queue.before_dj.is_none() && self.queue.auto_advance && self.queue.repeat == RepeatMode::Off
+        self.state.autoplay && self.queue.repeat == RepeatMode::Off
     }
 
     /// Playback context used for autoplay resolution: the real context URI,
@@ -1621,52 +1370,11 @@ impl Engine {
         AutoplayJob { key, rx }
     }
 
-    /// Asks for suggestions while there are still some to come, or right after Smart Shuffle was turned on.
-    fn maybe_request_picks(&mut self) {
-        if self.picks.is_some() || !self.queue.wants_picks() {
-            return;
-        }
-        let Some(key) = self.autoplay_seed().filter(|key| self.picks_suppress.as_ref() != Some(key)) else {
-            return;
-        };
-        self.picks = Some(PicksJob { revision: self.queue.revision, job: self.request_similar(key) });
-    }
-
-    /// Mixes the suggestions in when they are there. Without them the context just goes on, and the next
-    /// song asks again.
-    fn absorb_picks(&mut self) {
-        let Some(res) = self.picks.as_ref().map(|p| p.job.rx.try_recv()) else {
-            return;
-        };
-        if matches!(res, Err(TryRecvError::Empty)) {
-            return;
-        }
-        let Some(PicksJob { revision, job }) = self.picks.take() else {
-            return;
-        };
-        if revision != self.queue.revision {
-            return;
-        }
-        let added = match res {
-            Ok(Ok(tracks)) => self.queue.insert_picks(tracks),
-            _ => 0,
-        };
-        if added > 0 {
-            self.sync_queue_state();
-            self.publish();
-        } else {
-            self.picks_suppress = Some(job.key);
-        }
-    }
-
     /// Moves a finished autoplay prefetch into the queue while the last context
     /// track is still playing. This makes manual Next work at the end and lets
     /// `upcoming` show the continuation immediately.
     fn absorb_autoplay(&mut self) {
-        let fetched = match self.autoplay.as_ref() {
-            Some(job) => Some((job.key.clone(), job.rx.try_recv())),
-            None => None,
-        };
+        let fetched = self.autoplay.as_ref().map(|job| (job.key.clone(), job.rx.try_recv()));
         let Some((key, res)) = fetched else {
             return;
         };
@@ -1676,7 +1384,7 @@ impl Engine {
                 if self.queue.append_autoplay(tracks) > 0 {
                     self.sync_queue_state();
                     self.publish();
-                    if self.state.playing && self.queue.auto_advance {
+                    if self.state.playing {
                         self.prefetch_next();
                     }
                 } else {
@@ -1775,15 +1483,11 @@ impl Engine {
                     }
                 }
             }
-            let result = match self.autoplay.as_ref() {
-                Some(job) => match job.rx.try_recv() {
-                    Ok(res) => Some(res),
-                    Err(TryRecvError::Empty) => None,
-                    Err(TryRecvError::Disconnected) => {
-                        Some(Err("autoplay worker stopped".to_string()))
-                    }
-                },
-                None => return None,
+            let job = self.autoplay.as_ref()?;
+            let result = match job.rx.try_recv() {
+                Ok(res) => Some(res),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("autoplay worker stopped".to_string())),
             };
             if let Some(res) = result {
                 self.autoplay = None;
@@ -1801,7 +1505,6 @@ impl Engine {
     }
 
     fn prefetch_uri(&mut self, uri: &str) {
-        self.measure(uri);
         if uri.is_empty()
             || rustify_core::local_files::is_local_uri(uri)
             || self.cache.open(uri).is_some()
@@ -1819,16 +1522,10 @@ impl Engine {
     /// Warm the shared in-memory/disk cache for the next queue item in the
     /// background so auto-advance can start without a network round trip.
     fn prefetch_next(&mut self) {
-        if !self.queue.auto_advance || self.queue.repeat == RepeatMode::Track {
+        if self.queue.repeat == RepeatMode::Track {
             return;
         }
-        let Some(next) = self
-            .queue
-            .upcoming(4)
-            .into_iter()
-            .map(|u| u.track)
-            .find(|t| t.narration.is_none())
-        else {
+        let Some(next) = self.queue.upcoming(4).into_iter().map(|u| u.track).next() else {
             return;
         };
         if next.duration_ms > 10 * 60 * 1000 {
@@ -1869,25 +1566,18 @@ impl Engine {
     fn sync_queue_state(&mut self) {
         self.state.context_uri = self.queue.context_uri.clone();
         self.state.context_label = self.queue.context_label.clone();
-        // Others only know the songs of the context itself, and count those.
-        let before = self.queue.before_pick();
-        self.state.context_len = self.queue.own_len();
+        self.state.context_len = self.queue.context_tracks.len();
         self.state.context_revision = self.queue.revision;
-        self.state.context_index = before.unwrap_or(self.queue.context_index);
+        self.state.context_index = self.queue.context_index;
         self.state.shuffle = self.queue.shuffle;
-        self.state.smart_shuffle = self.queue.smart && self.queue.shuffle;
-        let picks = &self.queue.context_tracks[self.queue.own_len()..];
-        self.state.suggested = Arc::new(picks.iter().map(|t| t.uri.clone()).collect());
-        self.state.before_suggested = before.map(|i| self.queue.context_tracks[i].uri.clone());
         self.state.repeat = self.queue.repeat;
-        self.state.auto_advance = self.queue.auto_advance;
         self.state.upcoming = Arc::new(self.queue.upcoming(64));
         self.refresh_duration();
     }
 
     fn fade_player(&mut self) {
         // The next track can load while the old one fades out.
-        let next = self.pending.as_ref().filter(|t| t.narration.is_none());
+        let next = self.pending.as_ref();
         if let Some(uri) = next.map(|t| t.uri.clone()) {
             self.start_load(&uri);
         }
@@ -1993,7 +1683,7 @@ impl Engine {
     /// Picks the track after one that cannot be played. Only for tracks the
     /// player chose itself: a track the user picked should report its error.
     fn skip_broken(&mut self, auto: bool, track: &Track) -> Option<Track> {
-        if !auto || !self.queue.auto_advance {
+        if !auto {
             return None;
         }
         if !track.playable {
@@ -2059,7 +1749,6 @@ impl Engine {
                 self.coming = Some(ComingSong { track, blend, stage: ComingStage::Fetching });
             }
         }
-        let gain = self.coming.as_ref().map_or(1., |c| self.gain(&c.track.uri));
         let (Some(coming), Some(player)) = (&mut self.coming, &self.player) else { return };
         match &coming.stage {
             ComingStage::Fetching if coming.blend.leave_ms - pos <= BLEND_OPEN_MS => {
@@ -2086,7 +1775,7 @@ impl Engine {
                 Ok(Ok((format, audio))) => {
                     let rate = audio.sample_rate();
                     let label = Self::audio_format_label(format, rate);
-                    let audio = audio.transposed(self.transpose.shift(&coming.track)).paced(self.paces.pace(&coming.track)).levelled(gain);
+                    let audio = audio.transposed(self.transpose.shift(&coming.track)).paced(self.paces.pace(&coming.track));
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
                         ComingStage::Ready(label, format, rate)
                     } else {
@@ -2140,7 +1829,6 @@ impl Engine {
             // It may have been changed while the output went over to this song.
             self.apply_transpose();
             self.apply_paces();
-            self.apply_gain();
         }
         if changed {
             self.publish();
@@ -2194,27 +1882,6 @@ impl Engine {
         'load: loop {
             track = self.begin_track(track);
             self.release_load(Some(&track.uri));
-            if let Some(clip) = &track.narration {
-                match clip.decode() {
-                    Ok(audio) => {
-                        let window = (audio.sample_rate as usize / 40 * audio.channels as usize).max(1);
-                        self.dj_levels = audio.samples.chunks(window).map(|samples| {
-                            let energy = samples.iter().map(|s| s*s).sum::<f32>() / samples.len() as f32;
-                            (energy.sqrt() * 5.).min(1.)
-                        }).collect();
-                        self.play_audio(track, 101, audio)
-                    }
-                    Err(_) => {
-                        if let Some(next) = self.queue.next_track(true) {
-                            self.sync_queue_state();
-                            track = next;
-                            continue 'load;
-                        }
-                        self.fail("DJ voice unavailable".into());
-                    }
-                }
-                return;
-            }
             if rustify_core::local_files::is_local_uri(&track.uri) {
                 self.state.format_label = "Decoding local file…".into();
                 self.state.stream_format = None;
@@ -2339,9 +2006,8 @@ impl Engine {
 
     fn play_stream(&mut self, track: Track, format: u32, audio: StreamDecoder) {
         let sample_rate = audio.sample_rate();
-        self.measure(&track.uri);
         let output = AudioOutput::play_decoder(
-            audio.transposed(self.transpose.shift(&track)).paced(self.paces.pace(&track)).levelled(self.gain(&track.uri)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
+            audio.transposed(self.transpose.shift(&track)).paced(self.paces.pace(&track)), track.duration_ms, self.output.as_deref(), self.state.volume, &stream_title(&track),
         );
         self.start_output(output, track.duration_ms, format, sample_rate);
     }
@@ -2408,8 +2074,6 @@ impl Engine {
         self.state.playback_generation = self.state.playback_generation.wrapping_add(1);
         self.state.ab_repeat_available = false;
         self.state.ab_repeat.clear();
-        self.dj_levels.clear();
-        self.state.dj_level = 0.;
         self.state.now_playing = Some(track.clone());
         self.state.audio_loading = true;
         self.state.playing = false;
@@ -2576,27 +2240,6 @@ impl Engine {
             PlayerCommand::MuteClip(muted) => self.mute_clip(muted),
             PlayerCommand::StopClip => self.stop_clip(),
             PlayerCommand::Prefetch(uri) => self.prefetch_uri(&uri),
-            PlayerCommand::SkipDjSpeech(skip) => {
-                self.queue.skip_dj_speech = skip;
-                self.sync_queue_state();
-                self.publish();
-            }
-            PlayerCommand::AppendDj { revision, tracks } => {
-                if self.queue.revision != revision || self.queue.before_dj.is_none() {
-                    return false;
-                }
-                self.queue.append_dj(revision, tracks);
-                self.sync_queue_state();
-                self.publish();
-                if self.player.is_none() && self.pending.is_none() && !self.state.paused
-                    && !self.state.audio_loading && self.state.duration_ms > 0
-                    && self.state.position_ms >= self.state.duration_ms {
-                    return self.apply_meta_command(PlayerCommand::Next);
-                }
-            }
-            PlayerCommand::ToggleShuffle | PlayerCommand::SetShuffle(_) | PlayerCommand::SetSmartShuffle(_)
-            | PlayerCommand::SetRepeat(_) | PlayerCommand::CycleRepeat | PlayerCommand::SetAutoAdvance(_)
-                if self.queue.before_dj.is_some() => {}
             PlayerCommand::SetBlockedArtists(artists) => {
                 self.queue.set_blocked_artists(artists);
                 self.sync_queue_state();
@@ -2605,16 +2248,6 @@ impl Engine {
             PlayerCommand::SetVolume(v) => {
                 self.state.volume = v.clamp(0.0, 1.5);
                 self.publish();
-            }
-            PlayerCommand::SetEqualizer { enabled, gains } => {
-                self.eq.set(enabled, &gains);
-            }
-            PlayerCommand::Normalize(level) => {
-                self.normalize = level;
-                if let Some(uri) = self.state.now_playing.as_ref().map(|t| t.uri.clone()) {
-                    self.measure(&uri)
-                }
-                self.apply_gain()
             }
             PlayerCommand::SetTranspose(transpose) => {
                 self.transpose = transpose;
@@ -2632,12 +2265,6 @@ impl Engine {
             }
             PlayerCommand::SetShuffle(on) => {
                 self.queue.set_shuffle(on);
-                self.sync_queue_state();
-                self.publish();
-            }
-            PlayerCommand::SetSmartShuffle(on) => {
-                self.queue.set_smart(on);
-                self.picks_suppress = None;
                 self.sync_queue_state();
                 self.publish();
             }
@@ -2684,12 +2311,6 @@ impl Engine {
                 if self.refresh_duration() {
                     self.publish();
                 }
-            }
-            PlayerCommand::SetAutoAdvance(on) => {
-                self.queue.auto_advance = on;
-                self.state.auto_advance = on;
-                self.refresh_duration();
-                self.publish();
             }
             PlayerCommand::SetAutoplay(on) => {
                 self.state.autoplay = on;
@@ -2852,16 +2473,6 @@ impl Engine {
         false
     }
 
-    fn play_audio(&mut self, track: Track, format: u32, mut audio: DecodedAudio) {
-        // Level DJ narration before master volume, outside music EQ/effects.
-        level_narration(&mut audio.samples);
-        let gain = self.voice_gain();
-        audio.samples.iter_mut().for_each(|x| *x *= gain);
-        let output = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels,
-            self.output.as_deref(), Arc::new(EqShared::new()), self.state.volume, &stream_title(&track));
-        self.start_output(output, track.duration_ms, format, audio.sample_rate);
-    }
-
     fn run_active(&mut self, mut duration_ms: u64) {
         let mut warmed = false;
         loop {
@@ -2898,11 +2509,7 @@ impl Engine {
                         }
                     }
                     PlayerCommand::TogglePause => {
-                        let toggled = if let Some(player) = self.player.as_ref() {
-                            Some(player.toggle_pause())
-                        } else {
-                            None
-                        };
+                        let toggled = self.player.as_ref().map(|player| player.toggle_pause());
                         if let Some(running) = toggled {
                             self.state.paused = !running;
                             self.state.playing = running;
@@ -3049,8 +2656,6 @@ impl Engine {
             }
             self.absorb_autoplay();
             self.maybe_prefetch_autoplay();
-            self.absorb_picks();
-            self.maybe_request_picks();
             let Some(player) = self.player.as_ref() else {
                 return;
             };
@@ -3065,7 +2670,6 @@ impl Engine {
                 pos = self.state.position_ms;
             }
             self.prepare_blend(pos);
-            self.follow_levels();
             let Some(player) = self.player.as_ref() else {
                 return;
             };
@@ -3121,7 +2725,7 @@ impl Engine {
                     return;
                 }
                 // Repeat-one restarts in place.
-                if self.queue.auto_advance && self.queue.repeat == RepeatMode::Track && player.seek_ms(0).is_ok() {
+                if self.queue.repeat == RepeatMode::Track && player.seek_ms(0).is_ok() {
                     player.resume();
                     let _ = self.accept_seek(0, Ok(()), true);
                     self.state.playing = true;
@@ -3131,11 +2735,7 @@ impl Engine {
                     std::thread::sleep(Duration::from_millis(20));
                     continue;
                 }
-                let next = if self.queue.auto_advance {
-                    self.queue.next_track(true)
-                } else {
-                    None
-                };
+                let next = self.queue.next_track(true);
                 let want_autoplay =
                     next.is_none() && self.can_autoplay() && self.autoplay_seed().is_some();
                 self.state.ab_repeat_available = false;
@@ -3201,15 +2801,11 @@ impl Engine {
                     }
                 }
             }
-            if !self.dj_levels.is_empty() {
-                self.state.dj_level = self.dj_levels.get((pos / 25) as usize).copied().unwrap_or_default();
-            }
             // Wait out rapid skips, then warm the next track early enough to
             // cover slower links (especially Linux/WSL) before this one ends.
             // Its download comes first: two at a time are slower, and need more memory.
             let arrived = self.active.as_ref().is_none_or(|load| load.is_done());
-            if !warmed && self.state.playing && self.queue.auto_advance
-                && self.queue.repeat != RepeatMode::Track
+            if !warmed && self.state.playing && self.queue.repeat != RepeatMode::Track
                 && (pos >= 1500 && arrived || duration_ms.saturating_sub(pos) <= 12000) {
                 warmed = true;
                 self.prefetch_next();
@@ -3245,7 +2841,6 @@ impl Engine {
             && !self.state.audio_loading
             && self.preview.is_none()
             && self.clip.is_none()
-            && self.picks.is_none()
             && self.autoplay.is_none()
             && !self.blend_needs_look()
             && self.player.as_ref().is_some_and(AudioOutput::faded)
@@ -3289,10 +2884,7 @@ impl Engine {
         loop {
             // Wait for work while idle.
             if self.player.is_none() && self.pending.is_none() {
-                // The queue shows the suggestions before play is pressed, too.
-                self.absorb_picks();
-                self.maybe_request_picks();
-                let command = if self.preview_tick() || self.picks.is_some() {
+                let command = if self.preview_tick() {
                     match self.rx.recv_timeout(Duration::from_millis(20)) {
                         Ok(cmd) => cmd,
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -3378,58 +2970,10 @@ impl Engine {
     }
 }
 
-fn level_narration(samples: &mut [f32]) {
-    // One gain per clip avoids pumping between words. Target -16 dBFS RMS,
-    // with at most +12 dB of boost for very quiet recordings.
-    const TARGET: f32 = 0.1585;
-    let energy = samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
-    if energy == 0.0 {
-        return;
-    }
-    let rms = (energy / samples.len() as f64).sqrt() as f32;
-    if rms >= TARGET {
-        return;
-    }
-    let gain = (TARGET / rms).min(4.0);
-    for sample in samples {
-        let x = *sample * gain;
-        // Soft-limit only the peaks above 80% of full scale.
-        *sample = if x.abs() > 0.8 {
-            x.signum() * (0.8 + 0.2 * ((x.abs() - 0.8) / 0.2).tanh())
-        } else {
-            x
-        };
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use rustify_core::catalog::Track;
-
-    #[test]
-    fn narration_levels_quiet_clips_and_limits_peaks() {
-        let mut speech = [0.08, -0.08];
-        level_narration(&mut speech);
-        assert!((speech[0] - 0.1585).abs() < 1e-5);
-        assert_eq!(speech[0], -speech[1]);
-
-        let mut quiet = [0.01; 1024];
-        quiet[0] = -0.75;
-        level_narration(&mut quiet);
-        assert_eq!(quiet[1], 0.04);
-        assert!((-1.0..-0.8).contains(&quiet[0]));
-    }
-
-    #[test]
-    fn narration_preserves_silence_and_loud_clips() {
-        level_narration(&mut []);
-        for mut clip in [[0.0; 2], [0.95, -0.3]] {
-            let original = clip;
-            level_narration(&mut clip);
-            assert_eq!(clip, original);
-        }
-    }
 
     fn track(id: &str) -> Track {
         Track {
@@ -3485,50 +3029,6 @@ mod tests {
         q.set_blocked_artists(vec![]);
         q.set_context("Mix".into(), "spotify:playlist:1".into(), vec![artist_track("1", "a"), artist_track("2", "b")], 0);
         assert_eq!(q.next_track(true).unwrap().title, "2");
-    }
-
-    #[test]
-    fn dj_auto_skip_applies_to_start_paging_and_rewind() {
-        let mut q = QueueModel::new();
-        let mut voice = track("intro");
-        voice.narration = Some(rustify_core::dj::Clip::from_mp3(vec![], "Hello".into()));
-        q.skip_dj_speech = true;
-        let set = vec![voice.clone(), voice.clone(), track("a")];
-        q.set_context("DJ".into(), rustify_core::dj::URI.into(), set.clone(), 0);
-        let old = q.revision;
-        q.set_context("DJ".into(), rustify_core::dj::URI.into(), set, 0);
-        q.append_dj(old, vec![track("stale")]);
-        assert_eq!(q.current_track().unwrap().title, "a");
-        assert!(q.previous_track().is_none());
-        q.append_dj(q.revision, vec![voice, track("b")]);
-        assert_eq!(q.upcoming(10).len(), 1);
-        assert_eq!(q.next_track(true).unwrap().title, "b");
-        assert_eq!(q.previous_track().unwrap().title, "a");
-        q.skip_dj_speech = false;
-        assert_eq!(q.next_track(true).unwrap().title, "intro");
-    }
-
-    #[test]
-    fn dj_pages_keep_order_and_restore_playback_options() {
-        let mut q = QueueModel::new();
-        q.repeat = RepeatMode::Track;
-        q.set_shuffle(true);
-        q.auto_advance = false;
-        q.set_context("DJ".into(), rustify_core::dj::URI.into(), vec![track("speech"), track("a")], 0);
-        assert!(q.auto_advance && !q.shuffle);
-        assert_eq!(q.repeat, RepeatMode::Off);
-        let revision = q.revision;
-        q.append_dj(revision, vec![track("b")]);
-        q.append_dj(revision, vec![track("stale")]);
-        assert_eq!(q.current_track().unwrap().title, "speech");
-        assert_eq!(q.select_upcoming(0).unwrap().title, "a");
-        assert_eq!(q.next_track(true).unwrap().title, "b");
-        assert!(q.next_track(true).is_none());
-        q.set_single(track("other"));
-        q.append_dj(q.revision, vec![track("stale")]);
-        assert_eq!(q.context_tracks.len(), 1);
-        assert!(q.shuffle && !q.auto_advance);
-        assert_eq!(q.repeat, RepeatMode::Track);
     }
 
     #[test]
@@ -3597,161 +3097,6 @@ mod tests {
     }
 
     /// A shuffled list of `n` songs, named by their numbers, that wants suggestions.
-    fn smart(n: usize) -> QueueModel {
-        let mut q = QueueModel::new();
-        q.set_smart(true);
-        q.set_context("ctx".into(), "spotify:playlist:p".into(), (0..n).map(|i| track(&i.to_string())).collect(), 0);
-        q
-    }
-    fn picks(n: usize) -> Vec<Track> {
-        (0..n).map(|i| track(&format!("x{i}"))).collect()
-    }
-    fn titles(q: &QueueModel) -> Vec<String> {
-        q.upcoming(usize::MAX).into_iter().map(|u| u.track.title).collect()
-    }
-
-    #[test]
-    fn a_suggestion_follows_every_three_songs() {
-        let mut q = smart(13);
-        assert!(q.shuffle && q.wants_picks());
-        assert_eq!(q.insert_picks(picks(50)), 4, "only as many as have a place");
-        assert!(!q.wants_picks());
-        let up = titles(&q);
-        assert_eq!(up.len(), 16);
-        for (n, title) in up.iter().enumerate() {
-            assert_eq!(title.starts_with('x'), n % 4 == 3, "{up:?}");
-        }
-        // They play in that order, each song once, and the way back is the same.
-        for title in &up {
-            assert_eq!(&q.next_track(true).unwrap().title, title);
-            assert_eq!(&q.current_track().unwrap().title, title);
-        }
-        assert!(q.next_track(true).is_none());
-        assert_eq!(q.previous_track().unwrap().title, up[14]);
-    }
-
-    #[test]
-    fn suggestions_are_new_and_not_blocked() {
-        let mut q = smart(13);
-        q.set_blocked_artists(vec!["spotify:artist:a".into()]);
-        let gone = Track { playable: false, ..track("gone") };
-        let offered = vec![track("5"), artist_track("b", "a"), gone, track("x"), track("x"), track("y")];
-        assert_eq!(q.insert_picks(offered), 2);
-        assert!(q.is_pick("spotify:track:x") && q.is_pick("spotify:track:y") && !q.is_pick("spotify:track:5"));
-    }
-
-    #[test]
-    fn a_long_list_asks_again_before_the_suggestions_run_out() {
-        let mut q = smart(100);
-        assert_eq!(q.insert_picks(picks(3)), 3);
-        assert!(!q.wants_picks());
-        for _ in 0..8 {
-            q.next_track(true);
-        }
-        assert!(q.wants_picks(), "one is left");
-        assert_eq!(q.insert_picks(vec![track("y")]), 1);
-        let up = titles(&q);
-        assert_eq!((up[3].as_str(), up[7].as_str()), ("x2", "y"));
-    }
-
-    #[test]
-    fn a_short_list_has_no_place_for_suggestions() {
-        for n in 1..4 {
-            let mut q = smart(n);
-            assert!(!q.wants_picks(), "{n}");
-            assert_eq!(q.insert_picks(picks(5)), 0);
-        }
-        assert!(smart(4).wants_picks());
-        let mut plain = QueueModel::new();
-        plain.set_shuffle(true);
-        plain.set_context("ctx".into(), "c".into(), picks(9), 0);
-        assert!(!plain.wants_picks());
-        assert_eq!(plain.insert_picks(vec![track("y")]), 0);
-    }
-
-    #[test]
-    fn without_smart_shuffle_the_list_is_as_it_was() {
-        for keep_shuffle in [true, false] {
-            let mut q = smart(13);
-            q.insert_picks(picks(9));
-            let before = titles(&q);
-            while !q.next_track(true).unwrap().title.starts_with('x') {}
-            if keep_shuffle { q.set_smart(false) } else { q.set_shuffle(false) }
-            assert_eq!(q.shuffle, keep_shuffle);
-            assert!(!q.smart);
-            assert_eq!(q.context_tracks.len(), 13);
-            assert_eq!(q.current_track().unwrap().title, before[2], "the last song of the list");
-            assert!(titles(&q).iter().all(|t| !t.starts_with('x')));
-            if keep_shuffle {
-                assert_eq!(q.next_track(true).unwrap().title, before[4]);
-            }
-            q.set_smart(true);
-            assert!(q.insert_picks(picks(9)) > 0, "the same ones may come back");
-        }
-    }
-
-    #[test]
-    fn suggestions_stay_spread_when_the_order_is_new() {
-        let spread = |q: &QueueModel| {
-            let names: Vec<_> = q.shuffle_order.iter().map(|i| q.context_tracks[*i].title.clone()).collect();
-            let mut all = q.shuffle_order.clone();
-            all.sort();
-            assert_eq!(all, (0..q.context_tracks.len()).collect::<Vec<_>>(), "each once");
-            let at: Vec<_> = (0..names.len()).filter(|n| names[*n].starts_with('x')).collect();
-            assert!(at.windows(2).all(|w| w[1] - w[0] > 3), "{names:?}");
-        };
-        // Repeat starts over.
-        let mut q = smart(13);
-        q.repeat = RepeatMode::Context;
-        q.insert_picks(picks(9));
-        for _ in 0..40 {
-            assert!(q.next_track(true).is_some());
-            spread(&q);
-        }
-        // Another line was clicked: a song, then a suggestion.
-        for x in [false, true] {
-            let n = q.upcoming(usize::MAX).iter().position(|u| u.track.title.starts_with('x') == x).unwrap();
-            let chosen = q.select_upcoming(n).unwrap();
-            assert_eq!(q.current_track().unwrap().title, chosen.title);
-            spread(&q);
-        }
-        q.set_smart(false);
-        assert_eq!((q.context_tracks.len(), q.shuffle_order.len()), (13, 13));
-        assert!(q.context_index < 13);
-    }
-
-    #[test]
-    fn a_suggestion_knows_the_song_to_go_on_from() {
-        let mut q = smart(13);
-        q.insert_picks(picks(9));
-        let mut own = q.current_track().unwrap().uri;
-        for _ in 0..12 {
-            assert_eq!(q.next_track(true).unwrap().uri, q.current_track().unwrap().uri);
-            let now = q.current_track().unwrap().uri;
-            if q.is_pick(&now) {
-                assert_eq!(q.context_tracks[q.before_pick().unwrap()].uri, own);
-            } else {
-                assert!(q.before_pick().is_none());
-                own = now;
-            }
-        }
-        // One that was clicked begins a new order, with no song before it.
-        let n = q.upcoming(usize::MAX).iter().position(|u| u.track.title.starts_with('x')).unwrap();
-        q.select_upcoming(n).unwrap();
-        assert_eq!(q.before_pick(), Some(q.shuffle_order[1]));
-        assert!(QueueModel::new().before_pick().is_none());
-    }
-
-    #[test]
-    fn another_list_begins_without_the_old_suggestions() {
-        let mut q = smart(13);
-        q.insert_picks(picks(9));
-        q.set_context("next".into(), "spotify:playlist:q".into(), (20..30).map(|i| track(&i.to_string())).collect(), 2);
-        assert!(q.smart && !q.is_pick("spotify:track:x0"));
-        assert_eq!(titles(&q).len(), 9);
-        assert!(q.wants_picks());
-    }
-
     #[test]
     fn select_upcoming_user_and_context() {
         let mut q = QueueModel::new();
@@ -3851,7 +3196,7 @@ mod blends {
     }
 
     #[test]
-    fn a_blend_needs_auto_advance_its_context_and_a_known_pair() {
+    fn a_blend_needs_its_context_and_a_known_pair() {
         let tracks: Vec<Track> = ["a", "b", "c", "d"].map(track).into();
         let a = tracks[0].clone();
         let queue = || {
@@ -3865,9 +3210,6 @@ mod blends {
         let mut q = queue();
         assert_eq!(next(&q, &a).as_deref(), Some("b"));
         assert_eq!(next(&q, &tracks[1]), None, "not the current song");
-        q.auto_advance = false;
-        assert_eq!(next(&q, &a), None);
-        q.auto_advance = true;
         q.repeat = RepeatMode::Track;
         assert_eq!(next(&q, &a), None);
         q.repeat = RepeatMode::Context;
@@ -3988,17 +3330,6 @@ mod blends {
     }
     fn title(state: &PlayerState) -> &str {
         &state.now_playing.as_ref().unwrap().title
-    }
-
-    #[test]
-    fn songs_on_this_computer_are_measured_when_they_play_and_when_they_are_next() {
-        let (player, tracks) = play(0);
-        let levels = no_cache().levels();
-        until(&player, "both levels", |_| tracks[..2].iter().all(|t| levels.get(&t.uri).is_some()));
-        let song = levels.get(&tracks[0].uri).unwrap().song;
-        // A saw of 100 Hz with peaks at a quarter of full scale.
-        assert!((-20. ..-14.).contains(&song.level) && (song.peak + 12.2).abs() < 0.1, "{song:?}");
-        assert_eq!(levels.get(&tracks[1].uri).unwrap().song, song);
     }
 
     #[test]
@@ -4240,7 +3571,7 @@ mod blends {
         let dir = std::env::temp_dir().join(format!("rustify-engine-{}", std::process::id()));
         let cache = AudioCache::new(dir, 1 << 20);
         let loader = Loader::new(ApiClient::new("test"), cache.clone()).unwrap();
-        let engine = Engine::new(Default::default(), rx, loader, cache, Arc::new(EqShared::new()), Arc::new(Wake::default()));
+        let engine = Engine::new(Default::default(), rx, loader, cache, Arc::new(Wake::default()));
         (engine, tx)
     }
 
@@ -4443,7 +3774,6 @@ mod blends {
     #[test]
     fn only_automatic_tracks_are_skipped_when_broken() {
         let (mut engine, _tx) = engine();
-        engine.queue.auto_advance = true;
         let tracks = vec![track("a"), track("b")];
         engine.queue.set_context("list".into(), "spotify:album:x".into(), tracks, 0);
         assert!(engine.skip_broken(false, &track("a")).is_none());
@@ -4453,7 +3783,6 @@ mod blends {
     #[test]
     fn songs_that_may_have_another_edition_are_tried_once() {
         let (mut engine, _tx) = engine();
-        engine.queue.auto_advance = true;
         engine.queue.repeat = RepeatMode::Context;
         let doubtful = |n: usize| Track { playable: false, duration_ms: 180_000, ..track(&format!("x{n}")) };
         let gone = Track { playable: false, duration_ms: 0, ..track("gone") };
@@ -4479,72 +3808,10 @@ mod blends {
         engine.queue.append_autoplay(vec![track("c"), track("d")]);
         engine.apply_meta_command(PlayerCommand::SetAutoplay(false));
         assert!(!engine.can_autoplay());
-        assert!(engine.queue.auto_advance, "that is another setting");
         assert_eq!(engine.queue.next_track(true).unwrap().title, "b");
         assert!(engine.queue.next_track(true).is_none(), "the radio is gone from the queue");
         engine.apply_meta_command(PlayerCommand::SetAutoplay(true));
         assert_eq!(engine.queue.append_autoplay(vec![track("c")]), 1, "and may come back");
-    }
-
-    #[test]
-    fn suggestions_come_only_to_the_list_they_were_asked_for() {
-        let (mut engine, _tx) = engine();
-        let list = || (0..13).map(|i| track(&i.to_string())).collect::<Vec<_>>();
-        engine.queue.set_context("a".into(), "spotify:playlist:a".into(), list(), 0);
-        engine.apply_meta_command(PlayerCommand::SetSmartShuffle(true));
-        assert!(engine.state.shuffle && engine.state.smart_shuffle);
-        let answer = |engine: &mut Engine, res| {
-            let (tx, rx) = mpsc::channel();
-            tx.send(res).unwrap();
-            let key = ("spotify:playlist:a".to_string(), "spotify:track:0".to_string());
-            engine.picks = Some(PicksJob { revision: engine.queue.revision, job: AutoplayJob { key, rx } });
-        };
-        answer(&mut engine, Ok(vec![track("x")]));
-        engine.absorb_picks();
-        assert!(engine.picks.is_none() && engine.state.is_suggested("spotify:track:x"));
-        assert!(!engine.state.is_suggested("spotify:track:1"));
-        // For other devices the list is as long as it was, also while the suggestion plays.
-        while engine.queue.next_track(true).unwrap().title != "x" {}
-        engine.sync_queue_state();
-        assert_eq!(engine.state.context_len, 13);
-        assert_eq!(engine.queue.context_index, 13);
-        assert!(engine.state.context_index < 13);
-        assert_eq!(engine.state.before_suggested, Some(format!("spotify:track:{}", engine.state.context_index)));
-
-        answer(&mut engine, Ok(vec![track("y")]));
-        engine.queue.set_context("b".into(), "spotify:playlist:b".into(), list(), 0);
-        engine.absorb_picks();
-        assert!(engine.picks.is_none() && !engine.queue.is_pick("spotify:track:y"), "too late");
-
-        answer(&mut engine, Err("offline".into()));
-        engine.absorb_picks();
-        assert!(engine.picks_suppress.is_some(), "not asked again for the same song");
-        assert!(engine.queue.next_track(true).is_some(), "the shuffled list goes on");
-
-        engine.apply_meta_command(PlayerCommand::SetShuffle(false));
-        assert!(!engine.state.shuffle && !engine.state.smart_shuffle);
-    }
-
-    #[test]
-    fn suggestions_come_while_nothing_plays() {
-        let (mut engine, commands) = engine();
-        let list = (0..13).map(|i| track(&i.to_string())).collect();
-        engine.queue.set_context("a".into(), "spotify:playlist:a".into(), list, 0);
-        engine.apply_meta_command(PlayerCommand::SetSmartShuffle(true));
-        let (answer, rx) = mpsc::channel();
-        let key = ("spotify:playlist:a".to_string(), "spotify:track:0".to_string());
-        engine.picks = Some(PicksJob { revision: engine.queue.revision, job: AutoplayJob { key, rx } });
-        let shared = engine.shared.clone();
-        let idle = std::thread::spawn(move || engine.run());
-        answer.send(Ok(["w", "x", "y", "z"].map(track).to_vec())).unwrap();
-        let start = Instant::now();
-        while !shared.lock().unwrap().is_suggested("spotify:track:x") {
-            assert!(start.elapsed() < Duration::from_secs(5), "they wait for the next song");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(!shared.lock().unwrap().playing);
-        drop(commands);
-        idle.join().unwrap();
     }
 
     #[test]

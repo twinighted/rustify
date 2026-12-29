@@ -51,9 +51,9 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <sub><b>Страницы исполнителей</b> — популярные треки, альбомы, синглы, биография и значки верификации</sub>
     </td>
     <td width="50%">
-      <img src="docs/screenshots/equalizer.png" alt="Эквалайзер — 6-полосный Basic с эффектом Underwater">
+      <img src="docs/screenshots/home.png" alt="Главная — подборки, недавние и медиатека">
       <br>
-      <sub><b>Эквалайзер и эффекты</b> — 6/12 полос, пресеты, автопредусиление, лимитер, спектр и эффекты</sub>
+      <sub><b>Главная</b> — подборки, недавние и медиатека</sub>
     </td>
   </tr>
 </table>
@@ -68,7 +68,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Установщик</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для Windows"></a>
       <br><br>
       <a href="#установка-в-windows">Как установить</a>
     </td>
@@ -77,7 +77,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon и Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">Первый запуск</a>
     </td>
@@ -86,20 +86,20 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage"><b>Другие дистрибутивы</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify_0.2.3_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-x86_64.AppImage"><b>Другие дистрибутивы</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.2">Rustify 0.2.2</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64.exe">Портативная версия для Windows</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.zip">ZIP для macOS</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-linux-x86_64.tar.gz">tar.gz для Linux</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.3">Rustify 0.2.3</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-windows-x86_64.exe">Портативная версия для Windows</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-macos-universal.zip">ZIP для macOS</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-linux-x86_64.tar.gz">tar.gz для Linux</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb &&
-sudo apt install ./rustify_0.2.2_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify_0.2.3_amd64.deb &&
+sudo apt install ./rustify_0.2.3_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.2.2-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.2.3-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.2.2-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.2.3-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · Права root не нужны
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -174,14 +174,10 @@ Rustify также подготовлен для публикации в Linux-�
 - очередь воспроизведения, перемешивание, повтор, автовоспроизведение и плавные переходы между треками;
 - поточное воспроизведение Ogg Vorbis, FLAC и локальных файлов с небольшим аудиобуфером и дисковым кэшем;
 - выбор качества потока: Auto, Lossless, High (320 kbps), Normal (160 kbps) и Low (96 kbps);
-- эквалайзер Basic/Pro (6/12 полос), пресеты, автопредусиление, лимитер, анализатор спектра и эффекты: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - интерфейс в стиле Spotify, со скруглёнными панелями и обложками;
 - английский интерфейс и шрифт Fredoka One, тема True Black: только чёрный и белый, для OLED-экранов;
 - микс: песни плейлиста переходят друг в друга в такт, с темпом, тональностью и редактором каждого перехода;
 - Discord Rich Presence со встроенным приложением;
-- системные мультимедийные клавиши и управление с гарнитуры: SMTC в Windows, MPRIS2 в Linux, Now Playing в macOS;
-- свои сочетания клавиш в Rustify и в других окнах: включите **Настройки → Клавиатура → Горячие клавиши в других окнах**;
-- Spotify DJ для подходящих аккаунтов Premium: откройте DJ рядом с ползунком громкости, затем введите запрос, выберите подсказку или позвольте DJ выбрать самому. Голосовые вставки DJ идут в обход музыкального эквалайзера. Используйте **Skip speech**, чтобы пропустить одну вставку, или **Auto-skip voice**, чтобы пропускать их все автоматически;
 - [Spotify Connect (бета)](#spotify-connect-бета) для двустороннего управления воспроизведением и переключения устройств;
 - автообновления из GitHub Releases в панели в стиле iOS: **Update Now / Not Now**, прогресс загрузки/пауза и проверка контрольной суммы SHA-256;
 - единственный запущенный экземпляр: повторный запуск Rustify выводит открытое окно на передний план, а переустановка автоматически закрывает его;
@@ -210,16 +206,6 @@ Rustify также подготовлен для публикации в Linux-�
 - Чтобы в Rustify играло одно, а в приложении Spotify другое, выключите **Синхронизацию** внизу той же панели. Это тот же переключатель, что и в настройках.
 
 Удалённое управление громкостью зависит от устройства. Если ползунок неактивен, изменяйте громкость на устройстве, которое воспроизводит музыку.
-
-## Прокси
-
-Прокси выбирается в **Settings → Proxy** или кнопкой **Proxy settings** на экране входа:
-
-- **Auto** (по умолчанию) берёт системный прокси в Windows и macOS, а также переменные `HTTPS_PROXY` и `ALL_PROXY` в любой системе. PAC-скрипты и системный прокси, где указан только SOCKS, не читаются.
-- **No proxy** всегда подключается напрямую.
-- **HTTP**, **SOCKS4** и **SOCKS5** требуют хост и порт. Для HTTP и SOCKS5 можно указать имя пользователя и пароль. SOCKS5-прокси сам определяет адреса по именам, при SOCKS4 это делает ваша система.
-
-**Apply and reconnect** останавливает воспроизведение и текущие загрузки и заново подключается к Spotify. Выбор действует на всё, что загружает Rustify, включая Spotify Connect и обновления. Пароль хранится так же, как вход в аккаунт: в Windows и macOS зашифрован, в Linux лежит в файле, доступном только вам.
 
 ## Установка в Windows
 
@@ -283,7 +269,6 @@ Windows-сборки релизов собираются из этого пуб�
 - Widevine / MP4-видеодорожки (клипы, видеоподкасты) не поддерживаются;
 - аудиокниги на бесплатном аккаунте могут требовать Premium (PlayPlay license 403);
 - Connect экспериментальный. Удалённое изменение очереди, локальное сетевое сопряжение и Jam недоступны;
-- Spotify DJ проигрывает голосовые вставки между треками.
 
 ## Лицензия и сторонние ресурсы
 

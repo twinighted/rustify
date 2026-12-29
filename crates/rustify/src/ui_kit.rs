@@ -90,7 +90,7 @@ impl Look {
         // refraction or shadows, and every wrapped widget uses a plain fill with a shader shape.
         // With a picture behind the window the panels show it through; otherwise the flat face
         // is the solid color of panels. Both use no backdrop capture, blur or shadow.
-        ctx.theme.flat = (!css::see_through()).then_some(Color::hex(0x282828));
+        ctx.theme.flat = Some(Color::hex(0x282828));
         ctx.theme.glass_tint = 0.;
         for m in [
             &mut ctx.theme.regular,
@@ -144,13 +144,12 @@ pub fn glow_color(color: u32) -> Color {
     Color::from_hsv(hue, sat.max(0.52), 0.84)
 }
 #[cfg(test)]
-pub fn background_bleed(ctx: &mut Context, g: ImageId, c: Color, bleed: f32) {
+pub fn background_bleed(ctx: &mut Context, g: ImageId, _c: Color, bleed: f32) {
     let s = ctx.screen;
     let (w, h) = (s.width(), s.height());
-    let theme = css::active();
-    let top = theme.bg_top.unwrap_or(Color::hex(0x211c38));
-    let bottom = theme.bg_bottom.unwrap_or(Color::hex(0x090911));
-    let glow_col = theme.bg_glow.unwrap_or_else(|| c.fade(0.46));
+    let top = css::active().bg_top.unwrap_or(Color::hex(0));
+    let bottom = Color::hex(0);
+    let glow_col = Color::TRANSPARENT;
     let mut p = ctx.background();
     p.gradient(s.expand(bleed), 0., top, bottom, vec2(0.25, 1.));
     if glow_col.a > 0.001 {
@@ -220,7 +219,6 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
             vec2(0.2, 1.),
         );
     }
-    drop(p);
     center_snug(ui, sub(a, 0., 66., w, 38.), title, 30., Weight::Bold, WHITE);
     center_snug(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
 }
@@ -422,15 +420,6 @@ pub fn profile_badge(ui: &mut Ui, center: Vec2, size: f32) {
     p.icon(center, size, Icon::VerifiedBadge, Color::hex(0x0d72ea));
 }
 
-/// Marks a song that Smart Shuffle brought, in the corner of its cover.
-pub fn suggested_badge(ui: &mut Ui, cover: Rect) {
-    let z = (cover.width() * 0.4).clamp(14., 30.);
-    let at = cover.max - Vec2::splat(z * 0.6);
-    on_color(ui, |ui| {
-        ui.painter().fill(Rect::from_center_size(at, Vec2::splat(z)), Corner::Capsule, Color::black(0.7));
-        ui.painter().icon(at, z * 0.78, Icon::Sparkles, WHITE)
-    })
-}
 /// Draws the explicit-content badge at the start of `a` and returns the
 /// horizontal offset for the following text.
 pub fn explicit_badge(ui: &mut Ui, a: Rect) -> f32 {
@@ -917,15 +906,10 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
         .unwrap_or_else(ink_color)
         .fade(op);
     let (top, bottom, fg) = if plain { (text_color(), text_color(), ink_color()) } else { (top, bottom, fg) };
-    // Over a picture the player shows only the sign, without a shadow or blur.
-    let bare = css::see_through() && plain;
-    let fg = if bare { text_color() } else { fg };
     let mut p = ui.painter();
-    if !bare {
-        p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
-    }
+    p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
     if !loading {
-        let icon = a.width().min(a.height()) * if bare { 0.8 } else { 0.55 } * gel.scale;
+        let icon = a.width().min(a.height()) * 0.55 * gel.scale;
         for (i, k) in [(Icon::Pause, t), (Icon::Play, 1. - t)] {
             if k > 0.01 {
                 p.icon(
@@ -1079,17 +1063,6 @@ pub fn follow_button(ui: &mut Ui, key: impl Hash, at: Vec2, ends: bool, on: bool
         }
     }
     (w, r.clicked())
-}
-/// A button that is only an outline.
-pub fn outline(ui: &mut Ui, key: impl Hash, a: Rect, s: &str) -> bool {
-    let (r, h) = hit(ui, key, a, s);
-    let gel = PressEffect::update(ui.ctx, &r, 1.);
-    let mut p = ui.painter();
-    p.fill(gel.rect, button_corner(gel.rect.height()), Color::white(0.09 * h));
-    p.stroke(gel.rect, button_corner(gel.rect.height()), 1., muted_color().lerp(text_color(), h));
-    drop(p);
-    button_words(ui, a, &gel, s, None, 14., Weight::Bold, text_color());
-    r.clicked()
 }
 pub fn action(ui: &mut Ui, label: &str, i: Icon, primary: bool) -> bool {
     let w = ui.ctx.measure(label, 14., Weight::Semibold).x + 51.;
@@ -1311,9 +1284,8 @@ pub fn chip_on(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: boo
     let corner = button_corner(gel.rect.height());
     let (theme, rest, below) = (css::active(), plain(&gel).0, plain(&gel).1);
     let mut p = ui.painter();
-    let rest = ground.map_or(rest, |c| c);
+    let rest = ground.unwrap_or(rest);
     p.gradient(gel.rect, corner, rest.lerp(text_color(), t), below.lerp(text_color(), t), vec2(0., 1.));
-    drop(p);
     let words = text_color().lerp(theme.button_active_color.unwrap_or_else(ink_color), t);
     button_words(ui, a.expand2(vec2(4., 0.)), &gel, s, None, size, Weight::Semibold, words);
     r.clicked()
@@ -1492,11 +1464,29 @@ pub fn beside(ui: &mut Ui, id: Id, a: Rect, label: &str) {
 /// Corner radius of a square cover. Spotify prints labels into the corners of its own covers,
 /// so it has to stay small.
 pub fn cover_radius(width: f32) -> f32 {
-    if let Some(r) = css::active().cover_radius {
-        // It is meant for a cover in a shelf.
-        return (r * (width / 155.).clamp(0.6, 1.6)).min(width * 0.5);
-    }
     if width > 90. { 8. } else { 5. }
+}
+/// The letter on a tile: the first letter or digit of the name, or a question mark.
+pub fn tile_letter(title: &str) -> char {
+    title.trim().chars().find(|c| c.is_alphanumeric()).unwrap_or('?')
+}
+/// A rounded tile with the first letter of an artist, for covers that have no picture.
+pub fn letter_tile(ui: &mut Ui, a: Rect, title: &str, color: Option<u32>) {
+    if !ui.clip.intersects(&a) || a.width() < 4. {
+        return;
+    }
+    let corner = cover_radius(a.width());
+    let base = color.map_or(Color::hex(0x333333), Color::hex);
+    let (h, s, _) = base.to_hsv();
+    let (top, bottom) = (Color::from_hsv(h, s.max(0.25), 0.42), Color::from_hsv(h, s.max(0.3), 0.24));
+    let letter = tile_letter(title);
+    let mut buf = [0u8; 4];
+    let s = letter.encode_utf8(&mut buf);
+    let style = TextStyle::new((a.width() * 0.42).clamp(12., 72.)).weight(Weight::Bold);
+    let l = ui.ctx.layout_text(s, &style);
+    let mut p = ui.painter();
+    p.gradient(a, corner, top, bottom, vec2(0.65, 1.));
+    p.text(vec2((a.center().x - l.size.x * 0.5).round(), (a.center().y - l.size.y * 0.5).round()), &l, WHITE);
 }
 /// Colors of a cover that is not there yet.
 fn placeholder(fallback: Icon) -> (u32, u32) {
@@ -1615,6 +1605,8 @@ pub struct Art {
     stale: HashSet<String>,
     /// Nobody sees the window, and what arrives would only take up memory.
     pub away: bool,
+    /// The largest size each URL was decoded at, so a larger drawing asks again.
+    asked: HashMap<String, u32>,
     /// URLs already shown (or loaded from disk) in this session: their
     /// re-insertion must not fade from a placeholder again.
     known: HashSet<u64>,
@@ -1652,28 +1644,43 @@ impl Art {
         }
     }
 
-    fn reserve(&mut self, url: &str, now: f64, avatar: bool) -> bool {
-        !url.is_empty()
-            && self.pending.len() < MAX_PENDING_ART + usize::from(avatar)
-            && !self.images.contains_key(url)
-            && !self.pending.contains(url)
-            && self.failed.get(url).is_none_or(|(t, _)| now - t > 60.)
-            && self.pending.insert(url.to_owned())
+    fn reserve(&mut self, url: &str, now: f64, avatar: bool, px: u32) -> bool {
+        !self.images.contains_key(url) && self.reserve_in(url, now, avatar, px)
+    }
+
+    fn reserve_in(&mut self, url: &str, now: f64, avatar: bool, px: u32) -> bool {
+        if url.is_empty()
+            || self.pending.len() >= MAX_PENDING_ART + usize::from(avatar)
+            || self.pending.contains(url)
+            || self.failed.get(url).is_some_and(|(t, _)| now - t <= 60.)
+        {
+            return false;
+        }
+        self.asked.insert(url.to_owned(), px);
+        self.pending.insert(url.to_owned())
     }
 
     pub fn preload_avatar(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet, quality: ArtworkQuality) {
         // 30 is how large `Desk::me` draws it.
         let url = self.source(art, 30., ctx.pixels_per_point, quality, ctx.time);
-        if let Some(url) = url.filter(|url| self.reserve(url, ctx.time, true)) {
-            jobs.image(url, true, false);
+        let px = (30. * ctx.pixels_per_point * 1.3).ceil().clamp(64., COVER_PX as f32) as u32;
+        if let Some(url) = url.filter(|url| !self.images.contains_key(url) && self.reserve(url, ctx.time, true, px)) {
+            jobs.image(url, true, false, px);
         }
     }
 
-    fn request(&mut self, ctx: &Context, jobs: &Jobs, url: String) {
+    fn request(&mut self, ctx: &Context, jobs: &Jobs, url: String, px: u32) {
         self.stale.remove(&url);
-        if self.reserve(&url, ctx.time, false) {
-            let full = self.full.contains(&url);
-            jobs.image(url, false, full);
+        let full = self.full.contains(&url);
+        let px = if full { 1280 } else { px.clamp(64, COVER_PX) };
+        let have = self.asked.get(&url).copied().unwrap_or(0);
+        if self.images.contains_key(&url) {
+            // It came for a smaller place; draw it larger only when that is more than a hair.
+            if px > have.saturating_add(64) && self.reserve_in(&url, ctx.time, false, px) {
+                jobs.image(url, false, full, px)
+            }
+        } else if self.reserve(&url, ctx.time, false, px) {
+            jobs.image(url, false, full, px);
         }
     }
 
@@ -1684,10 +1691,13 @@ impl Art {
         let url = self.source(art, side, ctx.pixels_per_point, quality, ctx.time)?;
         // As in `source`, a picture has to be a bit larger than it is drawn.
         let failed = self.failed.get(&url).is_some_and(|(t, _)| ctx.time - t <= 60.);
-        if side * ctx.pixels_per_point * 1.3 > COVER_PX as f32 && !failed && !self.full.contains(&url) && !self.pending.contains(&url) {
+        let scaled = side * ctx.pixels_per_point * 1.3;
+        let px = if scaled > COVER_PX as f32 { 1280 } else { scaled.ceil().clamp(64., COVER_PX as f32) as u32 };
+        if scaled > COVER_PX as f32 && !failed && !self.full.contains(&url) && !self.pending.contains(&url) {
             self.full.insert(url.clone());
             if self.images.contains_key(&url) && self.pending.insert(url.clone()) {
-                jobs.image(url.clone(), false, true)
+                self.asked.insert(url.clone(), 1280);
+                jobs.image(url.clone(), false, true, 1280)
             }
         }
         let other = urls(art).filter(|u| *u != url).filter_map(|u| Some((self.images.get(&*u)?.bytes, u))).max_by_key(|x| x.0).map(|x| x.1);
@@ -1708,9 +1718,10 @@ impl Art {
         } else {
             // A file that is not listed is large and may be missing: the listed one covers the wait.
             if !shown && art.sources.iter().all(|s| s.url != url) {
-                self.request(ctx, jobs, art.pick(u32::MAX)?)
+                let other = art.pick(u32::MAX)?;
+                self.request(ctx, jobs, other, px)
             }
-            self.request(ctx, jobs, url);
+            self.request(ctx, jobs, url, px);
             let e = self.images.get_mut(&*other?)?;
             e.born = f64::NEG_INFINITY;
             e
@@ -1754,6 +1765,7 @@ impl Art {
         self.pending.remove(url);
         self.stale.remove(url);
         self.full.remove(url);
+        self.asked.remove(url);
     }
     /// Keeps only what the last frame showed.
     pub fn rest(&mut self, ctx: &mut Context) {
@@ -2100,18 +2112,18 @@ mod tests {
     fn profile_photo_has_one_extra_slot_and_is_deduplicated() {
         let mut art = Art::default();
         for i in 0..MAX_PENDING_ART {
-            assert!(art.reserve(&i.to_string(), 0., false));
+            assert!(art.reserve(&i.to_string(), 0., false, 256));
         }
-        assert!(!art.reserve("cover", 0., false));
-        assert!(art.reserve("avatar", 0., true));
-        assert!(!art.reserve("other", 0., true));
+        assert!(!art.reserve("cover", 0., false, 256));
+        assert!(art.reserve("avatar", 0., true, 64));
+        assert!(!art.reserve("other", 0., true, 64));
         art.pending.clear();
-        assert!(art.reserve("avatar", 0., true));
-        assert!(!art.reserve("avatar", 0., false));
-        assert!(!art.reserve("avatar", 0., true));
+        assert!(art.reserve("avatar", 0., true, 64));
+        assert!(!art.reserve("avatar", 0., false, 256));
+        assert!(!art.reserve("avatar", 0., true, 64));
         let mut ctx = Context::new();
         art.insert(&mut ctx, "avatar".into(), Ok((1, 1, vec![0; 4], 0)));
-        assert!(!art.reserve("avatar", 1., true));
+        assert!(!art.reserve("avatar", 1., true, 64));
     }
 
     const ALBUM: &str = "https://i.scdn.co/image/ab67616d0000";
@@ -2422,4 +2434,12 @@ fn the_bars_step_with_the_progress_tick_and_ask_for_no_frame_of_their_own() {
     // A new second of the song is what moves them.
     crate::ui_kit::set_play_second(21);
     assert_eq!(crate::ui_kit::play_second(), 21);
+}
+#[test]
+fn tiles_show_the_first_letter_or_digit() {
+    assert_eq!(tile_letter("Radiohead"), 'R');
+    assert_eq!(tile_letter("  2Pac"), '2');
+    assert_eq!(tile_letter("Пётр Налич"), 'П');
+    assert_eq!(tile_letter("..."), '?');
+    assert_eq!(tile_letter(""), '?');
 }

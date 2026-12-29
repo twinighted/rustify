@@ -34,7 +34,7 @@ impl Paces {
     }
     /// Podcasts have a speed of their own, and the DJ speaks as it is.
     pub(crate) fn pace(&self, track: &Track) -> f32 {
-        if crate::Transpose::moves(&track.uri) && track.narration.is_none() { self.of(&track.uri) } else { 1. }
+        if crate::Transpose::moves(&track.uri) { self.of(&track.uri) } else { 1. }
     }
 }
 

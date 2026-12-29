@@ -425,6 +425,9 @@ pub struct Face {
     pub ink: Option<(f32, f32)>,
 }
 
+/// Family and weight for letters that the interface font lacks.
+pub(crate) type GlyphFallback = Option<(Rc<str>, u16)>;
+
 /// Lays out text and keeps the fonts. Reach it through
 /// [`Context::text`](crate::Context::text).
 pub struct TextEngine {
@@ -449,13 +452,13 @@ pub struct TextEngine {
     pub title: String,
     /// Family name for Cyrillic runs of the display font.
     pub title_cyrillic: String,
+    /// Family and weight for letters that the interface font lacks, by the weight asked for.
+    others: HashMap<(Letters, u16, bool), GlyphFallback>,
     /// Family name of the monospace font.
     pub mono: String,
     /// The interface font has every weight, as the system font of macOS does. Otherwise it is
     /// taken to have only a regular and a bold one.
     all_weights: bool,
-    /// Family and weight for letters that the interface font lacks, by the weight asked for.
-    others: HashMap<(Letters, u16, bool), Option<(Rc<str>, u16)>>,
     frame: u64,
     full: bool,
     ppp: f32,

@@ -28,7 +28,7 @@ impl ImageSet {
         let w = |s: &ImageSource| s.width.or(s.height).unwrap_or(0);
         let mut best: Option<&ImageSource> = None;
         for s in &self.sources {
-            if w(s) >= target && best.map_or(true, |b| w(s) < w(b)) {
+            if w(s) >= target && best.is_none_or(|b| w(s) < w(b)) {
                 best = Some(s);
             }
         }
@@ -88,8 +88,6 @@ pub struct Track {
     /// collection (empty when the loader has no such metadata).
     #[serde(default)]
     pub added_at: String,
-    #[serde(skip)]
-    pub narration: Option<crate::dj::Clip>,
 }
 
 impl Track {
@@ -101,19 +99,16 @@ impl Track {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum EntityKind {
     Album,
     Playlist,
     Artist,
     Track,
+    #[default]
     Other,
 }
 
-impl Default for EntityKind {
-    fn default() -> Self {
-        Self::Other
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct Card {
@@ -509,7 +504,9 @@ pub struct UserProfileView {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Default)]
 pub enum Load<T> {
+    #[default]
     Idle,
     Loading,
     Ready(T),
@@ -534,11 +531,6 @@ impl<T> Load<T> {
     }
 }
 
-impl<T> Default for Load<T> {
-    fn default() -> Self {
-        Load::Idle
-    }
-}
 
 // ---------------------------------------------------------------------------
 // parsing helpers
@@ -768,7 +760,7 @@ pub fn parse_track(v: &Value, fallback_uri: &str) -> Track {
         .filter(|a| !a.sources.is_empty())
         .or_else(|| {
             t.get("coverArt")
-                .map(|c| image_set_from_sources(c))
+                .map(image_set_from_sources)
                 .filter(|a| !a.sources.is_empty())
         })
         .unwrap_or_default();
@@ -815,7 +807,6 @@ pub fn parse_track(v: &Value, fallback_uri: &str) -> Track {
         disc_number,
         playcount,
         added_at: String::new(),
-        narration: None,
     }
 }
 
@@ -1881,7 +1872,7 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
     let header_art = a
         .get("headerImage")
         .and_then(|h| h.get("data"))
-        .map(|d| image_set_from_sources(d))
+        .map(image_set_from_sources)
         .unwrap_or_default();
     let verification = a.pointer("/onPlatformReputationTrait/verification");
     let verified = verification
@@ -1935,7 +1926,7 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         .map(|items| {
             items
                 .iter()
-                .map(|it| image_set_from_sources(it))
+                .map(image_set_from_sources)
                 .filter(|set| !set.sources.is_empty())
                 .collect()
         })

@@ -6,7 +6,7 @@ pub fn init() {
 }
 
 /// The English text of a key.
-pub fn tr<'a>(key: &'a str) -> &'a str {
+pub fn tr(key: &str) -> &str {
     key.split('|').next().unwrap_or(key)
 }
 

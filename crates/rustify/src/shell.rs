@@ -67,8 +67,6 @@ impl Desk {
                 self.close_artist_modal(now);
             }
             ctx.set_focus(None)
-        } else if self.dj.open {
-            self.dj_escape(ctx);
         } else if ctx.close_popups() {
         } else if self.v.menu.is_none() && self.v.feed.is_some() {
             self.close_feed(ctx.time)
@@ -121,16 +119,11 @@ impl Desk {
                 ctx.toast(Some(Icon::Info), tr(ZOOM_NEEDS_ROOM))
             }
         }
-        if self.editing_mix() || self.mixer.confirm.is_some() {
-            self.mix_keys(ctx);
-            return;
-        }
         if ctx.input.take_key(Key::Escape) {
             self.escape(ctx);
             return;
         }
         if self.updater.visible()
-            || self.dj.editing
             || self.v.artist_modal.is_some()
             || self.v.credits.is_some()
             || self.v.cover_view.is_some()
@@ -147,7 +140,6 @@ impl Desk {
             ctx.close_popups();
             self.history_forward()
         }
-        self.shortcuts(ctx)
     }
     /// Makes the interface a step larger or smaller, or with 0 as large as usual.
     pub fn rescale(&mut self, ctx: &mut Context, by: i8) {
@@ -174,15 +166,12 @@ impl Desk {
                     && self.pages.contains_key(&self.route)
                     && !self.v.expanded
                     && !self.v.editing
-                    && !self.dj.open
                     && self.v.menu.is_none()
                     && !self.updater.visible()
                     && !ctx.any_active())
         });
         if show_news {
             ctx.set_focus(None);
-        } else if let Some(action) = self.v.recording {
-            self.record_shortcut(ctx, action)
         } else if self.v.menu.is_none() || self.menu_leaves() {
             self.keys(ctx);
         }
@@ -301,9 +290,6 @@ impl Desk {
     }
     /// Menus, dialogs and the DJ, above whatever the layout has drawn.
     fn overlays(&mut self, ctx: &mut Context, show_news: bool) {
-        let light = ctx.set_negative(false);
-        self.dj_panel(ctx);
-        ctx.set_negative(light);
         // Its menus open above it.
         self.feed_window(ctx);
         self.menu(ctx);
@@ -319,7 +305,6 @@ impl Desk {
         } else {
             self.updater.show(ctx, self.extra.reduce);
         }
-        self.dj_dismiss(ctx);
         self.drag_preview(ctx);
     }
     /// The page of the current route with its transitions. `insets` keep room for bars that
@@ -562,7 +547,7 @@ impl Desk {
     }
     /// The search field: debounced, opens pasted links, Enter keeps the query.
     pub fn search_box(&mut self, ui: &mut Ui, w: f32, hint: &str) {
-        let submit = ui.ctx.input.key(Key::Enter) && !self.dj.editing && self.v.menu.is_none();
+        let submit = ui.ctx.input.key(Key::Enter) && self.v.menu.is_none();
         // The icon and the margins of the field take 50 points.
         // The field makes a long one a little smaller before it has to be cut.
         let short = fitted(ui, hint, &TextStyle::new(ui.ctx.theme.body_size * 0.84), w - 50.);
@@ -580,10 +565,6 @@ impl Desk {
         // Enter takes the focus from the field, so look at the frame before as well.
         let had = std::mem::replace(&mut self.v.searching, r.focused);
         self.v.editing |= r.focused;
-        if r.focused && !had {
-            // The keys can bring one here while the DJ is open, which would lie above the results.
-            self.dj_close()
-        }
         // Where the field got the keyboard with its page, the list of what was searched would only
         // cover that page. It comes with a click.
         let asked = r.focused && !had;

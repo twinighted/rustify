@@ -14,11 +14,11 @@ const K_HEAP_SIZE: u64 = 0x0100_0000;
 const K_STACK: u64 = 0x8000_0000;
 const K_STUB: u64 = 0x5000_0000;
 const K_STOP: u64 = 0x5010_0000;
-const K_HANDLER: u64 = 0x1626_2c0;
-const K_RESULT: u64 = 0x1627_05a;
-const K_CIPHER_INIT: u64 = 0x251b_de0;
-const K_SEEK_CIPHER: u64 = 0x251b_e40;
-const K_TRANSFORM_CIPHER: u64 = 0x251c_040;
+const K_HANDLER: u64 = 0x0162_62c0;
+const K_RESULT: u64 = 0x0162_705a;
+const K_CIPHER_INIT: u64 = 0x0251_bde0;
+const K_SEEK_CIPHER: u64 = 0x0251_be40;
+const K_TRANSFORM_CIPHER: u64 = 0x0251_c040;
 const K_PAGE: u64 = 4096;
 const K_INSTRUCTION_LIMIT: u64 = 200_000_000;
 
@@ -693,7 +693,7 @@ impl PcodeRuntime {
         let base = u64::from_le_bytes(raw[6..14].try_into().unwrap());
         let fsbase = u64::from_le_bytes(raw[14..22].try_into().unwrap());
         let heap = u64::from_le_bytes(raw[22..30].try_into().unwrap());
-        if heap < K_IMAGE_HEAP || heap > K_IMAGE_HEAP + K_HEAP_SIZE {
+        if !(K_IMAGE_HEAP..=K_IMAGE_HEAP + K_HEAP_SIZE).contains(&heap) {
             return Err("invalid heap in memory image".into());
         }
         let memory = Memory::from_image(raw)?;
@@ -1138,7 +1138,7 @@ impl PcodeRuntime {
                 46 => result = as_f64(a, inputs[0].size).is_nan() as u128,
                 _ => return Err(format!("unsupported opcode {}", op.opcode)),
             }
-            if !matches!(op.opcode, 3..=8 | 2) && op.output.space != SPACE_NONE {
+            if !matches!(op.opcode, 2..=8) && op.output.space != SPACE_NONE {
                 self.put(&op.output, result)?;
             }
             index = next_index;

@@ -310,6 +310,7 @@ impl Pitch {
     }
 
     /// Around a peak the spectrum moves as it is, and between two of them it is stretched.
+    #[allow(clippy::needless_range_loop)]
     fn draw_map(&mut self) {
         let bins = self.map.len();
         let (Some(&first), Some(&last)) = (self.peaks.first(), self.peaks.last()) else {
@@ -334,12 +335,13 @@ impl Pitch {
         }
     }
 
+    #[allow(clippy::needless_range_loop)]
     fn predict(&mut self) {
         let bins = self.map.len();
         // As a tone would go on from the frame before.
         for lane in &mut self.lanes {
             for (before, turn) in lane.before.iter_mut().zip(&self.turn) {
-                *before = *before * *turn
+                *before *= *turn
             }
             for b in 0..bins {
                 let (from, slope) = self.map[b];

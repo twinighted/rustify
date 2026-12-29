@@ -32,6 +32,7 @@ pub struct DeviceCode {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct StoredSession {
     pub access_token: String,
     pub refresh_token: String,
@@ -42,17 +43,6 @@ pub struct StoredSession {
     pub username: Option<String>,
 }
 
-impl Default for StoredSession {
-    fn default() -> Self {
-        Self {
-            access_token: String::new(),
-            refresh_token: String::new(),
-            expires_at_ms: 0,
-            scope: None,
-            username: None,
-        }
-    }
-}
 
 impl std::fmt::Debug for StoredSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -230,7 +220,7 @@ fn now_ms() -> u64 {
 /// Starts a device authorization flow. The returned code must be approved by
 /// the user at `verification_uri_complete` before polling the token endpoint.
 pub async fn start_device_login(scope: &str) -> Result<DeviceCode, SpotifyError> {
-    let client = crate::proxy::client_builder()
+    let client = reqwest::Client::builder()
         .user_agent(SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
@@ -308,7 +298,7 @@ pub fn poll_retryable(err: &SpotifyError) -> bool {
 
 /// Polls the token endpoint for a pending device code.
 pub async fn poll_device_token(device_code: &str) -> Result<DevicePoll, SpotifyError> {
-    let client = crate::proxy::client_builder()
+    let client = reqwest::Client::builder()
         .user_agent(SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
@@ -374,7 +364,7 @@ pub async fn await_device_login(
 ) -> Result<StoredSession, SpotifyError> {
     let code = start_device_login(scope).await?;
     notify(&code, "pending");
-    let interval = code.interval.max(1).min(60);
+    let interval = code.interval.clamp(1, 60);
     let deadline = now_ms().saturating_add(code.expires_in.saturating_mul(1000));
     let mut wait = Duration::from_secs(interval);
     loop {
@@ -419,6 +409,62 @@ pub async fn await_device_login(
             }
         }
     }
+}
+
+/// Best-effort lookup of the current account id (username).
+///
+/// Tries the Web API `/v1/me` first, then falls back to the desktop spclient
+/// Liked Songs virtual playlist, whose `ownerUsername` is the signed-in account.
+/// The fallback keeps library loading working with desktop/device tokens even
+/// when `api.spotify.com` rate-limits this client.
+pub async fn fetch_current_username(access_token: &str) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .user_agent(SPOTIFY_USER_AGENT)
+        .build()
+        .ok()?;
+    if let Ok(resp) = client
+        .get("https://api.spotify.com/v1/me")
+        .bearer_auth(access_token)
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<Value>().await {
+                if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
+                    if !id.is_empty() {
+                        return Some(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let resp = client
+        .get("https://spclient.wg.spotify.com/playlist/v2/playlist/37i9dQZF1F5p3rmiWPIYgZ?format=json")
+        .bearer_auth(access_token)
+        .header("Accept", "application/json")
+        .header("App-Platform", "Win32")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let v: Value = resp.json().await.ok()?;
+    v.get("ownerUsername")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+pub(crate) fn form_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{:02X}", b),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -478,60 +524,4 @@ mod tests {
         assert!(!dbg.contains("SECRET"));
         assert!(dbg.contains("redacted"));
     }
-}
-
-/// Best-effort lookup of the current account id (username).
-///
-/// Tries the Web API `/v1/me` first, then falls back to the desktop spclient
-/// Liked Songs virtual playlist, whose `ownerUsername` is the signed-in account.
-/// The fallback keeps library loading working with desktop/device tokens even
-/// when `api.spotify.com` rate-limits this client.
-pub async fn fetch_current_username(access_token: &str) -> Option<String> {
-    let client = crate::proxy::client_builder()
-        .user_agent(SPOTIFY_USER_AGENT)
-        .build()
-        .ok()?;
-    if let Ok(resp) = client
-        .get("https://api.spotify.com/v1/me")
-        .bearer_auth(access_token)
-        .send()
-        .await
-    {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<Value>().await {
-                if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
-                    if !id.is_empty() {
-                        return Some(id.to_string());
-                    }
-                }
-            }
-        }
-    }
-    let resp = client
-        .get("https://spclient.wg.spotify.com/playlist/v2/playlist/37i9dQZF1F5p3rmiWPIYgZ?format=json")
-        .bearer_auth(access_token)
-        .header("Accept", "application/json")
-        .header("App-Platform", "Win32")
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let v: Value = resp.json().await.ok()?;
-    v.get("ownerUsername")
-        .and_then(|x| x.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-}
-
-pub(crate) fn form_encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{:02X}", b),
-        })
-        .collect()
 }

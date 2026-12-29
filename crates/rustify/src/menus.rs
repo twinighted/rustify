@@ -436,10 +436,6 @@ enum PickAction {
 
 impl Desk {
     pub fn popup(&mut self, ctx: &mut Context, menu: Menu) {
-        if matches!(&menu, Menu::Song(t, _) | Menu::Short(t, _) if t.narration.is_some()) {
-            self.open_dj();
-            return;
-        }
         if matches!(menu, Menu::Short(..)) && self.v.ignored.is_none() {
             self.v.ignored = Some(HashSet::new());
             self.jobs.ignored()
@@ -1087,9 +1083,7 @@ impl Desk {
                 }
             }
             Controls => {
-                if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
-                    list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions))
-                }
+                list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions));
                 if let Some(t) = self.movable() {
                     let shift = self.extra.transpose.of(&t.uri);
                     let entry = Entry::new(Icon::Piano, tr("Key"), Do::Key);
@@ -1529,10 +1523,10 @@ impl Desk {
                                 if u.contains(":folder:") {
                                     tf(
                                         "Delete “{name}” and all playlists inside this folder?",
-                                        &[("name", &n)],
+                                        &[("name", n)],
                                     )
                                 } else {
-                                    tf("Remove “{name}” from your library?", &[("name", &n)])
+                                    tf("Remove “{name}” from your library?", &[("name", n)])
                                 },
                                 tr("Delete"),
                             ),
@@ -1993,13 +1987,13 @@ impl Desk {
                         }
                         ctx.toast(
                             Some(Icon::Info),
-                            &tf("{name} won't be played", &[("name", &name)]),
+                            tf("{name} won't be played", &[("name", &name)]),
                         );
                     } else {
                         self.extra.blocked_artists.retain(|u| u != &uri);
                         ctx.toast(
                             Some(Icon::Info),
-                            &tf("{name} can be played again", &[("name", &name)]),
+                            tf("{name} can be played again", &[("name", &name)]),
                         );
                     }
                     self.player

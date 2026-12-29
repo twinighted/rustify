@@ -41,12 +41,6 @@ pub fn wake() {
 #[cfg(target_os = "linux")]
 pub use imp::raise_running;
 
-/// Brings the window back, also from the tray.
-#[cfg(target_os = "linux")]
-pub fn show() {
-    imp::push(Command::Show)
-}
-
 pub fn next() -> Option<Command> {
     imp::next()
 }
@@ -90,12 +84,6 @@ pub fn init(window: std::sync::Arc<rust_glass::winit::window::Window>) {
     imp::init(window);
 }
 
-/// After [`crate::icons`] has another icon.
-pub fn refresh_icon() {
-    #[cfg(any(windows, target_os = "linux"))]
-    imp::refresh_icon();
-}
-
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod imp {
     use super::Command;
@@ -120,7 +108,7 @@ mod imp {
 mod imp {
     use super::Command;
     use crate::i18n::tr;
-    use crate::icons::{self, AppIcon};
+    use crate::icons;
     use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Mutex, OnceLock};
@@ -181,19 +169,17 @@ mod imp {
     }
 
     fn icon_pixmap() -> Vec<Pixmap> {
-        let icon = icons::chosen();
         [16, 24, 32, 48, 64]
             .map(|size| {
-                let p = icon.picture(size);
-                let argb = p.rgba.chunks_exact(4).flat_map(|px| [px[3], px[0], px[1], px[2]]).collect();
+                let p = icons::picture(size);
+                let argb = p.rgba.as_chunks::<4>().0.iter().flat_map(|px| [px[3], px[0], px[1], px[2]]).collect();
                 (p.width as i32, p.height as i32, argb)
             })
             .to_vec()
     }
 
-    /// The desktop has the usual icon by this name. Another one it can only get as a picture.
     fn icon_name() -> String {
-        if icons::chosen() == AppIcon::default() { crate::APP_ID.into() } else { String::new() }
+        crate::APP_ID.into()
     }
 
     fn sval(s: &str) -> OwnedValue {
@@ -545,15 +531,6 @@ mod imp {
         if let Some(conn) = CONN.get() {
             let _ = conn.clone().close();
         }
-    }
-
-    pub fn refresh_icon() {
-        let Some(conn) = CONN.get() else { return };
-        for signal in ["NewIcon", "NewToolTip"] {
-            let _ = conn.emit_signal(None::<&str>, ITEM_PATH, ITEM, signal, &());
-        }
-        // KDE keeps the icons of its menu until it hears this.
-        let _ = conn.emit_signal(None::<&str>, "/KIconLoader", "org.kde.KIconLoader", "iconChanged", &(0i32,));
     }
 
     #[cfg(test)]

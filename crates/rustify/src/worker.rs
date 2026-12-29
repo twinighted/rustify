@@ -52,7 +52,6 @@ pub enum Event {
     Forgotten(Vec<String>),
     Cache(Option<u64>),
     ArtistYear(String, Option<u32>),
-    DjAccess(Option<bool>),
     /// What it is made from, the number of the request, and the playlist.
     Radio(String, u64, Result<String, &'static str>),
     LibraryFolder(String, u64, Result<Vec<LibraryItem>, &'static str>),
@@ -90,6 +89,32 @@ pub struct Jobs {
     pub limit: Arc<tokio::sync::Semaphore>,
     pub tracks: Arc<std::sync::Mutex<HashMap<String, Track>>>,
     pub show_sort: Arc<std::sync::Mutex<HashMap<String, EpisodeSort>>>,
+}
+/// Decodes a cover at most `most` pixels on its longer side. The limits keep a
+/// broken file from taking the memory of a whole screen.
+fn decode_cover(data: Vec<u8>, most: u32) -> Option<(u32, u32, Vec<u8>, u32)> {
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 << 20);
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&data[..]))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
+    drop(data);
+    let avg = img.thumbnail_exact(1, 1).to_rgb8().get_pixel(0, 0).0;
+    let img = if img.width().max(img.height()) > most {
+        img.resize(most, most, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    Some((
+        img.width(),
+        img.height(),
+        img.into_rgba8().into_raw(),
+        u32::from_be_bytes([0, avg[0], avg[1], avg[2]]),
+    ))
 }
 impl Jobs {
     pub fn send(&self, event: Event) {
@@ -176,13 +201,6 @@ impl Jobs {
             .ok()
             .and_then(|sorts| sorts.get(uri).copied())
             .unwrap_or_default()
-    }
-    pub fn dj_access(&self) {
-        let j = self.clone();
-        tokio::spawn(async move {
-            let available = rustify_core::dj::available(&j.api).await;
-            j.send(Event::DjAccess(available))
-        });
     }
     pub fn artist_year(&self, uri: String, total: u64) {
         let j = self.clone();
@@ -349,8 +367,8 @@ impl Jobs {
             }
         })
     }
-    /// `full` keeps up to 1280 pixels instead of [`COVER_PX`].
-    pub fn image(&self, url: String, avatar: bool, full: bool) {
+    /// `full` keeps up to 1280 pixels; `px` is the size it is drawn at, capped at [`COVER_PX`].
+    pub fn image(&self, url: String, avatar: bool, full: bool, px: u32) {
         fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
             use std::path::Component;
             let raw = url.strip_prefix("rustify-cover:")?;
@@ -400,23 +418,8 @@ impl Jobs {
                 (data, gone, false)
             };
             let img = tokio::task::spawn_blocking(move || {
-                let data = data?;
-                let img = image::load_from_memory(&data).ok()?;
-                drop(data);
-                let avg = img.thumbnail_exact(1, 1).to_rgb8().get_pixel(0, 0).0;
-                // The big player at a scale of 2. Larger originals only cost memory.
-                let most = if full { 1280 } else { COVER_PX };
-                let img = if img.width().max(img.height()) > most {
-                    img.resize(most, most, image::imageops::FilterType::Lanczos3)
-                } else {
-                    img
-                };
-                Some((
-                    img.width(),
-                    img.height(),
-                    img.into_rgba8().into_raw(),
-                    u32::from_be_bytes([0, avg[0], avg[1], avg[2]]),
-                ))
+                let most = if full { 1280 } else { px.clamp(64, COVER_PX) };
+                decode_cover(data?, most)
             })
             .await
             .ok()
@@ -954,6 +957,7 @@ fn download_error(e: &SpotifyError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     /// Spotify sends covers of some playlists as WebP.
     #[test]
     fn covers_come_in_three_formats() {
@@ -965,5 +969,18 @@ mod tests {
         for format in [image::ImageFormat::Jpeg, image::ImageFormat::Png] {
             assert!(format.reading_enabled(), "{format:?}");
         }
+    }
+    #[test]
+    fn covers_are_decoded_at_the_size_they_are_drawn() {
+        let big = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(800, 600, image::Rgba([10, 20, 30, 255])));
+        let mut png = Vec::new();
+        big.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let (w, h, raw, avg) = decode_cover(png.clone(), 128).unwrap();
+        assert_eq!((w, h), (128, 96), "the longer side is 128, the shape stays");
+        assert_eq!(raw.len(), 128 * 96 * 4);
+        assert_eq!((avg >> 16, (avg >> 8) & 0xff, avg & 0xff), (10, 20, 30));
+        let (w, h, _, _) = decode_cover(png.clone(), 2000).unwrap();
+        assert_eq!((w, h), (800, 600), "smaller than the cap stays its own size");
+        assert!(decode_cover(vec![1, 2, 3], 128).is_none(), "broken data is no picture");
     }
 }

@@ -532,9 +532,6 @@ impl Desk {
 
     // ----- one transition -----
 
-    pub fn editing_mix(&self) -> bool {
-        self.mixer.editor.is_some()
-    }
     /// What an automatic transition does, as a start for changes.
     pub(crate) fn automatic(&self, blend: &Blend) -> Transition {
         Transition {
@@ -579,7 +576,7 @@ fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
     audio.now_playing.as_ref().zip(follows.then_some(&next.track))
 }
 pub(crate) fn mixable(track: &Track) -> bool {
-    track.is_playable() && track.narration.is_none() && track.duration_ms >= 1250
+    track.is_playable() && track.duration_ms >= 1250
         && (track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:local:"))
 }
 #[test]

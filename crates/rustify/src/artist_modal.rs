@@ -550,7 +550,6 @@ impl Desk {
                             let mut p = ui.painter();
                             p.glass(&glass);
                             p.icon(b.center(), 19. * scale, ic, WHITE);
-                            drop(p);
                             ui.opacity = base_opacity;
                             if r.is_some_and(|r| r.clicked()) && !closing {
                                 let n = current as i32 + if i == 0 { -1 } else { 1 };

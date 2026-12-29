@@ -5,5 +5,7 @@ pub mod fixture;
 mod report;
 mod tune;
 #[cfg(test)]
+pub(crate) mod power;
+#[cfg(test)]
 pub(crate) mod walk;
 pub use tune::Lab;

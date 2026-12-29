@@ -567,7 +567,7 @@ impl Link {
         let mut url = reqwest::Url::parse("https://dealer.g2.spotify.com:443/").unwrap();
         url.query_pairs_mut().append_pair("access_token", &token);
         // No redirects: the next request would carry this URL as its referer.
-        let http = rustify_core::proxy::client_builder()
+        let http = reqwest::Client::builder()
             .http1_only()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -580,7 +580,7 @@ impl Link {
             .ok_or("Missing connection ID")?;
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert("app-platform", HeaderValue::from_static("Win32"));
-        let http = rustify_core::proxy::client_builder()
+        let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
             .pool_idle_timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
@@ -1535,9 +1535,8 @@ async fn handle_request(req: Request, client: &Client, view: &watch::Sender<Conn
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustify_core::proxy::{ProxyMode, ProxySettings};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, TcpStream};
+    use tokio::net::TcpListener;
 
     /// Refuses the first volumes, as Spotify does after too many of them.
     #[derive(Default)]
@@ -1633,66 +1632,6 @@ mod tests {
         assert_eq!(name(&d), tr("Device"));
     }
 
-    /// Serves one SOCKS5 client without a login and returns after it disconnects.
-    async fn socks5_proxy(listener: TcpListener) {
-        let (mut client, _) = listener.accept().await.unwrap();
-        let mut greeting = [0; 2];
-        client.read_exact(&mut greeting).await.unwrap();
-        assert_eq!(greeting[0], 5);
-        client.read_exact(&mut vec![0; greeting[1] as usize]).await.unwrap();
-        client.write_all(&[5, 0]).await.unwrap();
-        let mut request = [0; 4];
-        client.read_exact(&mut request).await.unwrap();
-        assert_eq!(request[..3], [5, 1, 0]);
-        let host = if request[3] == 1 {
-            std::net::Ipv4Addr::from(client.read_u32().await.unwrap()).to_string()
-        } else {
-            assert_eq!(request[3], 3);
-            let mut name = vec![0; client.read_u8().await.unwrap() as usize];
-            client.read_exact(&mut name).await.unwrap();
-            String::from_utf8(name).unwrap()
-        };
-        let port = client.read_u16().await.unwrap();
-        let mut server = TcpStream::connect((host, port)).await.unwrap();
-        client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
-        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
-    }
-
-    #[tokio::test]
-    async fn dealer_socket_goes_through_the_proxy() {
-        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/?access_token=test", server.local_addr().unwrap());
-        let http = ProxySettings {
-            mode: ProxyMode::Socks5,
-            host: "127.0.0.1".into(),
-            port: proxy.local_addr().unwrap().port(),
-            ..Default::default()
-        }
-        .client_builder()
-        .http1_only()
-        .build()
-        .unwrap();
-        let proxy = tokio::spawn(socks5_proxy(proxy));
-        let server = tokio::spawn(async move {
-            let (stream, _) = server.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            socket.send(Frame::text(r#"{"type":"hello"}"#)).await.unwrap();
-            socket.next().await.unwrap().unwrap()
-        });
-        timeout(Duration::from_secs(10), async {
-            let mut socket = dealer_socket(&http, url.parse().unwrap()).await.unwrap();
-            assert_eq!(receive(&mut socket).await.unwrap()["type"], "hello");
-            socket.send(Frame::text("reply")).await.unwrap();
-            assert_eq!(server.await.unwrap(), Frame::text("reply"));
-            drop(socket);
-            // Ends without a panic only after it carried the connection.
-            proxy.await.unwrap();
-        })
-        .await
-        .unwrap();
-    }
-
     #[tokio::test]
     async fn dealer_socket_refuses_a_failed_handshake() {
         for answer in [
@@ -1707,8 +1646,7 @@ mod tests {
                 stream.write_all(answer.as_bytes()).await.unwrap();
                 stream
             });
-            let http = ProxySettings { mode: ProxyMode::Off, ..Default::default() }
-                .client_builder()
+            let http = reqwest::Client::builder()
                 .http1_only()
                 .build()
                 .unwrap();

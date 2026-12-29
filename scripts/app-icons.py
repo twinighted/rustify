@@ -1,4 +1,4 @@
-"""Makes the icons of the app from the large pictures in assets/icons.
+"""Makes the icon of the app from the large picture assets/rustify_logo_512.png.
 
     python scripts/app-icons.py
 
@@ -16,11 +16,6 @@ ASSETS = Path(__file__).resolve().parent.parent / "assets"
 # The body from top to bottom, and the bars.
 LOOKS = {
     "glass": (("8a63ff", "4a1fa8"), ("ffffff", "f1eaff")),
-    "dark": (("343436", "141416"), ("b39dff", "7d55f7")),
-    "silver": (("9b9b9d", "7b7b7d"), ("ffffff", "ffffff")),
-    "graphite": (("4c4c4e", "2a2a2c"), ("ffffff", "ececec")),
-    "midnight": (("1d1240", "0a0618"), ("9471ff", "6a41e6")),
-    "classic": (("4b2499", "6b45da"), ("f8f0ff", "f8f0ff")),
 }
 # Width of a bar, the gap and the heights.
 SMALL = {
@@ -92,9 +87,8 @@ def ico(images):
 
 for look in LOOKS:
     # The usual one is where the packages take it from.
-    usual = look == "glass"
-    large = Image.open(ASSETS / ("rustify_logo_512.png" if usual else f"icons/{look}.png")).convert("RGBA")
+    large = Image.open(ASSETS / "rustify_logo_512.png").convert("RGBA")
     sizes = [small(n, look) for n in SMALL] + [large.resize((n, n), Image.LANCZOS) for n in LARGE]
-    path = ASSETS / ("rustify.ico" if usual else f"icons/{look}.ico")
+    path = ASSETS / "rustify.ico"
     path.write_bytes(ico(sizes))
     print(path.name, path.stat().st_size)

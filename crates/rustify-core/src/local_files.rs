@@ -122,8 +122,7 @@ impl LocalFile {
             disc_number: 0,
             playcount: None,
             added_at: String::new(),
-            narration: None,
-        }
+                    }
     }
 }
 
@@ -653,7 +652,7 @@ mod tests {
 
         // Deleted, and the folder is still scanned.
         fs::remove_file(&single).unwrap();
-        assert_eq!(paths(&scan(found.clone(), &wanted).unwrap()), [inside.clone()]);
+        assert_eq!(paths(&scan(found.clone(), &wanted).unwrap()), std::slice::from_ref(&inside));
         // With its whole drive gone it stays known.
         let drive = match cfg!(windows) {
             true => ('A'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))).find(|p| !p.exists()).unwrap(),
@@ -661,12 +660,12 @@ mod tests {
         };
         let disk = drive.to_str().map(Into::into);
         let away = LocalFile { path: drive.join("x.mp3"), disk, ..found[0].clone() };
-        let kept = scan(vec![away.clone()], &[away.path.clone()]).unwrap();
-        assert_eq!(paths(&kept), [away.path.clone()]);
+        let kept = scan(vec![away.clone()], std::slice::from_ref(&away.path)).unwrap();
+        assert_eq!(paths(&kept), std::slice::from_ref(&away.path));
         // So it does when an empty folder is left where the drive was.
         if cfg!(unix) {
             fs::create_dir(&drive).unwrap();
-            assert_eq!(paths(&scan(kept, &[away.path.clone()]).unwrap()), [away.path]);
+            assert_eq!(paths(&scan(kept, std::slice::from_ref(&away.path)).unwrap()), [away.path]);
         }
         assert!(scan(vec![], &[dir.join("missing")]).is_err());
         let _ = fs::remove_dir_all(&dir);
@@ -681,14 +680,14 @@ mod tests {
         fs::write(dir.join("else.txt"), b"").unwrap();
         let path = folder.join("One.mp3");
         fs::write(&path, b"").unwrap();
-        let (found, _) = scan(vec![], &[path.clone()]).unwrap();
+        let (found, _) = scan(vec![], std::slice::from_ref(&path)).unwrap();
         assert!(dir.canonicalize().unwrap().starts_with(found[0].disk.as_deref().unwrap()));
-        assert!(scan(vec![], &[dir.clone()]).unwrap().0[0].disk.is_none(), "a folder looks after its own");
+        assert!(scan(vec![], std::slice::from_ref(&dir)).unwrap().0[0].disk.is_none(), "a folder looks after its own");
         fs::remove_dir_all(dir.join("Album")).unwrap();
         // An older version did not note the disk.
         let old = LocalFile { disk: None, ..found[0].clone() };
         for file in [found[0].clone(), old.clone()] {
-            assert!(scan(vec![file], &[path.clone()]).unwrap().0.is_empty());
+            assert!(scan(vec![file], std::slice::from_ref(&path)).unwrap().0.is_empty());
         }
         #[cfg(unix)]
         for away in ["/media/someone/Disk/One.mp3", "/run/media/someone/Disk/One.mp3", "/Volumes/Rustify test/One.mp3", "/rustify-test/One.mp3"] {
@@ -707,7 +706,7 @@ mod tests {
         let link = dir.join("One.mp3");
         std::os::unix::fs::symlink(dir.join("disk").join("One.mp3"), &link).unwrap();
         fs::write(dir.join("disk").join("One.mp3"), b"").unwrap();
-        let (mut found, _) = scan(vec![], &[link.clone()]).unwrap();
+        let (mut found, _) = scan(vec![], std::slice::from_ref(&link)).unwrap();
         fs::remove_dir_all(dir.join("disk")).unwrap();
         found[0].disk = dir.join("disk").to_str().map(Into::into);
         assert_eq!(scan(found, &[link]).unwrap().0.len(), 1);
@@ -744,7 +743,7 @@ mod tests {
         let [concert, away] = [dir.join("Concert.flac"), dir.join("Renamed")];
         fs::create_dir_all(&concert).unwrap();
         fs::write(concert.join("One.mp3"), b"").unwrap();
-        let (found, _) = scan(vec![], &[concert.clone()]).unwrap();
+        let (found, _) = scan(vec![], std::slice::from_ref(&concert)).unwrap();
         assert_eq!(found.len(), 1);
         fs::rename(&concert, &away).unwrap();
         fs::create_dir(dir.join("Other")).unwrap();
@@ -760,7 +759,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Someone - Something.mp3");
         fs::write(&path, b"").unwrap();
-        let (mut found, _) = scan(vec![], &[dir.clone()]).unwrap();
+        let (mut found, _) = scan(vec![], std::slice::from_ref(&dir)).unwrap();
         (found[0].title, found[0].duration_ms) = ("From its tags".into(), 1234);
         #[cfg(windows)]
         let held = {
@@ -770,11 +769,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap()
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap()
         };
         // Nothing is locked for root.
         if fs::File::open(&path).is_err() {
-            let (again, _) = scan(found, &[dir.clone()]).unwrap();
+            let (again, _) = scan(found, std::slice::from_ref(&dir)).unwrap();
             assert_eq!((again[0].title.as_str(), again[0].duration_ms), ("From its tags", 1234));
         }
         #[cfg(windows)]
@@ -802,7 +801,7 @@ mod tests {
         let (mut alone, _) = scan(vec![], &[folder.join("One.mp3")]).unwrap();
         alone[0].uri += ":before";
         if same {
-            let (found, _) = scan(alone.clone(), &[other.clone()]).unwrap();
+            let (found, _) = scan(alone.clone(), std::slice::from_ref(&other)).unwrap();
             assert_eq!((found.len(), one(&found)), (2, alone[0].uri.clone()));
             assert!(found.iter().all(|f| f.path.starts_with(&other)));
             assert!(within(&folder.join("Sub"), &other) && !within(&folder, &other.join("sub")));
@@ -841,11 +840,11 @@ mod tests {
         let inner = dir.join("inner");
         fs::create_dir_all(&inner).unwrap();
         fs::write(inner.join("One.mp3"), b"").unwrap();
-        let (found, _) = scan(vec![], &[dir.clone()]).unwrap();
-        fs::set_permissions(&inner, fs::Permissions::from_mode(0)).unwrap();
+        let (found, _) = scan(vec![], std::slice::from_ref(&dir)).unwrap();
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o0)).unwrap();
         // Nothing is locked for root.
         if fs::read_dir(&inner).is_err() {
-            assert_eq!(scan(found, &[dir.clone()]).unwrap().0.len(), 1);
+            assert_eq!(scan(found, std::slice::from_ref(&dir)).unwrap().0.len(), 1);
         }
         fs::set_permissions(&inner, fs::Permissions::from_mode(0o755)).unwrap();
         let _ = fs::remove_dir_all(&dir);
@@ -861,11 +860,11 @@ mod tests {
             fs::create_dir_all(folder).unwrap();
         }
         fs::write(old.join("Song.mp3"), b"").unwrap();
-        let (found, _) = scan(vec![], &[dir.clone()]).unwrap();
+        let (found, _) = scan(vec![], std::slice::from_ref(&dir)).unwrap();
         let uri = found[0].uri.clone();
         fs::write(new.join("Song.mp3"), b"").unwrap();
         for _ in 0..2 {
-            let (found, _) = scan(found.clone(), &[dir.clone()]).unwrap();
+            let (found, _) = scan(found.clone(), std::slice::from_ref(&dir)).unwrap();
             let of = |folder: &Path| found.iter().find(|f| f.path.starts_with(folder)).unwrap().uri.clone();
             assert_eq!(of(&old), uri);
             assert_ne!(of(&new), uri);

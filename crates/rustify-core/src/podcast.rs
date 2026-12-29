@@ -91,8 +91,7 @@ impl Episode {
             disc_number: 0,
             playcount: None,
             added_at: String::new(),
-            narration: None,
-        }
+                    }
     }
 }
 

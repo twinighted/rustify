@@ -112,7 +112,7 @@ impl Raster {
                         continue;
                     }
                     let c = bgra(d.clear);
-                    for p in self.frame.chunks_exact_mut(4) {
+                    for p in self.frame.as_chunks_mut::<4>().0.iter_mut() {
                         p.copy_from_slice(&c)
                     }
                 }
@@ -206,7 +206,7 @@ fn paint(
         let y = j as f32 + 0.5;
         let v = (y - t) * ih;
         let row = &mut dst[(j * w + x0) * 4..(j * w + x1) * 4];
-        for (i, p) in row.chunks_exact_mut(4).enumerate() {
+        for (i, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = (x0 + i) as f32 + 0.5;
             // The masks are not turned with it.
             let at = (x, y);
@@ -350,7 +350,7 @@ mod tests {
     fn painted(w: usize, h: usize, s: ShapeInst, texture: Option<&Texture>) -> Vec<Vec<[u8; 4]>> {
         let mut px = vec![0; w * h * 4];
         paint(&mut px, w, h, &s, &[], texture);
-        let row = |r: &[u8]| r.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
+        let row = |r: &[u8]| r.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2], p[3]]).collect();
         px.chunks_exact(w * 4).map(row).collect()
     }
 

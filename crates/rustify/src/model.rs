@@ -1,6 +1,5 @@
 use super::*;
 pub use rustify_core::spclient::AudioQuality;
-pub use rustify_core::VolumeLevel;
 
 pub const LIKED: &str = COLLECTION_TRACKS_URI;
 pub const LOCAL: &str = "rustify:files";
@@ -80,9 +79,6 @@ impl Route {
         } else {
             raw.to_owned()
         };
-        if rustify_core::dj::is_uri(&uri) {
-            return Some(Self::item(rustify_core::dj::URI));
-        }
         let mut parts = uri.split(':');
         if parts.next() != Some("spotify") {
             return None;
@@ -332,7 +328,8 @@ fn the_whole_screen_belongs_to_who_asked_for_it() {
     assert_eq!(s.step(true, true), (None, true));
     assert_eq!(s.step(false, true), (Some(false), false), "the player gives back what it took");
     assert_eq!(s.step(false, false), (None, false));
-    (s.step(true, false), s.step(true, true));
+    s.step(true, false);
+    s.step(true, true);
     assert_eq!(s.step(true, false), (None, false), "the green button took it back");
     assert_eq!(s, WholeScreen::default());
 }
@@ -686,9 +683,6 @@ pub struct Extras {
     pub skin: Option<Skin>,
     #[serde(default)]
     pub appearance: Appearance,
-    /// Change it with [`icons::set`].
-    #[serde(deserialize_with = "crate::icons::known")]
-    pub icon: crate::icons::AppIcon,
     pub last_volume: Option<f32>,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
@@ -721,27 +715,15 @@ pub struct Extras {
     pub close_behavior: CloseBehavior,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
-    pub download_quality: AudioQuality,
     pub quality_split: bool,
     /// Change it with [`Desk::set_artwork`].
     pub artwork: ArtworkQuality,
-    pub no_keys: bool,
-    /// Keys the listener gave to actions, in the window and in others.
-    pub shortcuts: shortcuts::Shortcuts,
-    /// Shortcuts that work in other windows too.
-    #[serde(default)]
-    pub hotkeys: bool,
     pub no_connect: bool,
-    /// The shuffle button only shuffles.
-    pub no_smart_shuffle: bool,
-    pub skip_dj_speech: bool,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
     /// How far podcasts were played here, by the address of the episode.
     #[serde(default)]
     pub heard: HashMap<String, shows::Heard>,
-    #[serde(default)]
-    pub dj_access: Option<bool>,
     pub connect_id: String,
     /// Offline cache of search-history entities; listening history is separate.
     #[serde(default)]
@@ -752,23 +734,6 @@ pub struct Extras {
     pub hidden_recent: Vec<String>,
     #[serde(default)]
     pub blocked_artists: Vec<String>,
-    pub eq_enabled: bool,
-    #[serde(default = "flat_eq")]
-    pub eq_gains: [f32; EQ_BANDS],
-    pub eq_preset: usize,
-    pub eq_pro: bool,
-    pub eq_detail: [f32; 6],
-    pub eq_preamp: Option<f32>,
-    pub eq_no_spectrum: bool,
-    #[serde(
-        default,
-        alias = "eq_underwater",
-        deserialize_with = "crate::equalizer::deserialize_effect_index"
-    )]
-    pub eq_effect: u8,
-    pub eq_saved: Vec<(String, equalizer::Curve)>,
-    pub eq_devices: HashMap<String, equalizer::Profile>,
-    pub eq_name: Option<String>,
     #[serde(default)]
     pub playlist_sort: HashMap<String, PlaylistSortSetting>,
     /// Episode order picked per podcast. Missing means oldest first.
@@ -780,47 +745,13 @@ pub struct Extras {
     pub transpose: rustify_player::Transpose,
     /// How fast songs are played. Change it with [`Desk::change_paces`].
     pub paces: rustify_player::Paces,
-    /// Songs are played as loud as they were made.
-    pub no_normalize: bool,
-    pub volume_level: VolumeLevel,
     /// Whether the new Mix effects and looping controls were opted into.
     #[serde(default)]
     pub mix_effects: bool,
     /// Local cover images (playlist URI -> file path inside the data dir).
     #[serde(default)]
     pub playlist_covers: HashMap<String, String>,
-    /// Folder track downloads are saved to. `None` means the system Downloads folder.
-    #[serde(default)]
-    pub download_dir: Option<String>,
 }
-fn flat_eq() -> [f32; EQ_BANDS] {
-    [0.0; EQ_BANDS]
-}
-pub const EQ_CUSTOM: usize = EQ_PRESETS.len();
-pub const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
-    ("Flat", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-    ("Acoustic", [4.0, 3.0, 1.0, 1.5, 2.5, 2.0]),
-    ("Bass Booster", [5.0, 4.0, 3.0, 1.0, 0.0, 0.0]),
-    ("Bass Reducer", [-3.0, -3.0, -1.0, 0.0, 0.0, 0.0]),
-    ("Classical", [4.0, 3.0, 0.0, 0.0, 0.0, 3.0]),
-    ("Dance", [5.0, 3.0, 0.0, 1.0, 3.0, 4.0]),
-    ("Deep", [4.0, 2.0, 0.0, 1.0, 3.0, 2.0]),
-    ("Electronic", [4.0, 2.0, 0.0, 0.0, 3.0, 5.0]),
-    ("Hip-Hop", [5.0, 3.0, 0.0, 1.0, 2.0, 1.0]),
-    ("Jazz", [3.0, 1.0, 0.0, 1.0, 2.0, 3.0]),
-    ("Latin", [3.0, 0.0, 0.0, 1.0, 3.0, 4.0]),
-    ("Loudness", [5.0, 3.0, 0.0, 0.0, 3.0, 4.0]),
-    ("Lounge", [3.0, 0.0, 0.0, 0.0, 2.0, 3.0]),
-    ("Piano", [3.0, 1.0, 0.0, 1.0, 2.0, 3.0]),
-    ("Pop", [-1.0, -1.0, 2.0, 3.0, 2.0, 0.0]),
-    ("R&B", [4.0, 2.0, 0.0, 1.0, 2.0, 1.0]),
-    ("Rock", [4.0, 2.0, 0.0, 1.0, 3.0, 4.0]),
-    ("Small Speakers", [4.0, 2.0, 0.0, -1.0, -2.0, -2.0]),
-    ("Spoken Word", [-2.0, -1.0, 0.0, 2.0, 3.0, 1.0]),
-    ("Treble Booster", [0.0, 0.0, 0.0, 1.0, 3.0, 5.0]),
-    ("Treble Reducer", [0.0, 0.0, 0.0, -2.0, -3.0, -3.0]),
-    ("Vocal Booster", [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0]),
-];
 impl Extras {
     /// Rich Presence is on by default now that Rustify ships a built-in Discord
     /// application. Existing configs predate the marker and migrate once;
@@ -847,10 +778,6 @@ impl Extras {
         self.hidden_recent.extend(uris);
         let over = self.hidden_recent.len().saturating_sub(500);
         self.hidden_recent.drain(..over);
-    }
-    /// How loud all songs are played.
-    pub fn normalized(&self) -> Option<VolumeLevel> {
-        (!self.no_normalize).then_some(self.volume_level)
     }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
@@ -879,14 +806,14 @@ pub struct PlaylistOrder {
     pub tags: usize,
     pub order: std::rc::Rc<Vec<usize>>,
 }
+pub type PlayedRows = Option<(Option<String>, usize, Option<Arc<Page>>, std::rc::Rc<Vec<RecentItem>>)>;
 #[derive(Default)]
 pub struct View {
     /// Sorted row orders of playlist pages. Kept as long as the page and its sort stay the same.
     pub playlist_orders: Vec<PlaylistOrder>,
     /// Rows of the played tab, kept until the list or its page changes.
-    pub played_rows: Option<(Option<String>, usize, Option<Arc<Page>>, std::rc::Rc<Vec<RecentItem>>)>,
+    pub played_rows: PlayedRows,
     pub card_seq: u64,
-    pub eq: equalizer::Editor,
     pub plan: String,
     pub market: String,
     pub edit_when_ready: Option<String>,
@@ -927,8 +854,6 @@ pub struct View {
     pub library_query: String,
     /// Text filtering the settings rows.
     pub settings_query: String,
-    /// The icons of the app in the settings, once they were shown.
-    pub app_icons: Option<[rust_glass::ImageId; 6]>,
     /// The button that the menu of sort orders and views grows from.
     pub library_sort: Rect,
     /// The list that played last, and since when which ones did. Spotify learns that later.
@@ -1030,9 +955,6 @@ pub struct View {
     pub credits: Option<credits::Modal>,
     pub cover_view: Option<cover_view::CoverView>,
     pub logout: bool,
-    pub proxy: proxy::Form,
-    /// The proxy changed, so the session has to be built again.
-    pub reconnect: bool,
     /// Settings asked for it. `Rustify::update` has the window and the timings it needs.
     pub copy_debug_info: bool,
     pub cache_bytes: Option<u64>,
@@ -1041,7 +963,6 @@ pub struct View {
     /// The settings could not be written the last time.
     pub unsaved: bool,
     pub error_serial: u64,
-    pub empty_next_serial: u64,
     pub finished: u64,
     pub saved_at: f64,
     pub snapshot_ready: bool,
@@ -1067,10 +988,6 @@ pub struct View {
     pub player_rests: u8,
     /// It gets there without a motion, once.
     pub player_at_once: bool,
-    pub media_tried: bool,
-    /// The keys that other windows were asked for last, or `None` while they are off.
-    pub hotkeys_for: Option<hotkeys::Keys>,
-    pub media_error: bool,
     pub stage: stage::Stage,
     pub loading_done: Option<f64>,
     pub loading_out_from: f32,
@@ -1080,8 +997,6 @@ pub struct View {
     pub cover_morph: Option<CoverMorph>,
     pub morph_back: Option<MorphBack>,
     pub flight: Option<Flight>,
-    /// The action that waits for its new keys.
-    pub recording: Option<shortcuts::Action>,
     pub hero_current: Option<(Route, Rect)>,
     /// The picture that flew to the head of a page, and until when. It stays there until the page
     /// has loaded its own, which may be another file.
@@ -1277,8 +1192,6 @@ pub fn friendly(e: &str) -> &'static str {
         tr("Couldn’t load this item. Check your connection and try again.")
     }
 }
-/// Order of the places in the library column. Pages slide in from the side they are on.
-
 fn parse_iso_seconds(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 19 {
@@ -1416,6 +1329,20 @@ pub fn recent_item_from_track(t: &Track) -> RecentItem {
         artists: t.artists.iter().filter(|a| a.uri.starts_with("spotify:artist:")).cloned().collect(),
     }
 }
+/// What can be done with another listener.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Person {
+    /// Whether what they play is hidden, where that can be changed.
+    pub hidden: Option<bool>,
+    pub blocked: bool,
+    /// Spotify answered both. If not, it is asked again on the next visit.
+    pub known: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PersonChange {
+    Hide(bool),
+    Block(bool),
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1458,31 +1385,6 @@ mod tests {
         let mut restored: Extras =
             serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
         assert_eq!(restored.toggle_mute(0.0), 0.02);
-    }
-    #[test]
-    fn equalizer_prefs_roundtrip_and_defaults() {
-        let mut prefs = Extras::default();
-        assert!(!prefs.eq_enabled);
-        assert_eq!(prefs.eq_gains, [0.0; EQ_BANDS]);
-        assert_eq!(prefs.eq_preset, 0);
-        prefs.eq_enabled = true;
-        prefs.eq_gains = EQ_PRESETS[2].1;
-        prefs.eq_preset = 2;
-        let restored: Extras =
-            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
-        assert!(restored.eq_enabled);
-        assert_eq!(restored.eq_gains, prefs.eq_gains);
-        assert_eq!(restored.eq_preset, 2);
-        let legacy: Extras = serde_json::from_str("{\"history\":[]}").unwrap();
-        assert!(!legacy.eq_enabled);
-        assert_eq!(legacy.eq_gains, [0.0; EQ_BANDS]);
-        assert_eq!(legacy.eq_preset, 0);
-        for (name, gains) in EQ_PRESETS {
-            assert!(
-                gains.iter().all(|g| g.abs() <= EQ_MAX_DB),
-                "preset {name} out of range"
-            );
-        }
     }
     #[test]
     fn discord_defaults_on_with_one_time_opt_out() {
@@ -1615,18 +1517,4 @@ mod tests {
         let extras: Extras = serde_json::from_str(r#"{"side_open":"Lyrics","lyric_size":2,"offset":300,"lyric_mode":"Word","no_furigana":true,"lyric_latin":true,"no_sweep":true}"#).unwrap();
         assert_eq!(extras.side_open, Some(Pane::Queue), "the lyrics pane opens the queue now");
     }
-}
-/// What can be done with another listener.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Person {
-    /// Whether what they play is hidden, where that can be changed.
-    pub hidden: Option<bool>,
-    pub blocked: bool,
-    /// Spotify answered both. If not, it is asked again on the next visit.
-    pub known: bool,
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PersonChange {
-    Hide(bool),
-    Block(bool),
 }

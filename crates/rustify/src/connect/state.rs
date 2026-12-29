@@ -26,13 +26,7 @@ fn provided(track: &Track, provider: &str, index: usize) -> ProvidedTrack {
             metadata.insert("image_url".into(), format!("spotify:image:{id}"));
         }
     }
-    let (uri, provider) = if track.narration.is_some() {
-        metadata.insert("is_narration".into(), "true".into());
-        metadata.insert("lexicon_set_type".into(), "your_dj".into());
-        ("spotify:media:0000000000000000000000".into(), "narration")
-    } else {
-        (track.uri.clone(), provider)
-    };
+    let uri = track.uri.clone();
     ProvidedTrack {
         uri,
         uid: format!("{provider}:{index}"),
@@ -102,9 +96,7 @@ fn active(s: &PlayerState) -> bool {
 }
 
 pub(super) fn controllable(s: &PlayerState) -> bool {
-    s.now_playing.as_ref().is_some_and(|t| {
-        item(&t.uri) || (s.context_uri == rustify_core::dj::URI && t.narration.is_some())
-    })
+    s.now_playing.as_ref().is_some_and(|t| item(&t.uri))
 }
 
 /// The quality fields reported to Spotify Connect, taken from the stream
@@ -359,11 +351,6 @@ impl Publisher {
                 track
                     .metadata
                     .insert("playback_speed".into(), format!("{:.6}", s.speed()));
-                if t.narration.is_some() {
-                    track
-                        .metadata
-                        .insert("duration".into(), s.duration_ms.to_string());
-                }
             }
             p.context_metadata.insert("uri".into(), context_uri);
             p.context_metadata
@@ -433,40 +420,6 @@ impl Publisher {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn narration_keeps_connect_active_without_sharing_the_transcript() {
-        let mut state = Publisher::new("desk", Arc::new(PlayerState::default()));
-        assert!(state.request.device.device_info.is_private_session);
-        let mut s = PlayerState {
-            context_uri: rustify_core::dj::URI.into(),
-            now_playing: Some(Track {
-                uri: "rustify:dj:4".into(),
-                narration: Some(rustify_core::dj::Clip::from_mp3(
-                    vec![],
-                    "Private request".into(),
-                )),
-                ..Default::default()
-            }),
-            playing: true,
-            duration_ms: 4500,
-            ..Default::default()
-        };
-        assert!(state.update(Arc::new(s.clone())));
-        assert!(state.request.is_active);
-        let track = &state.request.device.player_state.track;
-        assert_eq!(track.provider, "narration");
-        assert_eq!(track.metadata["duration"], "4500");
-        assert!(!track.uri.starts_with("rustify:"));
-        assert!(!track
-            .metadata
-            .values()
-            .any(|v| v.contains("Private request")));
-        s.playing = false;
-        s.paused = true;
-        assert!(state.update(Arc::new(s)));
-        assert!(state.request.is_active);
-    }
 
     #[test]
     fn a_change_of_the_private_session_is_sent_once() {

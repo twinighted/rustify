@@ -1706,10 +1706,14 @@ impl Desk {
         let z = z.min(b.width() - 32.);
         let art = sub(b, 16., 16., z, z);
         let size = if tall { (b.width() * 0.105).clamp(17., 22.) } else { 22. };
-        self.card(ui, "best", b, c, self.card_target(c), (art, c.round), |d, ui, r, h| {
+        self.card(ui, "best", b, c, self.card_target(c), (art, false), |d, ui, r, h| {
             let (b, art) = (b.translate(raised(ui, h)), art.translate(raised(ui, h)));
             ui.painter().fill(b, 20., Color::white(0.07 + 0.05 * h));
-            d.cover(ui, art, &c.art, c.round, fallback(c));
+            if c.kind == EntityKind::Artist && c.art.sources.is_empty() {
+                letter_tile(ui, art, &c.title, c.color);
+            } else {
+                d.cover(ui, art, &c.art, false, fallback(c));
+            }
             let (x, y, w) = if tall { (16., z + 24., b.width() - 32. - 52. * h) } else { (132., 34., b.width() - 148. - 60. * h) };
             text(ui, sub(b, x, y, w, 30.), item_title(&c.uri, &c.title), size, Weight::Bold, WHITE);
             text(ui, sub(b, x, y + 30., w, 20.), &i18n::subtitle(&strip_html(&c.subtitle)), 14., Weight::Regular, MUTED);
@@ -1754,14 +1758,20 @@ impl Desk {
     pub fn tile(&mut self, ui: &mut Ui, key: impl Hash, b: Rect, c: &Card, menu: Menu) {
         let w = b.width();
         let art = sub(b, 0., 0., w, w);
-        self.card(ui, key, b, c, menu, (art, c.round), |d, ui, r, h| {
+        self.card(ui, key, b, c, menu, (art, false), |d, ui, r, h| {
             let (down, flat) = (press(ui, r), true);
             if flat {
                 ui.painter().fill(b.expand(12.), 6., Color::white(0.08 * h))
             }
             let (size, weight, small) = if flat { (14.5, Weight::Regular, 12.5) } else { (14.5, Weight::Semibold, 13.) };
             let up = raised(ui, h);
-            d.cover(ui, art.translate(up).shrink(down * 2.), &c.art, c.round, fallback(c));
+            // Artists are small tiles with their first letter where there is no picture, not circles.
+            let tile_art = art.translate(up).shrink(down * 2.);
+            if c.kind == EntityKind::Artist && c.art.sources.is_empty() {
+                letter_tile(ui, tile_art, &c.title, c.color);
+            } else {
+                d.cover(ui, tile_art, &c.art, false, fallback(c));
+            }
             let on = d.audio.is_context_active(&c.uri);
             text(ui, sub(b, 1., w + 7., w - 2., 21.), item_title(&c.uri, &c.title), size, weight, if on { accent_color() } else { WHITE });
             text(ui, sub(b, 1., w + 27., w - 2., 19.), &i18n::subtitle(&strip_html(&c.subtitle)), small, Weight::Regular, MUTED);
@@ -2005,7 +2015,18 @@ impl Desk {
         }
         near
     }
-    /// The covers of a shelf in the line `a`, for which there is `bleed` more on both sides. Returns whether
+    /// Indices of the covers of a shelf that can touch `clip`. The old loop walked
+    /// every cover and kept those that intersect the clip; this walks the same ones
+    /// without looking at the rest.
+    fn strip_span(clip: Rect, area: Rect, bleed: f32, w: f32, pitch: f32, len: usize) -> std::ops::Range<usize> {
+    let left = clip.left() - bleed - area.left();
+    let right = clip.right() - bleed - area.left();
+    let first = (((left - w) / pitch).floor().max(0.) as usize).min(len);
+    let last = ((right / pitch).ceil().max(0.) as usize).min(len);
+    first..last.max(first)
+}
+
+/// The covers of a shelf in the line `a`, for which there is `bleed` more on both sides. Returns whether
     /// it is scrolled all the way to its end. `seen` gets the covers in view.
     #[allow(clippy::too_many_arguments)]
     pub fn strip_row(&mut self, ui: &mut Ui, title: &str, a: Rect, cards: &[Card], w: f32, bleed: (f32, f32), seen: &mut Vec<(usize, Rect)>) -> bool {
@@ -2023,8 +2044,11 @@ impl Desk {
             ScrollArea::horizontal().id("strip").speed(motion::speed(Move::Shelves)).height(view.height()).show(ui, |ui| {
                 ui.spacing = 0.;
                 let area = ui.allocate(vec2(max + view.width(), view.height()));
-                for (i, c) in cards.iter().enumerate() {
-                    let b = sub(area, bleed.0 + i as f32 * (w + gap), pad, w, w + 46.);
+                // Only the cards in view are built: a shelf of hundreds costs the same as one of ten.
+                let pitch = w + gap;
+                let span = Self::strip_span(ui.clip, area, bleed.0, w, pitch, cards.len());
+                for (i, c) in cards.iter().enumerate().take(span.end).skip(span.start) {
+                    let b = sub(area, bleed.0 + i as f32 * pitch, pad, w, w + 46.);
                     if b.intersects(&ui.clip) {
                         seen.push((i, b));
                         if !away {
@@ -2087,13 +2111,12 @@ impl Desk {
                 || self.v.search_history_open
                 || self.v.suggest_open
                 || self.v.floating.iter().any(|r| r.contains(p))
-                || self.dj.open && self.dj.bounds.contains(p)
         };
         inside(ui, a) && !ui.ctx.input.pointer.is_some_and(above)
     }
     /// Spotify has a plus there instead.
     pub fn heart_spotify(&mut self, ui: &mut Ui, key: impl Hash, a: Rect, t: &Track, shown: f32) {
-        if local_files::is_local_uri(&t.uri) || t.narration.is_some() {
+        if local_files::is_local_uri(&t.uri) {
             return;
         }
         let on = self.saved(&t.uri);
@@ -2177,9 +2200,6 @@ impl Desk {
         from: Rect,
         remember: bool,
     ) -> bool {
-        if route.uri() == rustify_core::dj::URI {
-            return false;
-        }
         if !matches!(route, Route::Item(_, _) | Route::User(_)) || route == self.route {
             return false;
         }
@@ -2322,14 +2342,6 @@ impl Desk {
     // ----- opening and playing -----
 
     fn choose(&mut self, ctx: &mut Context, c: &Card, autoplay: bool) {
-        if rustify_core::dj::is_uri(&c.uri) {
-            if autoplay {
-                self.play_route(ctx, Route::item(rustify_core::dj::URI));
-            } else {
-                self.toggle_dj(ctx);
-            }
-            return;
-        }
         if let Route::Search(q) = &self.route {
             let q = q.clone();
             self.extra.remember(&q);
@@ -2538,4 +2550,28 @@ fn card_library_item_accepts_only_saveable_kinds() {
     assert!(card_library_item(&card("spotify:user:1", "")).is_none());
     assert!(card_library_item(&card(LIKED_SONGS_URI, "")).is_none());
     assert!(card_library_item(&card("", "")).is_none());
+}
+#[test]
+fn shelf_builds_only_the_cards_that_can_be_seen() {
+    // The old loop built every card of a shelf and kept those in view; the new one starts and
+    // stops at the same cards and skips the building. Check the two sets against each other.
+    let (w, gap, bleed) = (180f32, 18f32, 0f32);
+    let pitch = w + gap;
+    for len in [0usize, 1, 5, 40] {
+        for x in [0., 50., 217., 1000., 4500.] {
+            let area = rect(x, 0., 600. + 40. * pitch, 320.);
+            for scroll in [0., 120., 777., 2500.] {
+                let clip = rect(200. - scroll, 0., 600., 300.);
+                let old: Vec<usize> = (0..len)
+                    .filter(|&i| rect(area.left() + bleed + i as f32 * pitch, area.top() + 9., w, w + 46.).intersects(&clip))
+                    .collect();
+                let span = Desk::strip_span(clip, area, bleed, w, pitch, len);
+                let new: Vec<usize> = (span.start..span.end)
+                    .filter(|&i| rect(area.left() + bleed + i as f32 * pitch, area.top() + 9., w, w + 46.).intersects(&clip))
+                    .collect();
+                assert_eq!(old, new, "len {len}, area {x}, scroll {scroll}");
+                assert!(span.len() <= 8, "a shelf of {len} builds {} cards in view", span.len());
+            }
+        }
+    }
 }

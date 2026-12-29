@@ -76,8 +76,9 @@ fn props(title: &str) -> Props {
 
 /// Writes whole frames only. The rest of a request waits for the next one: a part of a frame would
 /// put everything after it out of step, which is noise until the stream ends.
+type Fill = Box<dyn FnMut(&mut [f32]) + Send>;
 struct Frames {
-    fill: Box<dyn FnMut(&mut [f32]) + Send>,
+    fill: Fill,
     samples: Vec<f32>,
 }
 impl PlaybackSource for Frames {
@@ -89,7 +90,7 @@ impl PlaybackSource for Frames {
         let Self { fill, samples } = &mut *self;
         samples.resize(count, 0.);
         fill(samples);
-        for (bytes, sample) in out.chunks_exact_mut(4).zip(samples) {
+        for (bytes, sample) in out.as_chunks_mut::<4>().0.iter_mut().zip(samples) {
             bytes.copy_from_slice(&sample.to_le_bytes());
         }
         Poll::Ready(count * 4)

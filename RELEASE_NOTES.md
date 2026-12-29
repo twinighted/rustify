@@ -1,3 +1,13 @@
+# Rustify 0.2.3
+
+A leaner and quieter Rustify: True Black is the only look, removed features are gone from the code, and the app sleeps deeply when nothing is visible.
+
+## What’s new
+
+- **Deep Sleep:** A hidden window gives back its drawing memory and graphics work, and the audio device is closed while nothing plays. The progress bar and time never tick while minimized.
+- **Faster Home:** Artist circles are small rounded tiles with a letter where there is no picture, shelves and grids only build what is on screen, Your Library loads on first use, and covers are decoded at their drawn size with a cap.
+- **Lean code and checks:** DJ, equalizer, Smart Shuffle, auto-advance, loudness normalizing, proxy, startup launch, keybindings, media keys and the theme gallery are removed; the power lab and soak script report wakes, CPU and memory.
+
 # Rustify 0.2.2
 
 The biggest update since 0.2.1: a third interface, Listening Activity, themes as whole looks, and many playback, desktop and speed improvements.

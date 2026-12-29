@@ -14,7 +14,7 @@ const V810: u64 = 0x25ad810;
 
 #[inline]
 fn rol24(v: u32) -> u32 {
-    (v << 24) | (v >> 8)
+    v.rotate_right(8)
 }
 
 fn decode(variant: u64, source: &[u8], key: u32) -> Vec<u8> {

@@ -7,7 +7,6 @@ pub(super) struct Preview {
     /// Semitones both songs are moved by.
     shifts: [f32; 2],
     paces: [f32; 2],
-    gains: [f32; 2],
     blend: Blend,
     output: Option<AudioOutput>,
     requested: Instant,
@@ -46,7 +45,7 @@ impl Engine {
 
     fn open_clip(&self, data: &Arc<Vec<u8>>, muted: bool) -> Result<AudioOutput, String> {
         let volume = if muted { 0. } else { self.state.volume };
-        AudioOutput::play_decoder(StreamDecoder::bytes(data.clone(), "mp3")?.levelled(self.clip_gain()), 0, self.output.as_deref(), self.eq.clone(), volume, "Rustify Preview")
+        AudioOutput::play_decoder(StreamDecoder::bytes(data.clone(), "mp3")?, 0, self.output.as_deref(), volume, "Rustify Preview")
     }
 
     pub(super) fn stop_clip(&mut self) {
@@ -122,7 +121,6 @@ impl Engine {
             }
             PlayerCommand::Prefetch(_)
             | PlayerCommand::SetMix { .. }
-            | PlayerCommand::SetEqualizer { .. }
             | PlayerCommand::EditMix { .. }
             | PlayerCommand::PreviewMix { .. }
             | PlayerCommand::StopMixPreview
@@ -207,12 +205,10 @@ impl Engine {
         }
         let shifts = [0, 1].map(|n| self.transpose.of(&songs[n].0) as f32);
         let paces = [0, 1].map(|n| self.paces.of(&songs[n].0));
-        let gains = [0, 1].map(|n| self.gain(&songs[n].0));
         self.preview = Some(Preview {
             songs,
             shifts,
             paces,
-            gains,
             blend,
             output: None,
             requested: Instant::now(),
@@ -265,7 +261,6 @@ impl Engine {
             &self.cache,
             &self.loader,
             self.output.as_deref(),
-            self.eq.clone(),
             self.state.volume,
             self.player.as_ref(),
         );
@@ -298,7 +293,6 @@ impl Preview {
         cache: &AudioCache,
         loader: &Loader,
         device: Option<&str>,
-        eq: Arc<EqShared>,
         volume: f32,
         main: Option<&AudioOutput>,
     ) -> Result<Option<f32>, String> {
@@ -324,12 +318,12 @@ impl Preview {
                 StreamDecoder::cached(file)
             };
             let [(a, first), (c, second)] = &self.songs;
-            let output = AudioOutput::cue_decoder(decoder(a)?.transposed(self.shifts[0]).paced(self.paces[0]).levelled(self.gains[0]), *first, device, eq, volume)?;
+            let output = AudioOutput::cue_decoder(decoder(a)?.transposed(self.shifts[0]).paced(self.paces[0]), *first, device, volume)?;
             output.seek_ms(
                 b.leave_ms
                     .saturating_sub(if self.lead_in { 3000 } else { 0 }),
             )?;
-            if !output.blend_into(decoder(c)?.transposed(self.shifts[1]).paced(self.paces[1]).levelled(self.gains[1]), *second, b) {
+            if !output.blend_into(decoder(c)?.transposed(self.shifts[1]).paced(self.paces[1]), *second, b) {
                 return Err("Transition preview unavailable".into());
             }
             self.output = Some(output);

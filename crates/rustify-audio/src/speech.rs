@@ -103,7 +103,7 @@ mod tests {
             let frames = out.len() / 2;
             let wanted = RATE as f64 * 4. / speed;
             assert!((frames as f64 - wanted).abs() < RATE as f64 * 0.08, "{speed}: {frames} frames instead of {wanted}");
-            let left: Vec<f32> = out.chunks_exact(2).map(|f| f[0]).collect();
+            let left: Vec<f32> = out.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
             let inner = &left[4000..frames - 6000];
             let ups = inner.windows(2).filter(|w| w[0] < 0. && w[1] >= 0.).count();
             let pitch = ups as f32 * RATE as f32 / inner.len() as f32;

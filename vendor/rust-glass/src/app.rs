@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use crate::schedule::{REST_AFTER, after_poll, hidden_plan};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::Theme as WinitTheme;
@@ -356,11 +357,8 @@ fn a_press_does_not_outlive_its_window() {
 }
 
 /// How long a window has to be out of sight before its memory is given back.
-const REST_AFTER: Duration = Duration::from_secs(20);
 /// How long the app has to be without a window before all that draws goes.
-const SLEEP_AFTER: Duration = Duration::from_secs(4);
 /// How long a minimized window keeps what draws before it is given back as well.
-const SLEEP_MINIMIZED_AFTER: Duration = Duration::from_secs(60);
 /// How long a window that comes back waits for its images at most.
 const LOADING: Duration = Duration::from_millis(150);
 
@@ -1634,37 +1632,31 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             // Closed, and not only minimized.
             let closed = self.live.as_ref().is_none_or(|l| l.window.is_visible() == Some(false));
             let (since, rested) = *self.away.get_or_insert((now, false));
-            let mut until: Option<Instant> = None;
-            if !rested {
-                let at = since + REST_AFTER;
-                if now >= at {
-                    self.away = Some((since, true));
-                    self.rest();
-                } else {
-                    until = Some(at);
-                }
+            let plan = hidden_plan(
+                now,
+                since,
+                rested,
+                self.asleep,
+                closed,
+                suspended,
+                self.poll_at,
+                self.app.minimized_interval(),
+            );
+            if plan.rest {
+                self.away = Some((since, true));
+                self.rest();
             }
-            if !self.asleep {
-                let after = if closed { SLEEP_AFTER } else { SLEEP_MINIMIZED_AFTER };
-                let at = since + after;
-                if now >= at {
-                    self.sleep();
-                } else if until.is_none_or(|u| at < u) {
-                    until = Some(at);
-                }
+            if plan.sleep {
+                self.sleep();
+                // Sleep already dropped what draws and gave the memory back: no rest wake.
+                self.away = Some((since, true));
             }
-            if let Some(dt) = self.app.minimized_interval() {
-                let at = self.poll_at + dt;
-                if now >= at {
-                    self.poll_at = now;
-                    self.app.minimized_update();
-                    if let Some(dt) = self.app.minimized_interval() {
-                        let next = self.poll_at + dt;
-                        until = Some(until.map_or(next, |u| u.min(next)));
-                    }
-                } else {
-                    until = Some(until.map_or(at, |u| u.min(at)));
-                }
+            let mut until = plan.next;
+            // Deep sleep, or a locked screen, has no timers of the app: only an event wakes it.
+            if plan.poll {
+                self.poll_at = now;
+                self.app.minimized_update();
+                until = after_poll(until, self.poll_at, self.app.minimized_interval());
             }
             self.was_animating = false;
             el.set_control_flow(match until {
@@ -1699,7 +1691,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     until = Some(at);
                 }
             }
-            if !suspended && let Some(dt) = self.app.minimized_interval() {
+            if !suspended && !self.asleep && let Some(dt) = self.app.minimized_interval() {
                 let at = self.poll_at + dt;
                 if now >= at {
                     self.poll_at = now;

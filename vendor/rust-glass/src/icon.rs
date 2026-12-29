@@ -235,7 +235,8 @@ pub(crate) mod shuffle {
     /// Between the end of one arrow and the head of the next, so that neither is seen at rest.
     const APART: f32 = 8.5;
     /// The line of each arrow, and where the lower one goes below the other.
-    const LINES: [(&[[f32; 8]], Option<[usize; 2]>); 2] = [
+    type Lines = [(&'static [[f32; 8]], Option<[usize; 2]>); 2];
+    const LINES: Lines = [
         (&[[2.5, 18.0, 3.0, 18.0, 3.5, 18.0, 4.0, 18.0], [4.0, 18.0, 10.4, 18.0, 11.6, 6.0, 18.0, 6.0], [18.0, 6.0, 19.0, 6.0, 20.0, 6.0, 21.0, 6.0]], None),
         (
             &[

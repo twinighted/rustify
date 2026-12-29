@@ -2,7 +2,6 @@
 use super::*;
 use menus::Menu;
 use rust_glass::geometry::lerp;
-use std::sync::atomic::Ordering;
 /// Height of the title and controls next to the big cover.
 const DECK: f32 = 256.;
 #[derive(Default)]
@@ -32,12 +31,6 @@ impl Desk {
         }
     }
     pub fn track_transition(&mut self, ctx: &Context, next: &PlayerState) {
-        if let Some(media) = &self.media {
-            let step = media.direction.swap(0, Ordering::Relaxed);
-            if step != 0 {
-                self.v.stage.requested = step
-            }
-        }
         if self.audio.now_playing.as_ref().map(|t| &t.uri)
             != next.now_playing.as_ref().map(|t| &t.uri)
         {
@@ -137,7 +130,6 @@ impl Desk {
                 && !self.updater.visible()
                 && self.v.artist_modal.is_none()
                 && self.v.credits.is_none()
-                && !self.dj.open
                 && self.v.menu.is_none()
             {
                 self.song_menu(ui.ctx)
@@ -146,11 +138,7 @@ impl Desk {
         } else {
             text(ui, low, tr("Press play for Liked Songs"), 16., Weight::Regular, MUTED)
         }
-        if song.as_ref().is_some_and(|t| t.narration.is_some()) {
-            self.v.seek = None;
-        } else {
-            self.progress(ui, sub(a, -4., 112., w + 8., 32.));
-        }
+        self.progress(ui, sub(a, -4., 112., w + 8., 32.));
         self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
         let y = 220.;
         self.volume(ui, sub(a, -6., y + 1., (w - 128.).min(170.), 34.));

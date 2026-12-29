@@ -221,24 +221,22 @@ enum Tool {
     Details,
     Devices,
     Queue,
-    Dj,
 }
 #[cfg_attr(not(feature = "lab"), allow(dead_code))]
 impl Tool {
-    const FROM_THE_RIGHT: [Self; 6] = [Self::More, Self::Volume, Self::Details, Self::Devices, Self::Queue, Self::Dj];
+    const FROM_THE_RIGHT: [Self; 5] = [Self::More, Self::Volume, Self::Details, Self::Devices, Self::Queue];
     fn width(self) -> f32 {
         match self {
             Self::Volume => 104.,
-            Self::Dj => 42.,
             _ => 36.,
         }
     }
     /// What fits into `room`, and what is left of that then. The rest is in the menu behind More.
-    fn fitting(room: f32, dj: bool) -> (Vec<Self>, f32) {
+    fn fitting(room: f32) -> (Vec<Self>, f32) {
         let mut left = room;
         let mut out = Vec::new();
-        for tool in [Self::More, Self::Queue, Self::Dj, Self::Volume, Self::Devices, Self::Details] {
-            if tool.width() <= left && (dj || tool != Self::Dj) {
+        for tool in [Self::More, Self::Queue, Self::Volume, Self::Devices, Self::Details] {
+            if tool.width() <= left {
                 left -= tool.width();
                 out.push(tool)
             }
@@ -441,10 +439,7 @@ impl Desk {
         let x = self.track_change(ui);
         let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
-            if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, false, Icon::Music) }
-            if self.audio.is_suggested(&t.uri) {
-                suggested_badge(ui, a)
-            }
+            self.cover(ui, a, &t.art, false, Icon::Music);
             return;
         }
         let angle = std::f32::consts::PI * if old.is_some() { x } else { 1. - x };
@@ -479,7 +474,6 @@ impl Desk {
         let x = self.track_change(ui);
         let old_format = (x < 1.).then(|| quality_line(&self.v.bar_old_format)).flatten();
         let format_line = (self.audio.stream_format.is_some()
-            && t.narration.is_none()
             && self.audio.now_playing.as_ref().is_some_and(|n| n.uri == t.uri))
         .then(|| quality_line(&self.audio.format_label))
         .flatten();
@@ -509,7 +503,7 @@ impl Desk {
             };
             title.max(artists + if t.explicit { 24. } else { 0. }).ceil()
         };
-        let can_like = !local_files::is_local_uri(&t.uri) && t.narration.is_none();
+        let can_like = !local_files::is_local_uri(&t.uri);
         let show_heart;
         if let Some(b) = show_tempo {
             // Tempo sits right after the text, with the heart after it as on Spotify's bar.
@@ -636,34 +630,29 @@ impl Desk {
         if play_in(ui, "play", Rect::from_center_size(mid, Vec2::splat(44. * k)), a.is_playing(), a.audio_loading || self.v.pending_play.is_some(), true) {
             self.toggle()
         }
-        // The DJ decides the order of its set, and its speech can be skipped.
-        let dj = a.context_uri == rustify_core::dj::URI;
-        let speaks = a.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
         let (repeat, repeats) = match a.repeat {
-            _ if dj => (Icon::Music, tr("Skip speech")),
             RepeatMode::Off => (Icon::Repeat, tr("Repeat is off")),
             RepeatMode::Context => (Icon::Repeat, tr("Repeating all")),
             RepeatMode::Track => (Icon::RepeatOne, tr("Repeating this song")),
         };
         let flat = true;
         let (shuffle, shuffles) = self.shuffle_look(true);
-        for (dx, i, label, on, shown) in [
-            (-104f32, shuffle, shuffles, a.shuffle, !dj),
-            (-54., Icon::Backward, tr("Previous"), false, true),
-            (54., Icon::Forward, tr("Next"), false, true),
-            (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
+        for (dx, i, label, on) in [
+            (-104f32, shuffle, shuffles, a.shuffle),
+            (-54., Icon::Backward, tr("Previous"), false),
+            (54., Icon::Forward, tr("Next"), false),
+            (104., repeat, repeats, a.repeat != RepeatMode::Off),
         ] {
             let drawn = match i {
                 Icon::Backward if flat => Icon::SkipBack,
                 Icon::Forward if flat => Icon::SkipForward,
                 i => i,
             };
-            if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
+            if icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
                 match i {
-                    Icon::Shuffle | Icon::SmartShuffle => self.toggle_shuffle_active(),
+                    Icon::Shuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
                     Icon::Forward => self.skip(1),
-                    Icon::Music => self.dj_skip_speech(ui.ctx),
                     _ => self.cycle_repeat_active(),
                 }
             }
@@ -673,12 +662,8 @@ impl Desk {
     #[cfg_attr(not(feature = "lab"), allow(dead_code))]
     pub fn player_bar(&mut self, ui: &mut Ui, a: Rect, small: bool) {
         let w = a.width();
-        let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
-        if speaking {
-            self.v.seek = None;
-        }
         let song = self.audio.now_playing.clone();
-        let tempo = song.as_ref().filter(|t| t.narration.is_none() && t.uri.starts_with("spotify:track:")).and_then(|t| {
+        let tempo = song.as_ref().filter(|t| t.uri.starts_with("spotify:track:")).and_then(|t| {
             if let Some(tempo) = self.tempo(&t.uri).cloned() {
                 return Some(tempo);
             }
@@ -697,21 +682,14 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
-        let dj = self.dj_access == Some(true);
         if small {
             let right = w - 44.;
-            let mut mid = right - 62.;
-            if dj && w >= 420. {
-                self.dj_button(ui, sub(a, right - 38., 17., 34., 34.));
-                mid -= 40.
-            }
+            let mid = right - 62.;
             let room = mid - 57. - 8. - 74.;
             self.track_line_tempo(ui, sub(a, 74., 14., room, 48.), 14.5, tempo.as_ref());
             self.steps(ui, vec2(a.left() + mid, a.top() + 34.));
             self.more_button(ui, sub(a, right, 17., 34., 34.), false);
-            if !speaking {
-                self.progress(ui, sub(a, 10., 64., w - 20., 32.));
-            }
+            self.progress(ui, sub(a, 10., 64., w - 20., 32.));
             return;
         }
         let mid_w = (w * 0.28).clamp(220., 560.);
@@ -720,10 +698,8 @@ impl Desk {
         let mid = (w * 0.5).max(track + 150. + 12. + mid_w * 0.5);
         self.track_line_tempo(ui, sub(a, track, 20., mid - mid_w * 0.5 - 12. - track, 48.), 14.5, tempo.as_ref());
         self.transport(ui, vec2(a.left() + mid, a.top() + 30.), 0.86);
-        if !speaking {
-            self.progress(ui, sub(a, mid - mid_w * 0.5, 47., mid_w, 32.));
-        }
-        let (tools, spare) = Tool::fitting(w - 10. - mid - mid_w * 0.5 - 12., dj);
+        self.progress(ui, sub(a, mid - mid_w * 0.5, 47., mid_w, 32.));
+        let (tools, spare) = Tool::fitting(w - 10. - mid - mid_w * 0.5 - 12.);
         let loud = tools.contains(&Tool::Volume);
         let mut x = w - 10.;
         for tool in Tool::FROM_THE_RIGHT.into_iter().filter(|t| tools.contains(t)) {
@@ -741,7 +717,6 @@ impl Desk {
                 Tool::Details => pane(ui, self, Icon::TrackDetails, "Song details", Pane::Details),
                 Tool::Devices => pane(ui, self, Icon::Connect, "Devices", Pane::Connect),
                 Tool::Queue => pane(ui, self, Icon::MusicQueue, "Queue", Pane::Queue),
-                Tool::Dj => self.dj_button(ui, sub(a, x, 24., 36., 36.)),
             }
         }
     }
@@ -806,14 +781,13 @@ impl Desk {
         let id = Self::more_id();
         let (mut close, mut song, mut key, mut tempo) = (false, false, false, false);
         let volume = self.v.more_has_volume;
-        let full = self.extra.shortcuts.label(shortcuts::Action::FullScreen);
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
                 self.volume(ui, sub(a, 6., 3., a.width() - 16., 34.))
             }
             let audio = self.audio.clone();
-            if width < SMALL_BAR && audio.context_uri != rustify_core::dj::URI {
+            if width < SMALL_BAR {
                 let (i, label) = self.shuffle_look(true);
                 if ui.add(MenuItem::new(label).icon(i).checked(audio.shuffle)).clicked() {
                     self.toggle_shuffle_active()
@@ -823,12 +797,12 @@ impl Desk {
                     self.cycle_repeat_active()
                 }
             }
-            if let Some(t) = audio.now_playing.as_ref().filter(|t| width < SMALL_BAR && t.narration.is_none() && !local_files::is_local_uri(&t.uri)) {
+            if let Some(t) = audio.now_playing.as_ref().filter(|t| width < SMALL_BAR && !local_files::is_local_uri(&t.uri)) {
                 if ui.add(MenuItem::new(tr("Liked")).icon(Icon::Heart).checked(self.saved(&t.uri))).clicked() {
                     self.like(ui.ctx, t)
                 }
             }
-            if audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) && ui.add(MenuItem::new(tr("Song options")).icon(Icon::Music)).clicked() {
+            if audio.now_playing.is_some() && ui.add(MenuItem::new(tr("Song options")).icon(Icon::Music)).clicked() {
                 (close, song) = (true, true)
             }
             if let Some(t) = self.movable() {
@@ -860,7 +834,7 @@ impl Desk {
                 }
             }
             let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
-            if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut(&full)).clicked() {
+            if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut)).clicked() {
                 self.full_screen();
                 close = true
             }
@@ -887,8 +861,6 @@ impl Desk {
         if self.v.fullscreen {
             self.v.searching = false;
             self.v.search_history_open = false;
-            self.dj.open = false;
-            self.dj.editing = false;
             self.v.pane = Pane::None;
             self.v.expanded = true;
             // The window grows already, which is one motion. Two of them looked torn in halves.
@@ -934,7 +906,7 @@ impl Desk {
             let h = ui
                 .ctx
                 .animate_bool(ui.make_id((id, &entry.key, "hover")), hovered, Tuning::SNAP);
-            return self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
+            self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false)
         });
         if !changed && ui.ctx.dragged_id().is_none() {
             for (n, (line, a, artist)) in names.into_iter().enumerate() {

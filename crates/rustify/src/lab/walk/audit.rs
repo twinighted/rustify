@@ -271,22 +271,13 @@ async fn audit(a: &mut Audit, size: (u32, u32)) {
         }
     }
     if part(a, "settings") {
-        {
-            let extra = &mut w.desk().extra;
-            (extra.eq_enabled, extra.eq_preamp, extra.eq_gains) = (true, Some(-3.5), [4.5, -2.5, 0., 1.5, -6., 6.]);
-        }
         w.go(Route::Settings).await;
         w.scroll_to("Frame rate limit", 230.).await;
         screens_of(a, &mut w, "appearance", 9).await;
         w.go(Route::Settings).await;
         screens_of(a, &mut w, "settings", 24).await;
-        w.desk().extra.eq_pro = true;
-        w.scroll_up().await;
-        w.scroll_to("Equalizer", 60.).await;
-        a.look(&mut w, "equalizer-pro");
-        w.desk().extra.eq_pro = false;
         // Lists that drop down are named after what is chosen in them.
-        for chosen in ["Automatic", "Flat", "None", "Auto"] {
+        for chosen in ["Automatic", "None", "Auto"] {
             w.scroll_up().await;
             w.scroll_to(chosen, 260.).await;
             let list = w.top(chosen);

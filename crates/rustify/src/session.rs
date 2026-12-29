@@ -41,26 +41,9 @@ fn restore_for_account(saved: &str, current: &str) -> bool {
 
 /// The song to open again next time, and where in it.
 fn left_at(a: &PlayerState, on: &Track) -> (String, u64) {
-    // A suggestion is not in its list, so the list would not be found by it.
-    if let Some(own) = a.before_suggested.as_ref().filter(|_| a.is_suggested(&on.uri)) {
-        return (own.clone(), 0);
-    }
     let position = if a.position_ms >= a.duration_ms { 0 } else { a.position_ms };
     (on.uri.clone(), position)
 }
-#[test]
-fn a_suggestion_leaves_its_list_to_open_again() {
-    let song = |uri: &str| Track { uri: uri.into(), ..Default::default() };
-    let mut a = PlayerState { position_ms: 5, duration_ms: 9, ..Default::default() };
-    assert_eq!(left_at(&a, &song("a")), ("a".into(), 5));
-    a.suggested = Arc::new(["x".to_string()].into());
-    a.before_suggested = Some("b".into());
-    assert_eq!(left_at(&a, &song("x")), ("b".into(), 0), "it is not in the list, which could not be found by it");
-    assert_eq!(left_at(&a, &song("queued")), ("queued".into(), 5));
-    a.position_ms = 9;
-    assert_eq!(left_at(&a, &song("a")), ("a".into(), 0));
-}
-
 #[cfg(test)]
 fn same_folder(a: &str, b: &str) -> bool {
     if cfg!(any(windows, target_os = "macos")) { a.eq_ignore_ascii_case(b) } else { a == b }
@@ -154,7 +137,7 @@ fn remote_track_fallback(rt: &connect::RemoteTrackView, duration_ms: u64) -> Tra
     } else {
         rt.artist_uri.clone()
     };
-    let album = (!album_uri.is_empty()).then(|| AlbumRef {
+    let album = (!album_uri.is_empty()).then_some(AlbumRef {
         uri: album_uri,
         name: album_title,
     });
@@ -191,21 +174,6 @@ fn remote_track_fallback(rt: &connect::RemoteTrackView, duration_ms: u64) -> Tra
     }
 }
 
-/// Presses that seek, one soon after the other.
-#[derive(Clone, Default)]
-struct SeekRun {
-    song: String,
-    to: u64,
-    /// Time of the last press, and of the last request.
-    at: f64,
-    sent: f64,
-    /// The target still has to be sent.
-    waits: bool,
-}
-/// Stops a second before the end, so a key that is held down does not run into the next song.
-fn seek_target(from: u64, by: i64, duration: u64) -> u64 {
-    from.saturating_add_signed(by).min(duration.saturating_sub(1000))
-}
 fn connect_toast(message: &str) -> String {
     match message {
         "Connect access denied" => tr("Spotify Connect access denied. Check your account.").into(),
@@ -348,12 +316,10 @@ impl Desk {
             }
             extra.quality_split = true;
         }
-        extra.validate_eq();
         if let Some(moved) = prefs.move_volume() {
             extra.last_volume = extra.last_volume.map(moved)
         }
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
-        let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();
         let account = s.username().unwrap_or_default();
         let (tx, rx) = mpsc::channel();
@@ -389,18 +355,13 @@ impl Desk {
         player.on_playback_change(tray::wake);
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
-        player.normalize(extra.normalized());
-        player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
-        player.equalizer().configure(extra.eq_config());
         player.send(PlayerCommand::SetOutput(extra.output.clone()));
-        player.set_auto_advance(prefs.auto_advance);
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
         player.set_paces(extra.paces.clone());
         player.set_shuffle(prefs.shuffle);
-        player.set_smart_shuffle(prefs.shuffle && prefs.smart_shuffle && !extra.no_smart_shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,
             "context" => RepeatMode::Context,
@@ -413,15 +374,7 @@ impl Desk {
         }
         let mut d = Self {
             #[cfg(windows)]
-            startup: None,
-            #[cfg(windows)]
             setup_child: None,
-            dj: Default::default(),
-            dj_access: if cfg!(test) {
-                Some(true)
-            } else {
-                cached_access
-            },
             connect: connect::Receiver::spawn(
                 s,
                 jobs.clone(),
@@ -430,10 +383,8 @@ impl Desk {
                 !extra.no_connect && !cfg!(test),
                 extra.private_session(),
             ),
-            media: None,
             window_title: String::new(),
             window_song: None,
-            hotkeys: None,
             pace: Default::default(),
             jobs,
             rx,
@@ -469,19 +420,11 @@ impl Desk {
         if discord_migrated || new_id || search_history_migrated {
             d.save();
         }
-        if !cfg!(test) {
-            d.jobs.dj_access();
-        }
         if d.extra.own_presence() && !cfg!(test) {
             d.presence = discord::spawn();
             d.v.own_presence = true;
         }
-        for r in [
-            Route::home(),
-            Route::Profile,
-            Route::library(),
-            Route::item(LIKED),
-        ] {
+        for r in [Route::home(), Route::Profile, Route::item(LIKED)] {
             d.reload(r)
         }
         if restore_for_account(&d.prefs.last_account, &account)
@@ -607,23 +550,15 @@ impl Desk {
         if self.v.snapshot_ready {
             p.volume = a.volume;
             p.autoplay = a.autoplay;
-            if a.context_uri != rustify_core::dj::URI {
-                p.shuffle = a.shuffle;
-                p.smart_shuffle = a.smart_shuffle;
-                p.auto_advance = a.auto_advance;
-                p.repeat = format!("{:?}", a.repeat).to_lowercase();
-            }
+            p.shuffle = a.shuffle;
+            p.repeat = format!("{:?}", a.repeat).to_lowercase();
         }
-        if let Some(t) = a.now_playing.as_ref().filter(|t| t.narration.is_none()) {
+        if let Some(t) = a.now_playing.as_ref() {
             if !self.jobs.user.is_empty() {
                 p.last_account = self.jobs.user.clone();
             }
             (p.last_track_uri, p.last_position_ms) = left_at(&a, t);
-            p.last_context_uri = if a.context_uri == rustify_core::dj::URI {
-                t.uri.clone()
-            } else {
-                a.context_uri.clone()
-            };
+            p.last_context_uri = a.context_uri.clone();
             p.last_context_label = a.context_label.clone();
         }
         self.v.unsaved = user_data::save_preferences(p).is_err();
@@ -637,7 +572,7 @@ impl Desk {
         self.save();
         self.connect.close();
         self.player.stop();
-        // It would go on with the old login and the old proxy, and nobody would save its result.
+        // It would go on with the old login, and nobody would save its result.
         if let Some(download) = self.download.take() {
             download.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             ctx.toast(Some(Icon::Info), tr("Download canceled"))
@@ -678,16 +613,6 @@ impl Desk {
         }
     }
     pub fn go(&mut self, r: Route) {
-        if rustify_core::dj::is_uri(r.uri()) {
-            if self.dj.open {
-                self.dj.open = false;
-                self.dj.editing = false;
-                self.v.menu = None;
-            } else {
-                self.open_dj();
-            }
-            return;
-        }
         if r != self.route {
             // A radio that was asked for on the page before does not take the listener away from this one.
             self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
@@ -939,9 +864,7 @@ impl Desk {
         self.switch(r);
     }
     pub fn open(&mut self, ctx: &mut Context, u: &str) {
-        if rustify_core::dj::is_uri(u) {
-            self.toggle_dj(ctx);
-        } else if let Some(r) = Route::link(u) {
+        if let Some(r) = Route::link(u) {
             self.go(r)
         } else if u == LOCAL {
             self.go_local()
@@ -1043,7 +966,7 @@ impl Desk {
         self.v.sleep = Some(SleepTimer::Minutes { until, minutes });
         ctx.toast(
             Some(Icon::Sleep),
-            &tf(
+            tf(
                 "Sleep timer set for {count} minutes",
                 &[("count", &minutes.to_string())],
             ),
@@ -1119,40 +1042,6 @@ impl Desk {
         }
     }
     /// Seeks `by` milliseconds from here, or from the last target while presses follow each other:
-    /// the player reports its position late, and another device much later. Runs every frame, with
-    /// 0 when nothing was pressed.
-    pub fn seek_by(&mut self, ctx: &mut Context, by: i64) {
-        let duration = self.audio.duration_ms;
-        let Some(song) = self.audio.now_playing.as_ref().map(|t| &t.uri).filter(|_| duration > 0) else { return };
-        let id = Id::new("seek-run");
-        let mut run: SeekRun = ctx.take(id);
-        if run.song != *song || ctx.time - run.at > 2. {
-            if by == 0 {
-                return;
-            }
-            run = SeekRun { song: song.clone(), to: self.audio.position_ms, at: ctx.time, sent: f64::NEG_INFINITY, waits: false }
-        }
-        if by != 0 {
-            let played = if self.audio.is_playing() { ((ctx.time - run.at) * 1000. * self.audio.speed() as f64) as u64 } else { 0 };
-            run.to = seek_target(run.to + played, by, duration);
-            run.at = ctx.time;
-            run.waits = true
-        }
-        // Whatever else was pressed may move the song too.
-        let over = by == 0 && (ctx.input.pressed || !ctx.input.keys.is_empty());
-        // Another device takes one request after the other, and Spotify limits how many.
-        if run.waits && (over || self.remote_target().is_none() || ctx.time - run.sent >= 0.2) {
-            self.seek_active(run.to);
-            run.sent = ctx.time;
-            run.waits = false
-        }
-        if run.waits {
-            ctx.request_repaint_after(Duration::from_millis(200))
-        }
-        if !over {
-            ctx.set(id, run)
-        }
-    }
     pub fn set_volume_active(&mut self, volume: f32) {
         if let Some(id) = self.remote_target().map(str::to_owned) {
             let locked = self
@@ -1169,19 +1058,13 @@ impl Desk {
             self.player.set_volume(volume);
         }
     }
-    /// Off, shuffle, Smart Shuffle and off again. Another device only has the first two, and so has this
-    /// one if the listener wants it.
+    /// Off, shuffle, and off again.
     pub fn toggle_shuffle_active(&mut self) {
-        let smart = !self.extra.no_smart_shuffle && self.remote_target().is_none();
-        if smart && self.audio.shuffle && !self.audio.smart_shuffle {
-            self.player.set_smart_shuffle(true)
-        } else {
-            self.set_shuffle_active(!self.audio.shuffle)
-        }
+        self.set_shuffle_active(!self.audio.shuffle)
     }
     /// Symbol and name of the button for that. `on` is whether it belongs to what plays.
-    pub fn shuffle_look(&self, on: bool) -> (Icon, &'static str) {
-        if on && self.audio.smart_shuffle { (Icon::SmartShuffle, tr("Smart Shuffle")) } else { (Icon::Shuffle, tr("Shuffle")) }
+    pub fn shuffle_look(&self, _on: bool) -> (Icon, &'static str) {
+        (Icon::Shuffle, tr("Shuffle"))
     }
     pub fn set_shuffle_active(&mut self, on: bool) {
         if let Some(id) = self.remote_target().map(str::to_owned) {
@@ -1326,7 +1209,6 @@ impl Desk {
         } else {
             RepeatMode::Off
         };
-        state.auto_advance = local.auto_advance;
         state.autoplay = local.autoplay;
         state.audio_loading = remote.is_buffering;
         state.playing = remote.is_active_playing() && state.now_playing.is_some();
@@ -1624,7 +1506,7 @@ impl Desk {
         let liked = a
             .now_playing
             .as_ref()
-            .filter(|t| t.uri.starts_with("spotify:track:") && t.narration.is_none())
+            .filter(|t| t.uri.starts_with("spotify:track:"))
             .map(|t| self.saved(&t.uri));
         if let Some((shown, last, was_liked)) = &self.tray {
             let same = *shown == playing && *was_liked == liked && match (last, names) {
@@ -1661,9 +1543,6 @@ impl Desk {
             if active_remote_id_in(&self.extra.connect_id, false, &latest, &self.local).is_some() { return }
         }
         let current = self.with_start(self.local.clone());
-        if let Some(media) = &mut self.media {
-            self.v.media_error = media.sync(&current).is_err();
-        }
         let shown = std::mem::replace(&mut self.audio, current);
         self.sync_discord();
         self.sync_tray();
@@ -1696,7 +1575,6 @@ impl Desk {
                 .cloned()
                 .collect()
         };
-        self.dj.cancel();
         self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
         self.v.remote_ab.clear();
         self.v.started = true;
@@ -1717,7 +1595,6 @@ impl Desk {
         if self.track_blocked(t) {
             return;
         }
-        self.dj.cancel();
         self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
         self.v.remote_ab.clear();
         self.v.started = true;
@@ -1823,16 +1700,6 @@ impl Desk {
     }
 
     pub fn play_route(&mut self, ctx: &mut Context, r: Route) {
-        // A pressed play button picks from DJ; opening the card only opens the menu.
-        if rustify_core::dj::is_uri(r.uri()) {
-            if self.dj_access == Some(true) {
-                self.open_dj();
-                self.dj_pick(ctx);
-            } else {
-                self.open_dj_checked(ctx);
-            }
-            return;
-        }
         // A genre is no list itself.
         let list = self.pages.get(&r).and_then(|p| p.first_list()).and_then(Route::link);
         let r = list.unwrap_or(r);
@@ -1840,7 +1707,6 @@ impl Desk {
         if self.v.recent_start.as_ref().is_some_and(|(uri, at)| uri == r.uri() && ctx.time - *at < 0.45) {
             return;
         }
-        self.dj.cancel();
         // Its button says Pause while the page loads.
         if self.v.pending_play.as_ref() == Some(&r) {
             self.v.pending_play = None;
@@ -2027,7 +1893,6 @@ impl Desk {
         self.touch_library();
         self.remember_played();
         self.remember_heard();
-        self.dj_tick(ctx);
         self.friends_tick(ctx);
         self.sleep_poll(Some(ctx));
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
@@ -2037,24 +1902,15 @@ impl Desk {
         };
         ctx.theme.reduce_motion = self.extra.reduce;
         let mut taken = 0;
-        loop {
-            let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
+        while let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) {
             taken += 1;
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
                 Event::Account(plan, market) => {
                     self.v.plan = plan;
                     self.v.market = market;
-                    if self.dj_access != Some(true) && !cfg!(test) {
-                        self.jobs.dj_access()
-                    }
                 }
                 Event::Friends(request, result) => self.friends_loaded(request, result),
-                Event::DjAccess(value) => {
-                    if let Some(allowed) = value {
-                        self.set_dj_access(allowed);
-                    }
-                }
                 Event::Saved(u, rev, value) => {
                     if rev == self.v.revision {
                         self.v.membership.insert(u, value);
@@ -2488,8 +2344,7 @@ impl Desk {
             self.save();
             self.v.saved_at = ctx.time
         }
-        let busy = self.dj.busy()
-            || !self.loading.is_empty()
+        let busy = !self.loading.is_empty()
             || !self.v.search_loading.is_empty()
             || self.pending.is_some()
             || !self.art.idle()
@@ -2500,7 +2355,7 @@ impl Desk {
         let playing = self
             .audio
             .is_playing()
-            .then(|| playing_delay(ctx, self.audio.position_ms, self.audio.duration_ms, self.v.expanded));
+            .then(|| playing_delay(self.audio.position_ms, self.audio.duration_ms));
         // A sleep timer has to see its moment while it can still act on it.
         let sleep = match &self.v.sleep {
             Some(SleepTimer::Minutes { until, .. }) => Some(until.saturating_duration_since(Instant::now())),
@@ -2535,16 +2390,6 @@ impl Desk {
     pub fn windows(&mut self, win: Option<&Window>) {
         let Some(w) = win else { return };
         self.sync_window_title(w);
-        if self.extra.no_keys {
-            self.media = None;
-            self.v.media_tried = false
-        } else if !self.v.media_tried {
-            self.v.media_tried = true;
-            self.media = media::Media::start(w, &self.player)
-        }
-        if let Some(m) = &mut self.media {
-            self.v.media_error = m.sync(&self.audio).is_err()
-        }
         let (to, has) = self.v.screen.step(self.v.fullscreen, w.fullscreen().is_some());
         self.v.fullscreen = has;
         if let Some(whole) = to {
@@ -2557,7 +2402,7 @@ impl Desk {
 }
 /// How long the window can rest after this frame, or `None` when nothing needs a timer: input,
 /// worker answers and the player wake it, and a moving song uses [`playing_delay`].
-fn rest_delay(
+pub(crate) fn rest_delay(
     held: bool,
     busy: bool,
     focused: bool,
@@ -2581,7 +2426,7 @@ fn rest_delay(
 /// How long the window can rest while a song plays: until the elapsed text or the edge of a
 /// progress bar shows something else. Both are worked out with what the window draws, so that a
 /// step that looks the same is skipped and none is missed.
-fn playing_delay(_ctx: &Context, pos_ms: u64, duration_ms: u64, _wide: bool) -> Duration {
+pub(crate) fn playing_delay(pos_ms: u64, duration_ms: u64) -> Duration {
     let duration = duration_ms.max(1);
     let pos = pos_ms.min(duration);
     // The bar and the elapsed text show whole seconds. The player sends its position every 50 ms
@@ -2604,8 +2449,7 @@ fn window_title(track: Option<&Track>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{iso, merge_search_history, playing_delay, rest_delay, restore_for_account, same_folder, seek_target, window_title, RecentItem, Track, tr, user_data};
-    use rust_glass::{context::Context, geometry::rect};
+    use super::{iso, merge_search_history, playing_delay, rest_delay, restore_for_account, same_folder, window_title, RecentItem, Track, tr, user_data};
 
     #[test]
     fn nothing_needs_a_frame_while_nothing_moves() {
@@ -2627,20 +2471,16 @@ mod tests {
 
     #[test]
     fn the_window_rests_until_the_bar_or_the_second_changes() {
-        let mut ctx = Context::new();
-        ctx.screen = rect(0., 0., 1000., 700.);
-        ctx.pixels_per_point = 1.;
-        ctx.input.focused = true;
         // The bar and the text both move once a second.
-        let d = |ctx: &Context, pos| playing_delay(ctx, pos, 200_000, false).as_millis();
-        assert_eq!(d(&ctx, 10_000), 1055);
-        assert_eq!(d(&ctx, 10_100), 955);
-        assert_eq!(d(&ctx, 52_900), 155);
-        assert_eq!(d(&ctx, 10_999), 56);
-        assert_eq!(playing_delay(&ctx, 10_518, 200_000, true).as_millis(), 537);
+        let d = |pos| playing_delay(pos, 200_000).as_millis();
+        assert_eq!(d(10_000), 1055);
+        assert_eq!(d(10_100), 955);
+        assert_eq!(d(52_900), 155);
+        assert_eq!(d(10_999), 56);
+        assert_eq!(playing_delay(10_518, 200_000).as_millis(), 537);
         // Close to the end it wakes when the song ends, and once a second after that.
-        assert_eq!(d(&ctx, 199_500), 555);
-        assert_eq!(d(&ctx, 200_000), 1055);
+        assert_eq!(d(199_500), 555);
+        assert_eq!(d(200_000), 1055);
     }
 
     #[test]
@@ -2671,14 +2511,6 @@ mod tests {
             assert_eq!(iso(ms), text);
         }
     }
-    #[test]
-    fn seeking_stays_inside_the_song() {
-        assert_eq!(seek_target(74_000, 5000, 197_000), 79_000);
-        assert_eq!(seek_target(3000, -5000, 197_000), 0);
-        assert_eq!(seek_target(194_000, 5000, 197_000), 196_000);
-        assert_eq!(seek_target(0, 5000, 400), 0);
-    }
-
     fn recent(uri: &str) -> RecentItem {
         RecentItem {
             uri: uri.into(),

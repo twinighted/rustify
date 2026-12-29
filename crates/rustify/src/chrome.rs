@@ -72,10 +72,6 @@ thread_local! {
 pub fn set_line(tall: f32) {
     TALL.set(tall)
 }
-/// Whether the window buttons are in one line with those of the page.
-fn in_line() -> bool {
-    css::spotify()
-}
 /// Whether Rustify draws the window buttons.
 pub fn own_frame() -> bool {
     #[cfg(test)]
@@ -763,12 +759,14 @@ fn frame(ui: &mut Ui, maximized: bool, bar: Rect) -> Option<Action> {
 }
 
 /// The place of a window button, from the left.
+#[cfg(test)]
 fn button(screen: Rect, n: usize) -> Rect {
     rect(screen.right() - 101. + n as f32 * 30., 8., 30., 26.)
 }
 
 /// Title and window buttons. `native` leaves moving and resizing to the
 /// system.
+#[cfg(test)]
 pub fn strip(ctx: &mut Context, maximized: bool, native: bool) -> Option<Action> {
     let a = ctx.screen;
     let id = Id::new("chrome");
@@ -959,17 +957,12 @@ pub fn controls(ctx: &mut Context, w: &Window) {
     }
     #[cfg(windows)]
     {
-        let (b, k) = (if in_line() { maximize_place(ctx) } else { button(ctx.screen, 1) }, ctx.pixels_per_point);
+        let (b, k) = (maximize_place(ctx), ctx.pixels_per_point);
         let px = |v: f32| (v * k).round() as i32;
         *MAXIMIZE.lock().unwrap_or_else(|e| e.into_inner()) =
             RECT { left: px(b.left()), top: px(b.top()), right: px(b.right()), bottom: px(b.bottom()) };
     }
-    let action = if in_line() {
-        strip_in_line(ctx, w.is_maximized(), cfg!(windows), w.has_focus())
-    } else {
-        LINE.set(None);
-        strip(ctx, w.is_maximized(), cfg!(windows))
-    };
+    let action = strip_in_line(ctx, w.is_maximized(), cfg!(windows), w.has_focus());
     let Some(action) = action else {
         return;
     };

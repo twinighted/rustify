@@ -210,8 +210,6 @@ pub struct StreamDecoder {
     pub(crate) shift: f32,
     /// How many times as fast it is played.
     pub(crate) pace: f32,
-    /// What its samples are multiplied by.
-    pub(crate) gain: f32,
 }
 
 impl StreamDecoder {
@@ -227,11 +225,6 @@ impl StreamDecoder {
         self
     }
 
-    /// Plays louder or quieter than it was made, whatever the volume is.
-    pub fn levelled(mut self, gain: f32) -> Self {
-        self.gain = if gain.is_finite() { gain.clamp(0., 8.) } else { 1. };
-        self
-    }
 
     pub fn file(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
@@ -355,7 +348,6 @@ impl StreamDecoder {
             growing: None,
             shift: 0.,
             pace: 1.,
-            gain: 1.,
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());

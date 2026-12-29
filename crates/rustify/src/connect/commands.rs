@@ -322,17 +322,7 @@ pub(super) async fn apply(
         ),
         "skip_next" | "skip_to_next_track" => {
             let target = text(&c["track"]["uri"]);
-            if target.is_empty()
-                && s.now_playing
-                    .as_ref()
-                    .is_some_and(|t| t.narration.is_some())
-            {
-                player.play_upcoming(
-                    s.upcoming
-                        .iter()
-                        .position(|u| u.track.narration.is_none())?,
-                );
-            } else if target.is_empty() {
+            if target.is_empty() {
                 player.next();
             } else {
                 let i = s.upcoming.iter().position(|n| n.track.uri == target)?;

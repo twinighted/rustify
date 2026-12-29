@@ -625,7 +625,7 @@ mod tests {
         let path = dir.join("downloads.json");
         let cache = AudioCache::new(dir.join("audio"), 1024);
         cache
-            .put_pinned("spotify:track:s", 1, &vec![1u8; 128])
+            .put_pinned("spotify:track:s", 1, &[1u8; 128])
             .unwrap();
         let mut manifest = OfflineManifest::default();
         assert!(manifest.insert_track("spotify:track:s"));
@@ -655,7 +655,7 @@ mod tests {
         let cache = AudioCache::new(dir.join("audio"), 1024);
         for id in ["a", "b"] {
             cache
-                .put_pinned(&format!("spotify:track:{id}"), 1, &vec![1u8; 128])
+                .put_pinned(&format!("spotify:track:{id}"), 1, &[1u8; 128])
                 .unwrap();
         }
         let mut manifest = OfflineManifest::default();
@@ -773,7 +773,7 @@ mod tests {
         let dir = temp("missing");
         let cache = AudioCache::new(dir.join("audio"), 1024);
         cache
-            .put_pinned("spotify:track:a", 1, &vec![1u8; 128])
+            .put_pinned("spotify:track:a", 1, &[1u8; 128])
             .unwrap();
         let mut manifest = OfflineManifest::default();
         manifest.insert(OfflinePlaylist::from(&page(

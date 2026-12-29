@@ -20,7 +20,6 @@ impl App for Demo {
         zoom(self.0.extra.zoom).min(self.2)
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
-        self.0.pump_hotkeys(ctx);
         self.0.tick(ctx);
         self.0.shell(ctx, self.1);
         if chrome::AS_ELSEWHERE.get() {
@@ -28,13 +27,6 @@ impl App for Demo {
         }
         self.0.copy_debug_info(ctx, None, info);
         self.0.share(ctx, None);
-    }
-}
-/// The app with the playback it was given, which a tick would take from the player again.
-struct Still<'a>(&'a mut Demo);
-impl App for Still<'_> {
-    fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
-        self.0.0.shell(ctx, self.0.1);
     }
 }
 struct Walk {
@@ -480,9 +472,7 @@ async fn songs_are_mixed() {
         w.frames(30);
         w.save(&format!("mix-45-{tag}-customise"));
         // The first song leaves four beats earlier, moved by keys instead of the hand.
-        let song = match &w.desk().pages[&list("m_road")].playback().unwrap().2[0] {
-            t => t.title.clone(),
-        };
+        let song = w.desk().pages[&list("m_road")].playback().unwrap().2[0].title.clone();
         let nodes = w.host.ctx.access_nodes();
         let lane = nodes
             .iter()
@@ -776,69 +766,6 @@ async fn spotify_window_buttons() {
         w.save(&format!("sp-win-{tag}-player"));
     }
     chrome::AS_ELSEWHERE.set(false)
-}
-/// The button goes from shuffle to Smart Shuffle and off again, and what that brings has a mark.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn smart_shuffle() {
-    for name in ["Spotify"] {
-        let mut w = Walk::playing((1340, 844)).await;
-        w.desk().flip(Pane::Queue);
-        w.go(Route::home()).await;
-        for (label, now) in [("Shuffle", (true, false)), ("Shuffle", (true, true)), ("Smart Shuffle", (false, false)), ("Shuffle", (true, false)), ("Shuffle", (true, true))] {
-            w.click(label);
-            w.wait().await;
-            assert_eq!((w.desk().audio.shuffle, w.desk().audio.smart_shuffle), now, "{name}");
-        }
-        // Who does not want it has two steps again.
-        w.go(Route::Settings).await;
-        w.scroll_to("Auto-advance", 420.).await;
-        w.save(&format!("smart-shuffle-setting-{}", name.replace(' ', "-").to_lowercase()));
-        // The button of the player has the same name.
-        let switch = w.top("Smart Shuffle");
-        w.press(switch);
-        w.wait().await;
-        assert!(w.desk().extra.no_smart_shuffle && w.desk().audio.shuffle && !w.desk().audio.smart_shuffle, "{name}");
-        for on in [false, true, false] {
-            w.desk().toggle_shuffle_active();
-            w.wait().await;
-            assert_eq!((w.desk().audio.shuffle, w.desk().audio.smart_shuffle), (on, false), "{name}");
-        }
-        w.desk().extra.no_smart_shuffle = false;
-        for _ in 0..2 {
-            w.desk().toggle_shuffle_active();
-            w.wait().await;
-        }
-        w.go(Route::home()).await;
-        // There is no network that would bring any.
-        let mut audio = (*w.desk().audio).clone();
-        let playing = audio.now_playing.iter().map(|t| t.uri.clone());
-        audio.suggested = Arc::new(playing.chain(audio.upcoming.iter().skip(1).step_by(4).map(|u| u.track.uri.clone())).collect());
-        w.desk().audio = Arc::new(audio);
-        w.host.step(&mut Still(&mut w.app), 1. / 60., &[]);
-        w.save(&format!("smart-shuffle-{}", name.replace(' ', "-").to_lowercase()));
-    }
-}
-/// All songs play equally loud unless the listener wants them as they were made.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn equally_loud() {
-    for name in ["Spotify"] {
-        let mut w = Walk::playing((1340, 844)).await;
-        w.go(Route::Settings).await;
-        w.scroll_to("Normalize volume", 300.).await;
-        w.save(&format!("equally-loud-{}", name.replace(' ', "-").to_lowercase()));
-        assert_eq!(w.desk().extra.normalized(), Some(VolumeLevel::Normal));
-        for (label, now) in [("Quiet", Some(VolumeLevel::Quiet)), ("Loud", Some(VolumeLevel::Loud)), ("Normalize volume", None)] {
-            w.click(label);
-            w.wait().await;
-            assert_eq!(w.desk().extra.normalized(), now, "{name}");
-        }
-        assert!(w.find("Volume level").is_none() && w.find("Quiet").is_none());
-        w.click("Normalize volume");
-        w.wait().await;
-        assert_eq!(w.desk().extra.normalized(), Some(VolumeLevel::Loud), "it comes back as it was");
-    }
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -1259,9 +1186,9 @@ async fn the_keyboard_stays_in_an_open_menu() {
     w.frames(1);
     // More artists than fit, all of one name.
     let mut song = fixture::all_tracks()[0].clone();
-    let artist = |n: usize| ArtistRef { uri: format!("spotify:artist:{n}"), name: "Same Name".into(), ..Default::default() };
+    let artist = |n: usize| ArtistRef { uri: format!("spotify:artist:{n}"), name: "Same Name".into() };
     song.artists = (0..30).map(artist).collect();
-    song.artists.push(ArtistRef { uri: "spotify:artist:vera".into(), name: "Same Name".into(), ..Default::default() });
+    song.artists.push(ArtistRef { uri: "spotify:artist:vera".into(), name: "Same Name".into() });
     w.app.0.popup(&mut w.host.ctx, menus::Menu::track(song.clone(), None));
     w.wait().await;
     let mut seen = HashSet::new();
@@ -1464,22 +1391,6 @@ async fn pointer_and_menus() {
     w.click("Library width");
     w.wait().await;
     assert!(!w.desk().extra.compact && !w.desk().v.rail);
-    // The DJ button is in the player, so its panel opens upwards and stays on screen.
-    for i in 0..4 {
-        let p = w.desk().dj.anchor.center();
-        w.press(p);
-        w.frames(3);
-        assert_eq!(w.desk().dj.open, i % 2 == 0, "rapid DJ press {i}");
-    }
-    w.desk().open_dj();
-    for n in 0..4 {
-        w.frames(5);
-        w.save(&format!("57-dj-opens-{n}"));
-    }
-    w.wait().await;
-    let (b, bar) = (w.desk().dj.bounds, w.desk().v.floating[0]);
-    assert!(b.top() >= 0. && b.bottom() <= bar.top() && b.left() >= 0. && b.right() <= 1340., "{b:?}");
-    w.save("57-dj");
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -1770,47 +1681,6 @@ async fn the_library_sorts_and_searches() {
     w.text("rain");
     w.wait().await;
     assert_eq!(w.shelf().iter().filter(|n| *n == "Rain on the window").count(), 1);
-}
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn zoom_by_keys() {
-    let mut w = Walk::playing(NORMAL).await;
-    w.go(list("m_rain")).await;
-    for (key, scale) in [('+', 1.1), ('=', 1.2), ('+', 1.3), ('+', 1.3)] {
-        w.key(Key::Char(key), true, key == '+');
-        w.frames(2);
-        assert_eq!(w.host.ctx.pixels_per_point, scale);
-    }
-    w.wait().await;
-    w.save("76-zoom-in");
-    // It works while something is typed, and types nothing.
-    w.key(Key::Char('0'), true, false);
-    w.wait().await;
-    assert_eq!(w.host.ctx.pixels_per_point, 1.);
-    w.click("Search");
-    for _ in 0..4 {
-        w.key(Key::Char('-'), true, false);
-    }
-    w.frames(2);
-    assert_eq!((w.host.ctx.pixels_per_point, w.desk().v.query.as_str()), (0.7, ""), "and stops at the smallest size");
-    w.tap(Key::Escape);
-    w.wait().await;
-    w.save("77-zoom-out");
-    // What an older version saved is as small as it gets, and one press leads away from it.
-    w.desk().extra.zoom = -5;
-    w.frames(2);
-    assert_eq!(w.host.ctx.pixels_per_point, 0.7);
-    w.key(Key::Char('+'), true, true);
-    w.frames(2);
-    assert_eq!(w.host.ctx.pixels_per_point, 0.8);
-    // Another step would leave less than the smallest window.
-    let mut w = Walk::playing((900, 640)).await;
-    for scale in [1.1, 1.1] {
-        w.key(Key::Char('+'), true, true);
-        w.frames(2);
-        assert_eq!(w.host.ctx.pixels_per_point, scale);
-    }
-    assert!(w.host.ctx.screen.width() >= MIN_SIZE.0 && w.host.ctx.screen.height() >= MIN_SIZE.1);
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -2162,176 +2032,6 @@ async fn player_bar_columns() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn equalizer() {
-    let band = |w: &Walk, hz: u32| w.node(&format!("{hz} Hz equalizer")).expect("a band").rect;
-    let mut w = Walk::new(NORMAL).await;
-    play_sound(&mut w, "water").await;
-    w.go(Route::Settings).await;
-    w.scroll_to("Equalizer", 110.).await;
-    let rest = vec2(330., 40.);
-    w.at(rest);
-    w.wait().await;
-    w.save("90-equalizer-off");
-    assert!(w.desk().v.eq.levels.iter().any(|v| *v > 0.3), "the bars move at volume 0");
-    w.click("Equalizer");
-    w.click("Flat");
-    w.wait().await;
-    w.click("Bass Booster");
-    w.at(rest);
-    w.wait().await;
-    assert!(w.desk().extra.eq_enabled && w.desk().extra.eq_gains[0] > 0.);
-    w.save("91-equalizer-basic");
-    // One band by hand: drag, arrows, double click, undo.
-    let a = band(&w, 1000);
-    w.at(a.center());
-    w.wait().await;
-    w.save("92-equalizer-hover");
-    w.events(&[E::PointerDown]);
-    w.at(vec2(a.center().x, a.top() + 30.));
-    w.wait().await;
-    w.save("93-equalizer-drag");
-    w.events(&[E::PointerUp]);
-    let gain = w.desk().extra.eq_gains[3];
-    assert!(gain > 3., "{gain}");
-    // Taken by its point, off its middle, a band stays where it is until the hand moves.
-    let mid = a.center().y;
-    let at = vec2(a.center().x + 5., mid - gain * (a.height() - 24. - 12.) * 0.5 / 6. + 7.);
-    w.at(at);
-    w.events(&[E::PointerDown]);
-    w.frames(3);
-    assert_eq!(w.desk().extra.eq_gains[3], gain);
-    w.at(at + vec2(0., 12.));
-    w.events(&[E::PointerUp]);
-    w.frames(3);
-    let moved = w.desk().extra.eq_gains[3];
-    assert!((gain - moved - 1.).abs() < 0.25, "12 points are about one decibel: {gain} {moved}");
-    w.wait().await;
-    let gain = moved;
-    let id = w.node("1000 Hz equalizer").expect("a band").id;
-    w.host.ctx.set_focus(Some(id));
-    w.tap(Key::Down);
-    assert!((w.desk().extra.eq_gains[3] - gain).abs() <= 0.51 && w.desk().extra.eq_gains[3] < gain);
-    w.wait().await;
-    w.press(a.center() + vec2(0., 30.));
-    w.press(a.center() + vec2(0., 30.));
-    w.frames(2);
-    assert_eq!(w.desk().extra.eq_gains[3], 0., "a double click resets");
-    w.click("Undo");
-    w.frames(2);
-    assert_ne!(w.desk().extra.eq_gains[3], 0.);
-    // Pro, with the preamp by hand and a name.
-    w.click("Pro");
-    w.wait().await;
-    for (hz, dy) in [(30, -50.), (95, 24.), (250, -14.), (630, 40.), (4800, -36.), (8000, 60.)] {
-        let p = band(&w, hz).center() + vec2(0., dy);
-        w.press(p);
-        w.frames(2);
-    }
-    w.click("Auto preamp");
-    w.at(rest);
-    w.wait().await;
-    w.save("94-equalizer-pro");
-    w.click("Equalizer");
-    w.wait().await;
-    w.save("94-equalizer-pro-off");
-    w.click("Equalizer");
-    w.click("Save as preset");
-    w.wait().await;
-    w.click("Preset name");
-    w.text("Kitchen");
-    w.wait().await;
-    w.save("95-equalizer-naming");
-    w.tap(Key::Enter);
-    w.wait().await;
-    assert_eq!(w.desk().extra.eq_name.as_deref(), Some("Kitchen"));
-    // The response, by pointer and by key.
-    w.click("Response");
-    w.wait().await;
-    let line = w.node("Frequency response").expect("the response").clone();
-    w.at(line.rect.center() + vec2(-40., 0.));
-    w.wait().await;
-    w.save("96-equalizer-response");
-    w.click("Equalizer");
-    w.wait().await;
-    w.save("96-equalizer-response-off");
-    w.click("Equalizer");
-    w.at(rest);
-    w.click("Edit bands");
-    w.frames(2);
-    w.click("Response");
-    w.frames(2);
-    w.tap(Key::Tab);
-    let mut presses = 0;
-    while !w.host.ctx.shows_focus(line.id) {
-        w.tap(Key::Tab);
-        w.frames(1);
-        presses += 1;
-        assert!(presses < 80, "Tab never gets to the response");
-    }
-    w.wait().await;
-    let before = w.node("Frequency response").and_then(|n| n.value.clone());
-    w.tap(Key::Left);
-    w.frames(2);
-    assert_ne!(w.node("Frequency response").and_then(|n| n.value.clone()), before);
-    w.save("97-equalizer-response-by-key");
-    // Paused, the bars rest.
-    w.click("Edit bands");
-    w.desk().player.send(PlayerCommand::SetPaused(true));
-    w.at(rest);
-    w.wait().await;
-    w.save("98-equalizer-paused");
-    // The hardest backdrop there is.
-    play_sound(&mut w, "harbor").await;
-    w.save("99-equalizer-light-cover");
-}
-/// The smallest window, and the narrowest card with everything it can hold.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn equalizer_in_small_windows() {
-    let mut w = Walk::new(SMALL).await;
-    play_sound(&mut w, "harbor").await;
-    let extra = &mut w.desk().extra;
-    (extra.eq_enabled, extra.eq_preamp, extra.eq_gains) = (true, Some(-3.5), [4.5, -2.5, 0., 1.5, -6., 6.]);
-    (extra.eq_preset, extra.eq_effect) = (EQ_CUSTOM, 2);
-    w.go(Route::Settings).await;
-    w.scroll_to("Equalizer", 60.).await;
-    w.save("9a-equalizer-small");
-    for (width, tag) in [(856, "narrow"), (760, "narrowest")] {
-        let mut w = Walk::new((width, 900)).await;
-        play_sound(&mut w, "harbor").await;
-        let extra = &mut w.desk().extra;
-        (extra.eq_enabled, extra.eq_pro, extra.eq_preamp, extra.eq_gains) = (true, true, Some(-3.5), [4.5, -2.5, 0., 1.5, -5.5, 6.]);
-        (extra.eq_detail, extra.eq_preset, extra.eq_effect) = ([-1.5, 3.5, -4.5, 2.5, -3.5, 5.5], EQ_CUSTOM, 2);
-        w.desk().v.pane = Pane::Queue;
-        w.go(Route::Settings).await;
-        w.scroll_to("Equalizer", 60.).await;
-        w.click("Save as preset");
-        w.frames(2);
-        w.click("Preset name");
-        w.text("A name of 24 letters, ok");
-        w.tap(Key::Enter);
-        w.wait().await;
-        w.save(&format!("9b-equalizer-{tag}"));
-        w.click("Response");
-        w.at(vec2(300., 300.));
-        w.wait().await;
-        w.save(&format!("9c-equalizer-{tag}-response"));
-        w.click("Edit bands");
-        // Another device plays: there are no samples to show, so there is a way to get them.
-        w.desk().player.send(PlayerCommand::SetPaused(true));
-        w.wait().await;
-        w.desk().extra.no_connect = false;
-        let device = crate::connect::DeviceView { id: "tv".into(), name: "Living room".into(), is_active: true, ..Default::default() };
-        let cluster = crate::connect::ClusterView { active_device_id: "tv".into(), devices: vec![device], ..Default::default() };
-        w.desk().v.connect = crate::connect::ConnectState { enabled: true, connected: true, cluster: Some(cluster), ..Default::default() };
-        w.wait().await;
-        w.save(&format!("9d-equalizer-{tag}-remote"));
-        w.click("Play on Rustify to see the spectrum");
-        assert!(w.desk().v.pane == Pane::Connect);
-    }
-}
 /// The rows of the settings page stay below the title bar, whatever has been scrolled.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -2605,169 +2305,6 @@ async fn settings_at_every_size() {
     w.scroll_to("Check for updates", 500.).await;
     w.save("94-shortcuts");
 }
-/// Never applies what it enters: that would write to the profile.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn proxy_in_settings() {
-    const APPLY: &str = "Apply and reconnect";
-    for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
-        let mut w = Walk::playing(size).await;
-        w.go(Route::Settings).await;
-        w.scroll_to("Auto", 160.).await;
-        w.save(&format!("97-{tag}-proxy-auto"));
-        w.click("Auto");
-        w.wait().await;
-        w.save(&format!("97-{tag}-proxy-types"));
-        w.click("SOCKS5");
-        w.wait().await;
-        w.save(&format!("97-{tag}-proxy-empty"));
-        assert!(w.find(APPLY).is_none(), "there is no address yet");
-        let volume = w.desk().audio.volume;
-        w.click("Host");
-        w.tap(Key::Char('m'));
-        w.text("m.example.com");
-        w.wait().await;
-        assert_eq!(w.desk().audio.volume, volume, "M is a letter here");
-        for (label, text) in [("Port", "1080"), ("Username", "listener"), ("Password", "secret")] {
-            w.click(label);
-            w.text(text);
-            w.wait().await;
-        }
-        assert_eq!(w.node("Host").and_then(|n| n.value.clone()).as_deref(), Some("m.example.com"));
-        assert!(w.find(APPLY).is_some());
-        w.save(&format!("97-{tag}-proxy-filled"));
-        // SOCKS4 has no login. What was typed there comes back with SOCKS5.
-        w.click("SOCKS5");
-        w.wait().await;
-        w.click("SOCKS4");
-        w.wait().await;
-        assert!(w.find("Username").is_none());
-        w.save(&format!("97-{tag}-proxy-socks4"));
-        w.click("SOCKS4");
-        w.wait().await;
-        w.click("SOCKS5");
-        w.wait().await;
-        assert_eq!(w.node("Username").and_then(|n| n.value.clone()).as_deref(), Some("listener"));
-        assert!(!w.desk().v.reconnect);
-    }
-}
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn playback_shortcuts() {
-    let mut w = Walk::playing(NORMAL).await;
-    let near = |w: &mut Walk, ms: u64| {
-        let at = w.desk().audio.position_ms;
-        assert!(at.abs_diff(ms) < 200, "{at} instead of {ms}")
-    };
-    let start = w.desk().audio.position_ms;
-    // Faster than the player reports where it is.
-    for _ in 0..3 {
-        w.key(Key::Right, false, true);
-    }
-    w.wait().await;
-    near(&mut w, start + 15_000);
-    w.key(Key::Left, false, true);
-    w.wait().await;
-    near(&mut w, start + 10_000);
-    // A seek by other means in between counts.
-    w.key(Key::Right, false, true);
-    let line = w.node("Seek").expect("the seek line").rect;
-    w.press(vec2(line.center().x, line.center().y));
-    w.frames(4);
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    w.frames(2);
-    let middle = w.desk().audio.position_ms;
-    w.key(Key::Right, false, true);
-    w.wait().await;
-    near(&mut w, middle + 5000);
-    // In the big player and in full screen, and never out of the song.
-    w.desk().expand_player();
-    w.wait().await;
-    let song = w.desk().audio.now_playing.clone().map(|t| t.uri);
-    for _ in 0..60 {
-        w.key(Key::Right, false, true);
-    }
-    w.wait().await;
-    let end = w.desk().audio.duration_ms;
-    near(&mut w, end - 1000);
-    w.tap(Key::F(11));
-    w.wait().await;
-    for _ in 0..60 {
-        w.key(Key::Left, false, true);
-    }
-    w.wait().await;
-    near(&mut w, 0);
-    assert_eq!(w.desk().audio.now_playing.clone().map(|t| t.uri), song);
-    w.key(Key::Char('s'), true, false);
-    w.wait().await;
-    assert!(w.desk().audio.shuffle, "Ctrl S in full screen");
-    w.tap(Key::Escape);
-    w.tap(Key::Escape);
-    w.wait().await;
-    for mode in [RepeatMode::Context, RepeatMode::Track, RepeatMode::Off] {
-        w.key(Key::Char('r'), true, false);
-        w.wait().await;
-        assert_eq!(w.desk().audio.repeat, mode);
-    }
-    // A text field keeps its keys.
-    w.click("Search");
-    w.text("ve");
-    w.frames(3);
-    let at = w.desk().audio.position_ms;
-    w.key(Key::Char('s'), true, false);
-    w.key(Key::Char('r'), true, false);
-    w.key(Key::Left, false, true);
-    w.key(Key::Right, false, true);
-    w.wait().await;
-    let audio = w.desk().audio.clone();
-    assert!(audio.shuffle && audio.repeat == RepeatMode::Off && audio.position_ms == at);
-    assert_eq!(w.desk().v.query, "ve");
-    w.tap(Key::Escape);
-    w.wait().await;
-    // A focused slider keeps its plain arrows.
-    let volume = w.node("Volume").expect("the volume").id;
-    w.host.ctx.set_focus(Some(volume));
-    w.tap(Key::Right);
-    w.wait().await;
-    assert!(w.desk().audio.volume > 0. && w.desk().audio.position_ms == at);
-    w.desk().player.set_volume(0.);
-    let page = w.desk().route.clone();
-    w.go(list("m_rain")).await;
-    for (key, route) in [(Key::Left, page), (Key::Right, list("m_rain"))] {
-        w.events(&[E::Modifiers(Modifiers { alt: true, ..Default::default() }), E::Key(key)]);
-        w.events(&[E::Modifiers(Modifiers::default())]);
-        w.wait().await;
-        assert_eq!(w.desk().route, route, "{key:?}");
-    }
-}
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn icon_of_the_app_in_settings() {
-    use crate::icons::{chosen, AppIcon};
-    for name in ["Spotify"] {
-        for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
-            let mut w = Walk::playing(size).await;
-            w.adjust().await;
-            w.scroll_to("App icon: Midnight", 300.).await;
-            for (icon, look) in AppIcon::ALL {
-                w.click(&format!("App icon: {look}"));
-                w.wait().await;
-                assert_eq!((w.desk().extra.icon, chosen()), (icon, icon));
-                let nodes: Vec<_> = w.host.ctx.access_nodes().iter().filter(|n| n.label.starts_with("App icon: ")).map(|n| n.rect).collect();
-                assert!(nodes.len() == 6 && nodes.iter().all(|r| w.host.ctx.screen.contains(r.min) && w.host.ctx.screen.contains(r.max)), "{name} {tag}: {nodes:?}");
-            }
-            w.click("App icon: Dark");
-            w.wait().await;
-            w.save(&format!("97-icons-{name}-{tag}"));
-            w.go(Route::Settings).await;
-            w.desk().v.settings_query = "logo".into();
-            w.wait().await;
-            assert!(w.node("App icon: Classic").is_some());
-            w.click("App icon: Glass");
-            w.wait().await;
-        }
-    }
-}
 /// From issue 183: what the player and the settings gave no sign of, or could not be told apart.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -2955,147 +2492,6 @@ async fn covers_move_to_their_places() {
         assert_eq!(all(&w, "Daily Mix 1"), [grid], "{tag}");
     }
 }
-/// Keys of an action are changed in the settings, and what is pressed then does it.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn keys_of_the_listener() {
-    let mut w = Walk::playing(NORMAL).await;
-    w.go(Route::Settings).await;
-    w.scroll_to("Play or pause, Space", 260.).await;
-    w.save("93-keys");
-    let (muted, route) = (w.desk().audio.volume, w.desk().route.clone());
-    w.click("Queue, Q");
-    w.wait().await;
-    w.save("93-keys-waiting");
-    w.events(&[E::Modifiers(Modifiers { alt: true, shift: true, ..Default::default() })]);
-    w.save("93-keys-held");
-    w.events(&[E::Modifiers(Modifiers::default())]);
-    w.tap(Key::Char('m'));
-    w.wait().await;
-    w.save("93-keys-taken");
-    assert_eq!((w.desk().audio.volume, w.desk().v.pane), (muted, Pane::None), "only the keys change");
-    assert!(w.node("Queue, M").is_some() && w.node("Mute, No keys").is_some());
-    w.tap(Key::Char('q'));
-    assert_eq!(w.desk().v.pane, Pane::None);
-    w.tap(Key::Char('m'));
-    assert_eq!((w.desk().audio.volume, w.desk().v.pane), (muted, Pane::Queue));
-    w.desk().v.pane = Pane::None;
-    w.wait().await;
-    // Esc keeps the keys and closes nothing, a press elsewhere ends the wait too.
-    w.click("Shuffle, Ctrl+S");
-    w.frames(2);
-    w.tap(Key::Escape);
-    w.frames(2);
-    assert!(w.desk().v.recording.is_none() && w.desk().route == route && w.node("Shuffle, Ctrl+S").is_some());
-    w.click("Shuffle, Ctrl+S");
-    w.press(vec2(w.page().left() + 2., 300.));
-    w.tap(Key::Char('j'));
-    assert!(w.node("Shuffle, Ctrl+S").is_some());
-    w.click("Shuffle, Ctrl+S");
-    w.frames(2);
-    w.tap(Key::Backspace);
-    w.wait().await;
-    assert!(w.node("Shuffle, No keys").is_some());
-    w.scroll_to("Default keys", 600.).await;
-    w.click("Default keys");
-    w.wait().await;
-    assert!(w.node("Default keys").is_none() && w.node("Mute, M").is_some() && w.node("Shuffle, Ctrl+S").is_some());
-    for size in [SMALL, WIDE] {
-        let mut w = Walk::playing(size).await;
-        w.go(Route::Settings).await;
-        w.scroll_to(&format!("{}, {}", tr("Play or pause"), tr("Space")), 200.).await;
-        w.save(&format!("93-keys-{}", size.0));
-    }
-}
-
-/// Keys for other windows are a list of their own, which says what the system made of them.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn keys_for_other_windows() {
-    use crate::hotkeys::{Hotkeys, Status};
-    use crate::shortcuts::Action;
-    let mut w = Walk::playing(NORMAL).await;
-    w.go(Route::Settings).await;
-    w.scroll_to("Shortcuts in other windows", 200.).await;
-    w.save("94-other");
-    assert!(w.node("Play or pause, Ctrl+Alt+Shift+Space").is_none() && w.desk().hotkeys.is_none());
-    w.click("Shortcuts in other windows");
-    w.wait().await;
-    w.save("94-other-on");
-    assert!(w.node("Play or pause, Ctrl+Alt+Shift+Space").is_some() && w.desk().hotkeys.is_some());
-
-    w.click("Mute, No keys");
-    w.frames(2);
-    assert!(w.desk().hotkeys.is_none(), "the old keys come here while new ones are pressed");
-    w.tap(Key::Char('m'));
-    w.frames(3);
-    w.save("94-other-more");
-    assert!(w.desk().v.recording.is_some(), "a letter alone is for typing");
-    w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, shift: true, ..Default::default() }), E::Place('1'), E::Key(Key::Char('!'))]);
-    w.events(&[E::Modifiers(Modifiers::default())]);
-    w.wait().await;
-    assert!(w.node("Mute, Ctrl+Shift+1").is_some() && w.desk().v.recording.is_none() && w.desk().hotkeys.is_some());
-    // The same keys in the window would not get there any more, so they are given up.
-    let count = |w: &Walk, s: &str| w.host.ctx.access_nodes().iter().filter(|n| n.label == s).count();
-    assert_eq!(count(&w, "Next track, Ctrl+→"), 1);
-    w.click("Next track, Ctrl+Alt+Shift+→");
-    w.key(Key::Right, true, false);
-    w.wait().await;
-    w.save("94-other-changed");
-    assert_eq!((count(&w, "Next track, Ctrl+→"), count(&w, "Next track, No keys")), (1, 1));
-    // Both lists go back to what they were.
-    for left in [1, 0] {
-        w.scroll_to("Default keys", 500.).await;
-        w.click("Default keys");
-        w.wait().await;
-        assert_eq!(count(&w, "Default keys"), left);
-    }
-    assert!(w.node("Mute, No keys").is_some() && count(&w, "Next track, Ctrl+→") == 1);
-
-    let bound = vec![(Action::GlobalPlay, "Ctrl+Alt+Shift+Space".to_owned()), (Action::GlobalMute, "Meta+M".to_owned())];
-    let lines = |w: &Walk| w.node("Mute, No keys").is_some() || w.node("Mute, Meta+M").is_some();
-    for (n, (status, shown)) in [
-        (Status::Ready { taken: vec![Action::GlobalPlay, Action::GlobalNext] }, true),
-        (Status::Desktop(bound), true),
-        (Status::Waiting, false),
-        (Status::Refused, false),
-        (Status::Missing, false),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        w.desk().hotkeys = Some(Hotkeys::fake(status));
-        w.wait().await;
-        w.scroll_to("Shortcuts in other windows", 200.).await;
-        w.save(&format!("94-other-status-{n}"));
-        assert_eq!(lines(&w), shown, "{n}");
-        if n == 1 {
-            assert!(w.node("Next track, No keys").is_some());
-            w.click("Mute, Meta+M");
-            w.wait().await;
-            assert!(w.desk().v.recording.is_none(), "they are changed at the desktop");
-        }
-    }
-    w.desk().hotkeys = Some(Hotkeys::fake(Status::Ready { taken: vec![] }));
-    for (n, query) in ["mute", "other windows"].into_iter().enumerate() {
-        w.desk().v.settings_query = query.into();
-        w.wait().await;
-        w.save(&format!("94-other-search-{n}"));
-        assert!(w.node("Mute, No keys").is_some());
-        let switch = w.node("Shortcuts in other windows").is_some_and(|n| n.role == Role::Switch);
-        assert_eq!((w.node("Mute, M").is_some(), switch), (n == 0, n == 1));
-    }
-    for size in [SMALL, WIDE] {
-        let mut w = Walk::playing(size).await;
-        w.desk().extra.hotkeys = true;
-        w.go(Route::Settings).await;
-        w.scroll_to(tr("Shortcuts in other windows"), 200.).await;
-        w.desk().hotkeys = Some(Hotkeys::fake(Status::Ready { taken: vec![Action::GlobalLouder] }));
-        w.wait().await;
-        w.save(&format!("94-other-{}", size.0));
-    }
-}
-
 /// Lines that the search hides leave nothing behind for Tab, pages have titles for screen readers,
 /// a folder in a folder keeps its name, and local files open on their own tab.
 #[tokio::test(flavor = "multi_thread")]
@@ -3315,15 +2711,6 @@ async fn screenshots_for_readme() {
     w.wait().await;
     w.save("artist");
 
-    w.desk().extra.eq_enabled = true;
-    w.desk().extra.eq_preset = EQ_CUSTOM;
-    w.desk().extra.eq_gains = [0., 0., -6., 0., 5., 0.];
-    w.desk().extra.eq_effect = 2;
-    w.go(Route::Settings).await;
-    w.scroll_to("Equalizer", 110.).await;
-    w.at(vec2(330., 40.));
-    w.wait().await;
-    w.save("equalizer");
 }
 /// Songs that share a word in their names are no list to listen to: the other results of a search
 /// stay out of the queue, wherever on its page the song was pressed.
@@ -3445,42 +2832,6 @@ async fn dialogs_have_buttons_of_their_kind() {
             w.press(cancel.center());
             w.wait().await;
             assert!(w.desk().v.menu.is_none(), "{tag} {name}: closed");
-        }
-    }
-}
-/// The recent searches end above the player, whose DJ button takes their place with one press.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn recent_searches_and_the_dj_share_the_window() {
-    {
-        let tag = "spotify";
-        for size in [(900, 640), NORMAL, (1900, 1000)] {
-            let mut w = Walk::playing(size).await;
-            let tag = format!("{tag}-{}", size.0);
-            for count in [2, 14] {
-                w.desk().extra.local_recent = fixture::all_tracks()[..count].iter().map(recent_item_from_track).collect();
-                w.key(Key::Char('k'), true, false);
-                w.wait().await;
-                w.save(&format!("58-{tag}-recent-{count}"));
-                let (end, bar) = (w.node("Browse categories").expect("the list is open").rect, w.desk().v.floating[0]);
-                assert!(end.bottom() + 12. <= bar.top(), "{tag}: {end:?} {bar:?}");
-                assert!(end.bottom() < size.1 as f32 * 0.8, "{tag}: it leaves some of the page in sight, {end:?}");
-                if count == 2 {
-                    w.tap(Key::Escape);
-                    w.wait().await;
-                }
-            }
-            let dj = w.find("Spotify DJ").expect("the DJ button");
-            assert!(w.desk().v.floating[0].contains(dj), "{tag}: it is in the player");
-            w.press(dj);
-            w.wait().await;
-            w.save(&format!("58-{tag}-dj"));
-            let (b, bar) = (w.desk().dj.bounds, w.desk().v.floating[0]);
-            assert!(!w.desk().v.search_history_open);
-            assert!(w.desk().dj.open && b.bottom() <= bar.top() && b.top() >= 0., "{tag}: {b:?} {bar:?}");
-            w.key(Key::Char('k'), true, false);
-            w.wait().await;
-            assert!(!w.desk().dj.open && w.desk().v.search_history_open, "{tag}: the search takes its place");
         }
     }
 }

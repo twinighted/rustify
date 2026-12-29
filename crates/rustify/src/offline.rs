@@ -34,7 +34,7 @@ pub struct ActiveExport {
 }
 
 impl Drop for ActiveExport {
-    /// It would go on with the old login and the old proxy after signing out or choosing another proxy.
+    /// It would go on with the old login after signing out.
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed)
     }
@@ -77,16 +77,6 @@ fn downloadable_tracks(tracks: Vec<Track>) -> Vec<Track> {
 }
 
 impl Desk {
-    pub fn download_dir(&self) -> PathBuf {
-        self.extra
-            .download_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(default_download_dir)
-    }
-
     pub fn pick_download_folder(&mut self, ctx: &mut Context, pending: Option<ExportPick>) {
         if !self.can_pick(ctx) {
             return;
@@ -101,8 +91,6 @@ impl Desk {
         let Some(path) = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) else {
             return;
         };
-        self.extra.download_dir = Some(path.clone());
-        self.save();
         if let Some(pick) = pending {
             self.start_export(ctx, pick.tracks, Some(PathBuf::from(path)));
         } else {
@@ -121,7 +109,7 @@ impl Desk {
             ctx.toast(Some(Icon::Info), tr("No playable tracks to download."));
             return;
         }
-        let folder = folder.unwrap_or_else(|| self.download_dir());
+        let folder = folder.unwrap_or_else(default_download_dir);
         let request = ExportRequest { tracks, folder };
         if self.v.export.is_some() {
             self.v.export_queue.push(request);
@@ -159,7 +147,7 @@ impl Desk {
             request.tracks,
             request.folder.to_string_lossy().into_owned(),
             cancel,
-            self.extra.download_quality,
+            AudioQuality::High,
         );
         let msg = if title.is_empty() {
             tr("Downloading…").to_string()
@@ -294,7 +282,7 @@ impl Desk {
             cancel: cancel.clone(),
         });
         self.jobs
-            .download_playlist(uri, Some(snapshot), cancel, self.extra.download_quality);
+            .download_playlist(uri, Some(snapshot), cancel, AudioQuality::High);
         let msg = tf("Downloading {name}", &[("name", &title)]);
         ctx.toast(Some(Icon::Download), &msg);
         ctx.request_repaint();
@@ -332,7 +320,7 @@ impl Desk {
             cancel: cancel.clone(),
         });
         self.jobs
-            .download_playlist(uri, snapshot, cancel, self.extra.download_quality);
+            .download_playlist(uri, snapshot, cancel, AudioQuality::High);
         let msg = if title.is_empty() {
             tr("Downloading…").to_string()
         } else {
@@ -562,7 +550,6 @@ impl Desk {
             1.3,
             ink.fade(if canceling { 0.65 } else { 1. }),
         );
-        drop(p);
         ui.opacity = opacity;
         if r.clicked() {
             if uri.is_empty() {

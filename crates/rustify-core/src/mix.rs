@@ -403,7 +403,7 @@ pub fn plan(a: &Song, b: &Song, chosen: Option<&Transition>) -> Option<Blend> {
     }
     // The same tempo is no use without knowing where the beats are.
     let possible = beatmatchable(a, b);
-    let beaten = chosen.map_or(true, |t| !matches!(t.beatmatch, Beatmatch::Off));
+    let beaten = chosen.is_none_or(|t| !matches!(t.beatmatch, Beatmatch::Off));
     let speed = possible.filter(|_| beaten);
     let t = chosen.copied().unwrap_or_else(|| auto(!a.beats().is_empty() && !b.beats().is_empty()));
     let bars = if speed.is_some() {

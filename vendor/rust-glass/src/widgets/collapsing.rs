@@ -88,6 +88,13 @@ impl<'a> Collapsing<'a> {
     }
 }
 
+impl Ui<'_> {
+    /// Adds a closed section whose content `f` shows when the title is clicked.
+    pub fn collapsing(&mut self, title: &str, f: impl FnOnce(&mut Ui)) {
+        Collapsing::new(title).show(self, f);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,9 +131,3 @@ mod tests {
     }
 }
 
-impl Ui<'_> {
-    /// Adds a closed section whose content `f` shows when the title is clicked.
-    pub fn collapsing(&mut self, title: &str, f: impl FnOnce(&mut Ui)) {
-        Collapsing::new(title).show(self, f);
-    }
-}

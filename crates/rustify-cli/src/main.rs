@@ -480,7 +480,7 @@ async fn main() {
                 } else {
                     0
                 };
-                let (format, data) = sp.fetch_decrypted_ogg_cached(&uri, None).await?;
+                let (format, data) = sp.fetch_decrypted_ogg_cached(uri, None).await?;
                 println!(
                     "stream-test: format={} bytes={} duration_hint_ms={}",
                     format,

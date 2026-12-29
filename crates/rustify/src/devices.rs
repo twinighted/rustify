@@ -112,9 +112,7 @@ impl Desk {
         }
     }
     pub fn pick_output(&mut self, output: Option<String>) {
-        self.extra.switch_eq_output(output);
-        self.v.eq = Default::default();
-        self.player.equalizer().configure(self.extra.eq_config());
+        self.extra.output = output;
         self.player.send(PlayerCommand::SetOutput(self.extra.output.clone()));
         self.save()
     }

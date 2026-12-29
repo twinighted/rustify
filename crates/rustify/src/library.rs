@@ -92,7 +92,7 @@ pub fn item_line(i: &LibraryItem) -> String {
         LikedSongs | Other => "",
     };
     let kind = tr(raw_kind);
-    let count = i.count.filter(|_| i.kind == LikedSongs && i.subtitle.is_empty()).map(|n| i18n::tn("{count} song", "{count} songs", n as u64));
+    let count = i.count.filter(|_| i.kind == LikedSongs && i.subtitle.is_empty()).map(|n| i18n::tn("{count} song", "{count} songs", n));
     let more = count.as_deref().unwrap_or(&i.subtitle);
     // Spotify repeats the kind for artists.
     let more = if more == kind || more == raw_kind || !readable(more) { "" } else { more };
@@ -308,7 +308,7 @@ impl Desk {
         let edge = if over { accent_color().fade(0.85) } else { Color::white(0.18) };
         ui.painter().fill(a, 10., spotify::card_color());
         ui.painter().stroke(a, 10., 1.2, edge);
-        self.cover(&mut ui, sub(a, 9., 9., 38., 38.), &item.art, item.kind == LibraryKind::Artist, item_icon(&item));
+        self.cover(&mut ui, sub(a, 9., 9., 38., 38.), &item.art, false, item_icon(&item));
         text(&mut ui, sub(a, 56., 9., w - 92., 20.), item_title(&item.uri, &item.name), 13.5, Weight::Semibold, WHITE);
         let (status, status_color) = if already {
             (if item.kind == LibraryKind::Artist { tr("Following|done") } else { tr("Saved to Your Library") }.to_string(), accent_color())
@@ -439,6 +439,10 @@ impl Desk {
     }
     pub fn items(&mut self, ui: &mut Ui, a: Rect, rail: bool) {
         let route = Route::library();
+        // Loaded on first sight, not with the window: a folded library was never asked for.
+        if !self.pages.contains_key(&route) && !self.loading.contains_key(&route) && !self.errors.contains_key(&route) {
+            self.reload(route.clone());
+        }
         let line = sub(a, 16., 4., a.width() - 32., 36.);
         let Some(items) = self.found(rail) else {
             if self.errors.contains_key(&route) {
@@ -613,8 +617,10 @@ impl Desk {
     fn item_art(&mut self, ui: &mut Ui, a: Rect, i: &LibraryItem) {
         if i.kind == LibraryKind::Folder {
             folder_art(ui, a)
+        } else if i.kind == LibraryKind::Artist && i.art.sources.is_empty() {
+            letter_tile(ui, a, item_title(&i.uri, &i.name), i.color);
         } else {
-            self.cover(ui, a, &i.art, i.kind == LibraryKind::Artist, item_icon(i))
+            self.cover(ui, a, &i.art, false, item_icon(i))
         }
     }
     /// The library as covers, for people who search by eye. It follows the filters of the column.
@@ -1323,25 +1329,6 @@ impl Desk {
         if let Some(a) = self.setting(ui, tr("Volume")) {
             self.volume(ui, a);
         }
-        let normalized = self.extra.normalized();
-        if self.setting_switch(ui, tr("Normalize volume"), normalized.is_some()) {
-            self.extra.no_normalize ^= true;
-        }
-        note(ui, tr("All songs play equally loud."));
-        if !self.extra.no_normalize {
-            if let Some(b) = self.setting(ui, tr("Volume level")) {
-                let labels = [tr("Loud|level"), tr("Normal|level"), tr("Quiet|level")];
-                let mut level = VolumeLevel::ALL.iter().position(|l| *l == self.extra.volume_level).unwrap_or(1);
-                if ui.in_rect("volume-level", b, |ui| ui.add(Segmented::new(&mut level, &labels).width(b.width()))).changed() {
-                    self.extra.volume_level = VolumeLevel::ALL[level]
-                }
-            }
-        }
-        if self.extra.normalized() != normalized {
-            self.player.normalize(self.extra.normalized());
-            self.player.equalizer().configure(self.extra.eq_config());
-            self.save()
-        }
         if let Some(b) = self.setting(ui, tr("Audio output")) {
             if pill(ui, "output", b, tr("Choose device"), Some(Icon::Devices), false) {
                 self.v.pane = Pane::AudioOutput;
@@ -1430,68 +1417,6 @@ impl Desk {
         }
         self.transpose_settings(ui);
         self.tempo_settings(ui);
-        if !searching { group(ui, tr("Downloads")); }
-        if let Some(b) = self.setting(ui, tr("Download quality")) {
-            let mut quality = self.extra.download_quality.index();
-            let picked = ui.in_rect("download-quality", b, |ui| {
-                ComboBox::new(&mut quality, &labels)
-                    .width(b.width())
-                    .max_height(260.)
-                    .show(ui)
-            });
-            if picked {
-                self.extra.download_quality = AudioQuality::from_index(quality);
-                self.save();
-            }
-        }
-        note(ui, tr(self.extra.download_quality.detail()));
-        if let Some(a) = self.setting(ui, tr("Download folder")) {
-            if pill(ui, "download-folder", a, tr("Change…"), Some(Icon::Folder), false) {
-                self.pick_download_folder(ui.ctx, None);
-            }
-        }
-        if !searching {
-            let folder = self.download_dir().display().to_string();
-            let a = row(ui, 24.);
-            let l = clamp(ui, &folder, 12.5, Weight::Regular, a.width(), 1);
-            ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
-            if let Some(exp) = self.v.export.as_ref() {
-                let (done, total, current, canceling) =
-                    (exp.done, exp.total, exp.current.clone(), exp.canceling);
-                let label = if canceling {
-                    tr("Canceling…").to_string()
-                } else if total > 0 {
-                    tf(
-                        "Downloading {done} of {total}",
-                        &[("done", &done.to_string()), ("total", &total.to_string())],
-                    )
-                } else {
-                    tr("Downloading…").to_string()
-                };
-                let a = row(ui, 32.);
-                text(ui, sub(a, 0., 0., a.width() - 92., 32.), &label, 13., Weight::Medium, WHITE);
-                if outline(ui, "cancel-export", sub(a, a.width() - 84., 0., 84., 30.), tr("Cancel")) {
-                    self.cancel_export(ui.ctx);
-                }
-                if !current.is_empty() {
-                    let a = row(ui, 20.);
-                    let l = clamp(ui, &current, 12., Weight::Regular, a.width(), 1);
-                    ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
-                }
-                ui.ctx.request_repaint_after(Duration::from_millis(if ui.ctx.input.focused { 33 } else { 250 }));
-            }
-        }
-        if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ"]) {
-            if searching {
-                settings_mark();
-            }
-            self.equalizer(ui);
-        }
-        let enabled = ui.enabled;
-        if self.audio.context_uri == rustify_core::dj::URI {
-            note(ui, tr("DJ controls the order of this set. Your playback settings return when you play something else."));
-            ui.enabled = false;
-        }
         let mut mode = match self.audio.repeat {
             RepeatMode::Off => 0,
             RepeatMode::Context => 1,
@@ -1513,34 +1438,6 @@ impl Desk {
         if self.setting_switch(ui, tr("Shuffle"), self.audio.shuffle) {
             self.set_shuffle_active(!self.audio.shuffle)
         }
-        if self.setting_switch(ui, tr("Smart Shuffle"), !self.extra.no_smart_shuffle) {
-            self.extra.no_smart_shuffle ^= true;
-            if self.extra.no_smart_shuffle {
-                self.player.set_smart_shuffle(false)
-            }
-            self.save()
-        }
-        if !self.extra.no_smart_shuffle {
-            note(ui, tr("Press shuffle twice to mix in similar songs."))
-        }
-        if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
-            self.player.set_auto_advance(!self.audio.auto_advance)
-        }
-        ui.enabled = enabled;
-        if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
-            self.extra.no_keys ^= true;
-            self.save()
-        }
-        if !self.extra.no_keys {
-            note(
-                ui,
-                if self.media.is_some() && !self.v.media_error {
-                    tr("Media session ready")
-                } else {
-                    tr("Media session unavailable. Toggle to retry.")
-                },
-            )
-        }
         if self.setting_switch(ui, tr("Spotify Connect (beta)"), !self.extra.no_connect) {
             self.sync_devices(self.extra.no_connect)
         }
@@ -1561,12 +1458,6 @@ impl Desk {
             group(ui, tr("Appearance"));
             self.found_appearance(ui);
         }
-        #[cfg(windows)]
-        {
-            if !searching { group(ui, tr("Startup and window behavior")); }
-            self.startup_setting(ui);
-        }
-        #[cfg(not(windows))]
         if !searching { group(ui, tr("Window")); }
         let minimize = self.extra.close_behavior == CloseBehavior::MinimizeToTray;
         if self.setting_switch(ui, tr("Close button should minimize the Rustify window"), minimize) {
@@ -1650,22 +1541,6 @@ impl Desk {
                 }
             });
         }
-        if !searching { group(ui, tr("Proxy")); }
-        if !searching || settings_hit_any(&q, &["Proxy type", "proxy", "Apply and reconnect"]) {
-            if searching {
-                settings_mark();
-            }
-            let size = control_width(ui);
-            let a = setting_row(ui, tr("Proxy type"), size);
-            self.v.proxy.mode(ui, a);
-            self.v.proxy.fields(ui);
-            self.v.editing |= self.v.proxy.typing;
-            if self.v.proxy.ready() && action(ui, tr("Apply and reconnect"), Icon::Check, true) {
-                self.v.reconnect = self.v.proxy.apply(ui.ctx)
-            }
-        }
-        if !searching { group(ui, tr("Keyboard")); }
-        self.shortcut_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }
         if !searching || settings_hit_any(&q, &["About Rustify", "debug", "update", "license", "version", "bug"]) {
             if searching {
@@ -1732,9 +1607,7 @@ impl Desk {
     pub fn zoom_level(&mut self, ui: &mut Ui) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
         let w = ui.available_width();
-        let [larger, smaller, usual] = [shortcuts::Action::Larger, shortcuts::Action::Smaller, shortcuts::Action::UsualSize].map(|a| self.extra.shortcuts.caps(a).join(" "));
-        let keys = [("larger", larger.as_str()), ("smaller", &smaller), ("usual", &usual)];
-        let hint = if keys.iter().all(|k| !k.1.is_empty()) { tf("{larger} and {smaller} change it anywhere, {usual} goes back to 100%.", &keys) } else { String::new() };
+        let hint = String::new();
         let reset = button_width(ui, tr("Reset"), 14., 32., 78.).min(w * 0.4);
         let hint = ui.layout_text(&hint, &TextStyle::new(13.).wrap(w - reset - 44.));
         let a = row(ui, hint.size.y + 224.);
@@ -1810,38 +1683,6 @@ impl Desk {
             self.rescale(ui.ctx, if n == 0 { 0 } else { n - now })
         }
     }
-    #[cfg(windows)]
-    fn startup_setting(&mut self, ui: &mut Ui) {
-        use crate::autostart::Mode;
-        let modes = [Mode::Off, Mode::Normal, Mode::Minimized];
-        let labels = [tr("No"), tr("Yes"), tr("Minimized")];
-        let Some(b) = self.setting_with(ui, tr("Launch Rustify on Windows startup"), 158.) else { return };
-        // Refresh external changes without querying the registry every frame.
-        let current = match self.startup {
-            Some((at, mode)) if at.elapsed() < Duration::from_secs(1) => mode,
-            _ => {
-                let mode = Mode::current().unwrap_or_default();
-                self.startup = Some((Instant::now(), mode));
-                mode
-            }
-        };
-        let mut selected = current as usize;
-        let picked = ui.in_rect("windows-startup", b, |ui| {
-            ComboBox::new(&mut selected, &labels)
-                .width(b.width())
-                .show(ui)
-        });
-        let next = modes.get(selected).copied().unwrap_or(current);
-        if picked && next != current {
-            if next.apply().is_err() {
-                ui.ctx.toast(
-                    Some(Icon::Warning),
-                    tr("Couldn’t change Windows startup settings."),
-                );
-            }
-            self.startup = None;
-        }
-    }
     pub fn setting(&self, ui: &mut Ui, label: &str) -> Option<Rect> {
         let size = control_width(ui);
         self.setting_with(ui, label, size)
@@ -1900,7 +1741,6 @@ pub fn search_cross(ui: &mut Ui, a: Rect, t: f32, on: bool) -> bool {
             p.line(point(n), point(n + 1), width, color)
         }
     }
-    drop(p);
     // Not while it is on its way, the pointer is somewhere else by then.
     if r.hovered && !(0.01..0.99).contains(&t) {
         tooltip(ui.ctx, r.id, r.rect, label)
@@ -1929,7 +1769,6 @@ pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
     let fg = theme.text.unwrap_or(WHITE);
     p.fill(a, 13., bg.fade(theme.surface_opacity.unwrap_or(1.0)));
     p.text(vec2(a.left() + 15., (a.center().y - l.size.y * 0.5).round()), &l, fg);
-    drop(p);
     sub(a, w - size - 14., (a.height() * 0.5 - 17.).round(), size, 34.)
 }
 
