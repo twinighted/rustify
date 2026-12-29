@@ -96,6 +96,9 @@ struct Rustify {
     task: Option<tokio::task::JoinHandle<()>>,
     desk: Option<Desk>,
     glow: Option<ImageId>,
+    /// The session became ready while the window was out of sight: bring the window back with
+    /// the interface instead of leaving it hidden or minimized.
+    reveal: bool,
     login_since: Option<f64>,
     /// See [`display_scale`]. `None` until there was a monitor to measure.
     display: Option<f32>,
@@ -220,6 +223,7 @@ impl Rustify {
                     self.desk = Some(Desk::new(s));
                     self.login_since = None;
                     self.auth = Auth::Checking;
+                    self.reveal = true;
                 }
                 Auth::Approved(s) => {
                     if login::save_stored_session(&s).is_ok() {
@@ -527,11 +531,13 @@ impl App for Rustify {
         tray::set_visible(false);
     }
     fn woken(&mut self, ctx: &mut Context, awake: bool) {
-        // A locked session or a screen that is off stops every frame and timer. Waking up from it
-        // is a wake of a window in sight, so the hidden-window update is not run then.
+        // A locked session or a screen that is off stops every frame and timer. The host counts a
+        // wake as awake only when the window is in sight, not minimized, not covered and not
+        // suspended. A window that stays hidden (minimized, closed to the tray, behind another
+        // window) is not in sight and gets no frames, so its update has to run here or the work
+        // waits forever. A wake that unlocks the session is one update early; the frame follows.
         let away = session_lock::away();
         ctx.suspend_frames(away);
-        let awake = awake || !away;
         self.pump_tray(ctx);
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
@@ -544,7 +550,12 @@ impl App for Rustify {
         // visibility and sleep timer in step. A window that is about to draw does this itself in
         // its frame.
         if !awake {
-            self.minimized_update()
+            self.minimized_update();
+            // The browser signed in while the window was hidden: a window that sleeps at once
+            // has no frame of its own to come back with, so it is shown before the next frame.
+            if std::mem::take(&mut self.reveal) {
+                ctx.show_window()
+            }
         }
     }
     fn closed(&mut self) {
@@ -576,6 +587,10 @@ impl App for Rustify {
         }
         self.sync_tray_visibility();
         self.poll_auth();
+        if self.reveal && self.on_screen() {
+            // This frame draws the interface already.
+            self.reveal = false
+        }
         if let Some(d) = self.desk.as_mut() {
             let limit = chosen_limit(d);
             d.pace.feed(info, limit, ctx.time);
@@ -590,8 +605,16 @@ impl App for Rustify {
             d.friends.focused = window_active;
         }
         if let Some(d) = self.desk.as_mut() {
+            let glow = match self.glow {
+                Some(g) => g,
+                None => {
+                    let g = glow(ctx);
+                    self.glow = Some(g);
+                    g
+                }
+            };
             d.tick(ctx);
-            d.shell(ctx, self.glow.unwrap());
+            d.shell(ctx, glow);
             d.windows(self.window.as_deref());
             d.copy_debug_info(ctx, self.window.as_deref(), info);
             d.share(ctx, self.window.as_deref());
@@ -688,6 +711,7 @@ fn run_app() -> Result<(), String> {
         task: None,
         desk: None,
         glow: None,
+        reveal: false,
         login_since: None,
         display: None,
         display_at: 0.,
@@ -752,6 +776,88 @@ fn main() {
     i18n::init();
     if let Err(error) = run_app() {
         report_startup_error(&error);
+    }
+}
+
+/// Sign-in with the window out of sight: the window is hidden (closed to the tray or behind the
+/// browser) and sleeps at once, so the wake from the sign-in task is all it gets.
+#[cfg(test)]
+mod hidden_wake_tests {
+    use super::*;
+
+    fn signed_out(rx: mpsc::Receiver<Auth>) -> Rustify {
+        Rustify {
+            window: None,
+            auth: Auth::Checking,
+            auth_device: false,
+            rx,
+            task: None,
+            desk: None,
+            glow: None,
+            reveal: false,
+            login_since: None,
+            display: None,
+            display_at: 0.,
+            stored_zoom: 0,
+            stored_reduce: false,
+        }
+    }
+
+    fn waiting() -> Auth {
+        Auth::Waiting {
+            code: "ABCD 1234".into(),
+            url: "https://spotify.com/pair".into(),
+            base: "spotify.com/pair".into(),
+            end: Instant::now() + Duration::from_secs(180),
+        }
+    }
+
+    /// A hidden window has no frames and no timers. The wake of the sign-in task is the only
+    /// chance to move the sign-in on, so it has to run the hidden update even when the session
+    /// is neither locked nor off.
+    #[test]
+    fn a_hidden_window_processes_sign_in_on_wake() {
+        assert!(!session_lock::away());
+        let (tx, rx) = mpsc::channel();
+        let mut app = signed_out(rx);
+        tx.send(waiting()).unwrap();
+        let mut ctx = Context::new();
+        load_fonts(&mut ctx);
+        app.woken(&mut ctx, false);
+        assert!(matches!(app.auth, Auth::Waiting { .. }), "the pairing code was never shown");
+    }
+
+    /// A finished sign-in brings a window that is out of sight back with the interface. A plain
+    /// wake must not pop the window up.
+    #[test]
+    fn a_finished_sign_in_brings_a_hidden_window_back() {
+        let (_tx, rx) = mpsc::channel();
+        let mut app = signed_out(rx);
+        let mut ctx = Context::new();
+        load_fonts(&mut ctx);
+        app.woken(&mut ctx, false);
+        assert!(ctx.host_commands.is_empty(), "a plain wake must leave the hidden window hidden");
+        app.reveal = true;
+        app.woken(&mut ctx, false);
+        assert!(
+            ctx.host_commands.iter().any(|c| matches!(c, HostCommand::Show)),
+            "the window stays hidden after sign-in"
+        );
+    }
+
+    /// Waking up from a locked session lets frames run again; the wake that reports it moves the
+    /// sign-in on too, since the host counted the suspended window as out of sight.
+    #[test]
+    fn waking_after_a_locked_session_moves_sign_in_on() {
+        let (tx, rx) = mpsc::channel();
+        let mut app = signed_out(rx);
+        tx.send(waiting()).unwrap();
+        let mut ctx = Context::new();
+        load_fonts(&mut ctx);
+        ctx.suspend_frames(true);
+        app.woken(&mut ctx, false);
+        assert!(!ctx.frames_suspended());
+        assert!(matches!(app.auth, Auth::Waiting { .. }), "the pairing code was never shown");
     }
 }
 

@@ -20,6 +20,7 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
         task: None,
         desk: None,
         glow: Some(glow(&mut host.ctx)),
+        reveal: false,
         login_since: None,
         display: None,
         display_at: 0.,
