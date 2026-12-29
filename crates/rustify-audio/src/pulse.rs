@@ -178,6 +178,46 @@ mod tests {
         assert_eq!(read(8).0, Poll::Ready(8));
     }
 
+    /// A paused player lets its stream go: the server gets the request that deletes it, so no
+    /// stream, buffer or device stays busy while nothing plays. The connection stays for a resume.
+    #[test]
+    fn a_let_go_stream_leaves_the_sound_server() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        theirs.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let asked = thread::spawn(move || {
+            let mut socket = BufReader::new(theirs);
+            let (seq, _) = read_command_message(&mut socket, MAX_VERSION).unwrap();
+            let hello = AuthReply {
+                version: MAX_VERSION,
+                use_memfd: false,
+                use_shm: false,
+            };
+            write_reply_message(socket.get_mut(), seq, &hello, MAX_VERSION).unwrap();
+            let (seq, _) = read_command_message(&mut socket, MAX_VERSION).unwrap();
+            let named = SetClientNameReply { client_id: 1 };
+            write_reply_message(socket.get_mut(), seq, &named, MAX_VERSION).unwrap();
+            let (seq, _) = read_command_message(&mut socket, MAX_VERSION).unwrap();
+            let created = CreatePlaybackStreamReply::default();
+            write_reply_message(socket.get_mut(), seq, &created, MAX_VERSION).unwrap();
+            // The tail drains first (DrainPlaybackStream), then the stream itself goes.
+            let mut last = None;
+            for _ in 0..3 {
+                let (_, command) = read_command_message(&mut socket, MAX_VERSION).expect("the server did not get the delete request");
+                let done = matches!(command, Command::DeletePlaybackStream(_));
+                last = Some(command);
+                if done {
+                    break;
+                }
+            }
+            last.unwrap()
+        });
+        let server = greet(ours).unwrap();
+        let stream = play(&server, None, 44_100, "t", |_| ()).unwrap();
+        drop(stream);
+        let command = asked.join().unwrap();
+        assert!(matches!(command, Command::DeletePlaybackStream(_)), "the server got {command:?}");
+    }
+
     #[test]
     fn the_desktop_learns_who_plays_what_and_where() {
         let (ours, theirs) = UnixStream::pair().unwrap();

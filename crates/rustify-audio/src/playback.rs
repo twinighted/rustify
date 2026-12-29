@@ -940,6 +940,39 @@ impl DeviceKeep {
     }
 }
 
+/// What is needed to open the sound-server stream again after it was let go on pause.
+#[cfg(target_os = "linux")]
+struct ServerKeep {
+    server: pulseaudio::Client,
+    sink: Option<String>,
+    rate: u32,
+    title: String,
+    fill: SharedFill,
+    /// None while paused: the server holds no stream of ours, no buffer and no device use.
+    stream: Option<pulse::Stream>,
+}
+
+#[cfg(target_os = "linux")]
+impl ServerKeep {
+    fn open(&mut self) -> Result<(), String> {
+        if self.stream.is_some() {
+            return Ok(());
+        }
+        let (rate, title) = (self.rate, self.title.clone());
+        let shared = self.fill.clone();
+        let fill = move |output: &mut [f32]| {
+            let asked = Duration::from_secs_f64((output.len() / pulse::CHANNELS as usize) as f64 / rate.max(1) as f64);
+            if let Ok(mut fill) = shared.lock() {
+                fill(output, Some(pulse::BUFFER.saturating_sub(asked)));
+            } else {
+                output.fill(0.);
+            }
+        };
+        self.stream = Some(pulse::play(&self.server, self.sink.as_deref(), rate, &title, fill)?);
+        Ok(())
+    }
+}
+
 /// Keeps an output playing until it is dropped.
 enum Stream {
     #[cfg(any(test, feature = "lab"))]
@@ -948,7 +981,7 @@ enum Stream {
         paused: Arc<(Mutex<bool>, Condvar)>,
     },
     #[cfg(target_os = "linux")]
-    Server(pulse::Stream),
+    Server(Mutex<ServerKeep>),
     /// The device stream is only open while something sounds: a paused player closes it, so the
     /// device and its buffers belong to other programs.
     Device(Mutex<(DeviceKeep, Option<cpal::Stream>)>),
@@ -974,7 +1007,13 @@ impl Stream {
                 }
             }
             #[cfg(target_os = "linux")]
-            Self::Server(_) => {}
+            Self::Server(keep) => {
+                // Pause lets the stream go: the server closes it, its buffer and the device
+                // are free for other programs. The connection stays for a quick resume.
+                if let Ok(mut keep) = keep.lock() {
+                    keep.stream.take();
+                }
+            }
         }
     }
     /// Opens the device again. False when it will not play any more.
@@ -1004,7 +1043,10 @@ impl Stream {
                 true
             }
             #[cfg(target_os = "linux")]
-            Self::Server(_) => true,
+            Self::Server(keep) => match keep.lock() {
+                Ok(mut keep) => keep.open().is_ok(),
+                Err(_) => false,
+            },
         }
     }
 }
@@ -1099,12 +1141,18 @@ impl Output {
             }
             #[cfg(target_os = "linux")]
             Self::Server(server, sink) => {
-                // It asks for as much as is missing from its buffer.
-                let fill = move |output: &mut [f32]| {
-                    let asked = Duration::from_secs_f64((output.len() / pulse::CHANNELS as usize) as f64 / rate.max(1) as f64);
-                    fill(output, Some(pulse::BUFFER.saturating_sub(asked)))
+                // A stream that was let go on pause is not lost; a resume opens a new one.
+                let fill = Arc::new(Mutex::new(Box::new(fill) as Box<dyn FnMut(&mut [f32], Option<Duration>) + Send>));
+                let mut keep = ServerKeep {
+                    server,
+                    sink,
+                    rate,
+                    title: title.to_owned(),
+                    fill,
+                    stream: None,
                 };
-                pulse::play(&server, sink.as_deref(), rate, title, fill).map(Stream::Server)
+                keep.open()?;
+                Ok(Stream::Server(Mutex::new(keep)))
             }
             Self::Device(device, config) => {
                 let keep = DeviceKeep {
@@ -1675,7 +1723,7 @@ impl Player {
             #[cfg(any(test, feature = "lab"))]
             Stream::Silent { .. } => false,
             #[cfg(target_os = "linux")]
-            Stream::Server(stream) => stream.is_lost(),
+            Stream::Server(keep) => keep.lock().ok().and_then(|keep| keep.stream.as_ref().map(|s| s.is_lost())).unwrap_or(false),
             Stream::Device { .. } => self.lost.load(Ordering::Relaxed),
         }
     }
