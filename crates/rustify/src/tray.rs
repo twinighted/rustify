@@ -924,6 +924,7 @@ mod imp {
     fn place_icon(window: HWND) {
         let placed = add_icon();
         ACTIVE.store(placed, Ordering::Relaxed);
+        crate::runlog::line(&format!("tray: icon {} (was {placed})", if placed { "shown" } else { "not accepted yet" }));
         unsafe {
             if placed {
                 let _ = KillTimer(Some(window), RETRY);
@@ -1036,6 +1037,7 @@ mod imp {
     }
 
     fn quit(raw: isize) {
+        crate::runlog::line("tray: Quit chosen in the menu");
         EXITING.store(true, Ordering::Relaxed);
         let _ = unsafe { PostMessageW(Some(hwnd(raw)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
@@ -1067,6 +1069,7 @@ mod imp {
             return LRESULT(0);
         }
         if msg == QUIT {
+            crate::runlog::line("tray: quit message from another copy or the updater");
             EXITING.store(true, Ordering::Relaxed);
             let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
             return LRESULT(0);
@@ -1080,7 +1083,11 @@ mod imp {
             place_icon(window);
             return LRESULT(0);
         }
+        if msg == WM_CLOSE {
+            crate::runlog::line("tray: WM_CLOSE on the window");
+        }
         if msg == WM_NCDESTROY {
+            crate::runlog::line("tray: the window is gone");
             thumbnail::reset();
             let _ = RemoveWindowSubclass(window, Some(tray_proc), id);
         }
@@ -1105,7 +1112,9 @@ mod imp {
         let message = unsafe { RegisterWindowMessageW(PCWSTR(created.as_ptr())) };
         TASKBAR_CREATED.store(message, Ordering::Relaxed);
         // The taskbar thumbnail works even if the notification icon is unavailable.
-        if unsafe { SetWindowSubclass(hwnd, Some(tray_proc), SUBCLASS_ID, 0) }.as_bool() {
+        let subclassed = unsafe { SetWindowSubclass(hwnd, Some(tray_proc), SUBCLASS_ID, 0) }.as_bool();
+        crate::runlog::line(&format!("tray: init hwnd={:#x} subclassed={subclassed}", raw.hwnd.get()));
+        if subclassed {
             WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
             place_icon(hwnd);
         }
@@ -1180,6 +1189,7 @@ mod imp {
     }
 
     pub fn shutdown() {
+        crate::runlog::line("tray: shutdown");
         thumbnail::reset();
         if ACTIVE.swap(false, Ordering::Relaxed) {
             let data = icon_data();

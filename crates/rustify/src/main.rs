@@ -33,6 +33,7 @@ mod offline;
 mod pace;
 mod pages;
 mod playback;
+mod runlog;
 mod session;
 mod session_lock;
 mod shows;
@@ -182,6 +183,7 @@ impl Rustify {
             }
         }
         if quit {
+            runlog::line("tray: Quit command -> Close");
             ctx.host_commands.push(HostCommand::Close);
         } else if show {
             let there = self.on_screen();
@@ -207,6 +209,7 @@ impl Rustify {
     }
     /// Everything that is quick. The slow rest is in `closed`, once the window is gone.
     fn shutdown(&mut self) {
+        runlog::line("shutdown: saving and stopping");
         if let Some(d) = self.desk.as_mut() {
             d.save();
             d.player.stop();
@@ -220,21 +223,28 @@ impl Rustify {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Auth::Ready(s) => {
+                    runlog::line("auth: session ready; building the desk");
                     self.desk = Some(Desk::new(s));
+                    runlog::line("auth: desk built");
                     self.login_since = None;
                     self.auth = Auth::Checking;
                     self.reveal = true;
                 }
                 Auth::Approved(s) => {
                     if login::save_stored_session(&s).is_ok() {
+                        runlog::line("auth: approval saved; checking the session");
                         let _ = std::fs::remove_file(signed_out());
                         self.connect(false);
                     } else {
+                        runlog::line("auth: approval could not be saved");
                         self.auth =
                             Auth::Start(tr("Can’t save the session. Check disk permissions."))
                     }
                 }
-                e => self.auth = e,
+                e => {
+                    runlog::line("auth: another state came in");
+                    self.auth = e
+                }
             }
         }
     }
@@ -245,6 +255,7 @@ impl Rustify {
             t.abort()
         }
         self.auth_device = device;
+        runlog::line(&format!("auth: connecting, device flow={device}"));
         let (tx, rx) = mpsc::channel();
         self.rx = rx;
         self.auth = Auth::Checking;
@@ -264,6 +275,14 @@ impl Rustify {
             } else {
                 Self::pair(&tx).await
             };
+            let kind = match &event {
+                Auth::Ready(s) => format!("session ready ({})", s.username().unwrap_or_default()),
+                Auth::Approved(_) => "approval".to_owned(),
+                Auth::Waiting { .. } => "waiting for approval in the browser".to_owned(),
+                Auth::Start(m) => format!("start: {m}"),
+                Auth::Checking => "checking".to_owned(),
+            };
+            runlog::line(&format!("auth task: {kind}"));
             let _ = tx.send(event);
             // Nothing else draws while the sign-in screen waits for this.
             tray::wake();
@@ -271,8 +290,10 @@ impl Rustify {
     }
     async fn pair(tx: &mpsc::Sender<Auth>) -> Auth {
         let Ok(d) = login::start_device_login(login::DEFAULT_SCOPES).await else {
+            runlog::line("pair: no code from Spotify");
             return Auth::Start(tr("Couldn’t request a code. Try again."));
         };
+        runlog::line(&format!("pair: code {} at {}", d.user_code, d.verification_uri));
         let end = Instant::now() + Duration::from_secs(d.expires_in.min(3600));
         let _ = tx.send(Auth::Waiting {
             code: d.user_code,
@@ -493,6 +514,7 @@ impl App for Rustify {
         }
     }
     fn rest(&mut self, _ctx: &mut Context) {
+        runlog::line("app: rest");
         if let Some(d) = &mut self.desk {
             d.art.rest(_ctx);
         }
@@ -500,6 +522,7 @@ impl App for Rustify {
         memory::give_back()
     }
     fn sleep(&mut self, _ctx: &mut Context) {
+        runlog::line("app: sleep (drawing released)");
         self.glow = None;
         if let Some(d) = &mut self.desk {
             d.art.sleep();
@@ -507,6 +530,7 @@ impl App for Rustify {
         memory::give_back()
     }
     fn awake(&mut self, ctx: &mut Context) {
+        runlog::line("app: awake");
         self.glow = Some(glow(ctx))
     }
     fn loading(&self) -> bool {
@@ -537,6 +561,12 @@ impl App for Rustify {
         // window) is not in sight and gets no frames, so its update has to run here or the work
         // waits forever. A wake that unlocks the session is one update early; the frame follows.
         let away = session_lock::away();
+        runlog::line(&format!(
+            "wake: awake={awake} away={away} reveal={} desk={} window={:?}",
+            self.reveal,
+            self.desk.is_some(),
+            self.window.as_ref().map(|w| (w.is_visible(), w.is_minimized()))
+        ));
         ctx.suspend_frames(away);
         self.pump_tray(ctx);
         // A covered window gets no frames, and the next song still needs its transition.
@@ -554,17 +584,25 @@ impl App for Rustify {
             // The browser signed in while the window was hidden: a window that sleeps at once
             // has no frame of its own to come back with, so it is shown before the next frame.
             if std::mem::take(&mut self.reveal) {
+                runlog::line("wake: signed in out of sight; asking the host to show the window");
                 ctx.show_window()
             }
         }
     }
     fn closed(&mut self) {
+        runlog::line("closed: the host ended; closing Connect");
         if let Some(d) = &self.desk {
             d.connect.close()
         }
     }
 
     fn setup(&mut self, ctx: &mut Context) {
+        runlog::line(&format!(
+            "setup: signed_out={} stored_zoom={} stored_reduce={}",
+            signed_out().exists(),
+            self.stored_zoom,
+            self.stored_reduce
+        ));
         tray::set_waker(ctx.waker());
         session_lock::start(ctx.waker());
         ctx.theme.dark = true;
@@ -582,14 +620,23 @@ impl App for Rustify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
+        static FIRST_FRAME: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        if FIRST_FRAME.set(()).is_ok() {
+            runlog::line(&format!("frame: first update, desk={}", self.desk.is_some()));
+        }
         if self.display_changed(ctx.time) {
             ctx.request_repaint()
         }
         self.sync_tray_visibility();
         self.poll_auth();
-        if self.reveal && self.on_screen() {
-            // This frame draws the interface already.
-            self.reveal = false
+        if std::mem::take(&mut self.reveal) {
+            // The session became ready: the window comes to the front, also when another window
+            // covers it. Windows sends no "covered" event, so a window behind the browser that
+            // signed in is still counted as awake and never goes through `woken`'s hidden path;
+            // this is where it is asked for there. This frame draws the interface already.
+            runlog::line("frame: signed in; asking the host to show and focus the window");
+            ctx.show_window();
+            ctx.request_repaint()
         }
         if let Some(d) = self.desk.as_mut() {
             let limit = chosen_limit(d);
@@ -664,13 +711,21 @@ impl App for Rustify {
                 && !d.updater.installed
                 && !d.updater.restarting()
         });
-        if tray::enabled() && !tray::exiting() && minimize {
+        let exit = if tray::enabled() && !tray::exiting() && minimize {
             ctx.hide_window();
             tray::set_visible(false);
-            return false;
-        }
-        self.shutdown();
-        true
+            false
+        } else {
+            self.shutdown();
+            true
+        };
+        runlog::line(&format!(
+            "close requested: minimize={minimize} tray={} exiting={} -> {}",
+            tray::enabled(),
+            tray::exiting(),
+            if exit { "exit" } else { "hide to tray" }
+        ));
+        exit
     }
 }
 /// The name of the desktop file and the icon on Linux. Wayland finds both by the id of the window.
@@ -678,8 +733,15 @@ impl App for Rustify {
 const APP_ID: &str = "io.github.davidonchik.Rustify";
 
 fn run_app() -> Result<(), String> {
+    runlog::line(&format!(
+        "run: {} pid {} args {:?}",
+        env!("RUSTIFY_BUILD"),
+        std::process::id(),
+        std::env::args().skip(1).collect::<Vec<_>>()
+    ));
     #[cfg(windows)]
     if let Some(result) = setup::startup() {
+        runlog::line(&format!("run: setup mode ended: {result:?}"));
         return result;
     }
     let handoff = std::env::args_os()
@@ -690,8 +752,12 @@ fn run_app() -> Result<(), String> {
     let background = false;
     let instance = match instance::acquire(handoff, background) {
         instance::Start::First(guard) => guard,
-        instance::Start::Existing => return Ok(()),
+        instance::Start::Existing => {
+            runlog::line("run: another copy is open; this one ends");
+            return Ok(());
+        }
     };
+    runlog::line("run: first copy, opening the window");
     let rt = tokio::runtime::Builder::new_multi_thread()
         // One thread stays free for the sound and the window, also on a small CPU.
         .worker_threads(std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).clamp(2, 4)))
@@ -718,6 +784,7 @@ fn run_app() -> Result<(), String> {
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
     };
+    rust_glass::on_log(runlog::line);
     let result = run(
         Options {
             title: user_data::OWN_NAME.unwrap_or(tr("Rustify")).into(),
@@ -729,6 +796,7 @@ fn run_app() -> Result<(), String> {
         },
         app,
     );
+    runlog::line(&format!("run: the window host returned: {result:?}"));
     drop(entered);
     // Dropping the runtime would wait for a running file scan or an open folder dialog.
     rt.shutdown_timeout(Duration::from_millis(250));
@@ -772,10 +840,15 @@ fn larger_monitors_get_a_larger_interface() {
 }
 
 fn main() {
+    runlog::open();
     native::tune_allocator();
     i18n::init();
-    if let Err(error) = run_app() {
-        report_startup_error(&error);
+    match run_app() {
+        Ok(()) => runlog::line("end: the app ended normally"),
+        Err(error) => {
+            runlog::line(&format!("end: startup error: {error}"));
+            report_startup_error(&error);
+        }
     }
 }
 

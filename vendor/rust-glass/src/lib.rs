@@ -35,6 +35,23 @@
 
 #![warn(missing_docs)]
 
+/// Receives one line at a time from the window host: when the window is created, shown, hidden,
+/// put to sleep and woken, when a close is asked for, and why the event loop ended. The app
+/// writes them to its own log; the host has no log file of its own.
+pub fn on_log(f: fn(&str)) {
+    let _ = LOGGER.set(f);
+}
+
+static LOGGER: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// One line from the host to the standard log and to the app's hook, when it set one.
+pub(crate) fn note(what: &str) {
+    log::info!("{what}");
+    if let Some(f) = LOGGER.get() {
+        f(what);
+    }
+}
+
 pub mod accessibility;
 pub mod animation;
 pub mod app;

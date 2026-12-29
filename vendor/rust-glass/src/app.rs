@@ -518,7 +518,13 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         trace: Trace::open(),
         window_dark: None,
     };
+    crate::note("host: the event loop starts");
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
+    crate::note(&format!(
+        "host: the event loop ended (ran ok={} error={:?})",
+        ran.is_ok(),
+        host.error
+    ));
     host.app.closed();
     ran?;
     match host.error {
@@ -720,6 +726,7 @@ impl<A: App> Host<A> {
                 true
             }
             Err(e) => {
+                crate::note(&format!("host: the graphics device could not be restored: {e}"));
                 self.error = Some(e);
                 false
             }
@@ -728,6 +735,7 @@ impl<A: App> Host<A> {
 
     /// Gives back what only a window in sight needs.
     fn rest(&mut self) {
+        crate::note("host: rest");
         self.app.rest(&mut self.ctx);
         let renderer = match (&mut self.live, &mut self.parked) {
             (Some(l), _) => l.renderer.as_mut(),
@@ -772,6 +780,7 @@ impl<A: App> Host<A> {
         self.asleep = true;
         self.covered = false;
         self.ctx.forget_drawing();
+        crate::note("host: sleep, the drawing is released");
         self.app.sleep(&mut self.ctx);
     }
 
@@ -781,7 +790,9 @@ impl<A: App> Host<A> {
         self.covered = false;
         let Some(live) = self.live.as_mut().filter(|_| self.asleep) else { return false };
         self.asleep = false;
+        crate::note("host: wake from sleep");
         if live.gpu.lost() {
+            crate::note("host: the graphics device is gone; restoring it");
             return self.restore();
         }
         if live.raster.is_none() {
@@ -795,6 +806,7 @@ impl<A: App> Host<A> {
     }
 
     fn hide(&mut self, el: &ActiveEventLoop) {
+        crate::note(&format!("host: hide (closing={})", hides_by_closing(el)));
         if !hides_by_closing(el) {
             if let Some(l) = &self.live {
                 l.window.set_visible(false);
@@ -839,6 +851,7 @@ impl<A: App> Host<A> {
                 self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split: None });
             }
             Err(e) => {
+                crate::note(&format!("host: the window could not be reopened: {e}"));
                 log::error!("the window stays hidden: {e}");
                 self.parked = Some(p);
             }
@@ -1221,12 +1234,20 @@ impl<A: App> Host<A> {
                     }
                 }
                 HostCommand::OpenUrl(u) => open_url(&u),
-                HostCommand::Close => if self.app.close_requested(&mut self.ctx) {
-                    self.hide(el);
-                    el.exit();
-                },
-                HostCommand::Hide => self.hide(el),
+                HostCommand::Close => {
+                    let exit = self.app.close_requested(&mut self.ctx);
+                    crate::note(&format!("host: Close command, the app says {}", if exit { "exit" } else { "stay" }));
+                    if exit {
+                        self.hide(el);
+                        el.exit();
+                    }
+                }
+                HostCommand::Hide => {
+                    crate::note("host: Hide command");
+                    self.hide(el)
+                }
                 HostCommand::Show => {
+                    crate::note("host: Show command");
                     // X11 says a moment later that the window is there.
                     self.away = None;
                     self.reopen(el);
@@ -1247,6 +1268,7 @@ impl<A: App> Host<A> {
                         self.exposed = true;
                         self.redraw = true;
                     }
+                    crate::note("host: window shown");
                 }
             }
         }
@@ -1401,6 +1423,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 let awake = self.live.as_ref().is_some_and(|l| {
                     l.window.is_minimized() != Some(true) && l.window.is_visible() != Some(false)
                 }) && !self.covered && !self.ctx.frames_suspended();
+                crate::note(&format!("host: wake event, awake={awake}"));
                 self.app.woken(&mut self.ctx, awake);
                 self.run_commands(el);
                 return;
@@ -1419,6 +1442,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        crate::note(&format!("host: exiting (error={:?})", self.error));
         self.clipboard = None;
     }
 
@@ -1438,10 +1462,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 {
                     l.window.set_visible(true);
                 }
+                crate::note("host: window created and set up");
                 self.redraw = true;
                 self.run_commands(el);
             }
             Err(e) => {
+                crate::note(&format!("host: the window could not be created: {e}"));
                 self.error = Some(e);
                 el.exit();
             }
@@ -1471,7 +1497,9 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         };
         match ev {
             WindowEvent::CloseRequested => {
-                if self.app.close_requested(&mut self.ctx) {
+                let exit = self.app.close_requested(&mut self.ctx);
+                crate::note(&format!("host: close requested, the app says {}", if exit { "exit" } else { "stay" }));
+                if exit {
                     self.hide(el);
                     el.exit();
                     return;
@@ -1607,6 +1635,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_commands(el);
         if self.error.is_some() {
+            crate::note(&format!("host: exit on error: {:?}", self.error));
             el.exit();
         }
         if el.exiting() {
