@@ -39,6 +39,11 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    // A check from another system has no Windows resource compiler; the icon and the
+    // version fields are not part of what such a check verifies.
+    if std::env::var_os("RUSTIFY_NO_WINRESOURCE").is_some() {
+        return;
+    }
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir");
     let icon = std::path::Path::new(&manifest)
         .join("../../assets/rustify.ico")
