@@ -288,7 +288,7 @@ impl Desk {
         }
         ui.focusable(r.id)
     }
-    /// Menus, dialogs and the DJ, above whatever the layout has drawn.
+    /// Menus and dialogs, above whatever the layout has drawn.
     fn overlays(&mut self, ctx: &mut Context, show_news: bool) {
         // Its menus open above it.
         self.feed_window(ctx);

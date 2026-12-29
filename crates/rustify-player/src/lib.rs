@@ -1994,7 +1994,6 @@ impl Engine {
             16 => "FLAC 16-bit",
             22 => "FLAC 24-bit",
             100 => "Local file",
-            101 => "Spotify DJ",
             _ => "Audio",
         };
         if sample_rate > 0 {
