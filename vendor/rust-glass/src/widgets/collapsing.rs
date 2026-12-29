@@ -130,4 +130,3 @@ mod tests {
         assert_eq!(frame(&mut ctx, &[Event::PointerUp]), [false, true]);
     }
 }
-
