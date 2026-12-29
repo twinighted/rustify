@@ -3,12 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-/// Time a hidden window waits before it gives back what drawing needs.
+/// Time a covered window waits before it gives back what drawing needs.
 pub const REST_AFTER: Duration = Duration::from_secs(20);
-/// Time a closed window or a locked screen waits before it sleeps deeply.
-pub const SLEEP_AFTER: Duration = Duration::from_secs(4);
-/// Time a minimized window keeps what drawing needs before it sleeps deeply.
-pub const SLEEP_MINIMIZED_AFTER: Duration = Duration::from_secs(60);
 
 /// What a hidden window has to do now, and when its next timer is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,52 +22,40 @@ pub struct HiddenPlan {
     pub poll_due: bool,
 }
 
-/// Plans the timers of a hidden window. `poll_at` is when the app was last
-/// polled (or when the window was hidden), `interval` what it asked for.
-///
-/// After a deep sleep nothing is planned: only an event wakes the window.
-#[allow(clippy::too_many_arguments)]
+/// Plans a hidden window. A hidden window sleeps deeply at once, so it asks for no timer
+/// and does nothing until a real event brings it back. Only an app that asked for a poll
+/// (remote control while hidden) keeps it awake: it gives back drawing at once and wakes
+/// only at the polls it asked for. A locked screen has no polls, and after deep sleep
+/// nothing is planned.
 pub fn hidden_plan(
     now: Instant,
-    since: Instant,
     rested: bool,
     asleep: bool,
-    closed: bool,
     suspended: bool,
     poll_at: Instant,
     interval: Option<Duration>,
 ) -> HiddenPlan {
     let mut plan = HiddenPlan::default();
-    let mut until: Option<Instant> = None;
-    if !rested && !asleep {
-        let at = since + REST_AFTER;
-        if now >= at {
-            plan.rest = true;
-        } else {
-            until = Some(at);
-        }
+    if asleep {
+        return plan;
     }
-    if !asleep {
-        let after = if closed || suspended { SLEEP_AFTER } else { SLEEP_MINIMIZED_AFTER };
-        let at = since + after;
-        if now >= at {
-            plan.sleep = true;
-            // Sleep leaves nothing to rest afterwards.
-            until = None;
-        } else {
-            until = Some(until.map_or(at, |u| u.min(at)));
-        }
+    let polling = interval.filter(|_| !suspended);
+    if polling.is_none() {
+        plan.sleep = true;
+        return plan;
     }
-    if !suspended && !asleep && !plan.sleep && let Some(dt) = interval {
+    if !rested {
+        plan.rest = true;
+    }
+    if let Some(dt) = polling {
         let at = poll_at + dt;
         if now >= at {
             plan.poll = true;
             plan.poll_due = true;
         } else {
-            until = Some(until.map_or(at, |u| u.min(at)));
+            plan.next = Some(at);
         }
     }
-    plan.next = until;
     plan
 }
 
@@ -91,51 +75,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_hidden_window_only_wakes_for_rest_sleep_and_polls_it_asked_for() {
+    fn a_hidden_window_sleeps_at_once_and_has_no_timers() {
         let t0 = Instant::now();
         let s = |n: f64| t0 + Duration::from_secs_f64(n);
-        // Minimized, playing, no poll asked for: rest at 20 s, deep sleep at 60 s.
-        let p = hidden_plan(s(0.), s(0.), false, false, false, false, s(0.), None);
-        assert_eq!((p.rest, p.sleep, p.poll), (false, false, false));
-        assert_eq!(p.next, Some(s(20.)));
-        let p = hidden_plan(s(20.), s(0.), false, false, false, false, s(0.), None);
-        assert!(p.rest);
-        assert_eq!(p.next, Some(s(60.)));
-        // Deep sleep comes before the rest timer and leaves no timer behind.
-        let p = hidden_plan(s(60.), s(0.), true, false, false, false, s(0.), None);
-        assert!(p.sleep && !p.rest);
+        // Minimized, closed or locked, with no poll asked for: deep sleep now, no timer.
+        let p = hidden_plan(s(0.), false, false, false, s(0.), None);
+        assert_eq!((p.rest, p.sleep, p.poll), (false, true, false));
         assert_eq!(p.next, None);
-        // Asleep: nothing, ever.
-        let p = hidden_plan(s(600.), s(0.), true, true, false, false, s(0.), Some(Duration::from_secs(1)));
+        // Asleep: nothing, ever, whatever the app would have asked for.
+        let p = hidden_plan(s(600.), true, true, false, s(0.), Some(Duration::from_secs(1)));
         assert_eq!(p, HiddenPlan::default());
-        // Closed or locked sleeps at 4 s; a locked screen has no polls at all.
-        let p = hidden_plan(s(0.), s(0.), false, false, true, true, s(0.), Some(Duration::from_secs(1)));
-        assert_eq!(p.next, Some(s(4.)));
-        assert!(!p.poll);
+        // A locked screen sleeps at once even when the app wanted polls.
+        let p = hidden_plan(s(0.), false, false, true, s(0.), Some(Duration::from_secs(1)));
+        assert!(p.sleep && !p.poll && p.next.is_none());
     }
 
     #[test]
-    fn the_rest_timer_does_not_outlive_a_deeper_sleep() {
+    fn asks_no_poll_from_a_locked_screen() {
         let t0 = Instant::now();
         let s = |n: f64| t0 + Duration::from_secs_f64(n);
-        for now in [4.0, 20.0, 60.0] {
-            let p = hidden_plan(s(now), s(0.), false, false, true, false, s(0.), None);
-            if p.sleep {
-                assert_eq!(p.next, None, "sleeping at {now} must not wake again");
-            }
-        }
+        let p = hidden_plan(s(30.), false, false, true, s(0.), Some(Duration::from_secs(1)));
+        assert!(p.sleep);
+        assert!(!p.poll && p.next.is_none());
     }
 
     #[test]
     fn a_poll_due_now_leaves_the_next_to_the_app() {
         let t0 = Instant::now();
         let s = |n: f64| t0 + Duration::from_secs_f64(n);
-        let p = hidden_plan(s(30.), s(0.), true, false, false, false, s(0.), Some(Duration::from_secs(10)));
-        assert!(p.poll && p.poll_due);
-        assert_eq!(p.next, Some(s(60.)));
-        assert_eq!(after_poll(p.next, s(30.), Some(Duration::from_secs(10))), Some(s(40.)));
-        let p = hidden_plan(s(15.), s(0.), true, false, false, false, s(10.), Some(Duration::from_secs(10)));
+        // Remote control asked for a poll every 10 s: rest now, wake only for the polls.
+        let p = hidden_plan(s(0.), false, false, false, s(0.), Some(Duration::from_secs(10)));
+        assert!(p.rest && !p.sleep && !p.poll);
+        assert_eq!(p.next, Some(s(10.)));
+        let p = hidden_plan(s(10.), true, false, false, s(0.), Some(Duration::from_secs(10)));
+        assert!(p.poll && p.poll_due && !p.rest && !p.sleep);
+        assert_eq!(p.next, None);
+        assert_eq!(after_poll(p.next, s(10.), Some(Duration::from_secs(10))), Some(s(20.)));
+        let p = hidden_plan(s(15.), true, false, false, s(10.), Some(Duration::from_secs(10)));
         assert!(!p.poll && !p.poll_due);
         assert_eq!(p.next, Some(s(20.)));
+        // When remote control stops asking, the next look puts it to sleep.
+        let p = hidden_plan(s(20.), true, false, false, s(10.), None);
+        assert!(p.sleep && p.next.is_none());
     }
 }

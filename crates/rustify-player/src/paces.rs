@@ -32,7 +32,7 @@ impl Paces {
             self.songs.insert(uri.into(), pace);
         }
     }
-    /// Podcasts have a speed of their own, and the DJ speaks as it is.
+    /// Podcasts and speech have a speed of their own.
     pub(crate) fn pace(&self, track: &Track) -> f32 {
         if crate::Transpose::moves(&track.uri) { self.of(&track.uri) } else { 1. }
     }

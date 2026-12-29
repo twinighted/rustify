@@ -1050,7 +1050,7 @@ impl Output {
         match self {
             #[cfg(any(test, feature = "lab"))]
             Self::Silent => (rate.max(44_100), 2),
-            // The equalizer is made for 44.1 kHz and more.
+            // The sound server plays from 44.1 kHz and up.
             #[cfg(target_os = "linux")]
             Self::Server(..) => (rate.max(44_100), pulse::CHANNELS),
             Self::Device(_, config) => (config.sample_rate, config.channels),

@@ -2,7 +2,7 @@
 //! the same functions that schedule the real window, and CPU ticks and RSS are
 //! read from this process.
 use crate::session::{playing_delay, rest_delay};
-use rust_glass::schedule::hidden_plan;
+use rust_glass::schedule::{after_poll, hidden_plan};
 use std::time::{Duration, Instant};
 
 fn cpu_ticks() -> Option<u64> {
@@ -42,16 +42,15 @@ struct HiddenRun {
     slept_at: Option<f64>,
 }
 
-fn run_hidden(closed: bool, suspended: bool, interval: Option<Duration>, seconds: f64) -> HiddenRun {
+fn run_hidden(suspended: bool, interval: Option<Duration>, seconds: f64) -> HiddenRun {
     let start = Instant::now();
     let mut now = start;
-    // The host sets `since` when the window hides; its last poll was at start.
     let mut rested = false;
     let mut asleep = false;
     let mut poll_at = start;
     let mut run = HiddenRun { wakes: Vec::new(), slept_at: None };
     loop {
-        let plan = hidden_plan(now, start, rested, asleep, closed, suspended, poll_at, interval);
+        let plan = hidden_plan(now, rested, asleep, suspended, poll_at, interval);
         if plan.rest {
             rested = true;
         }
@@ -59,10 +58,12 @@ fn run_hidden(closed: bool, suspended: bool, interval: Option<Duration>, seconds
             asleep = true;
             run.slept_at = Some((now - start).as_secs_f64());
         }
+        let mut next = plan.next;
         if plan.poll {
             poll_at = now;
+            next = after_poll(next, poll_at, interval);
         }
-        match plan.next {
+        match next {
             Some(at) if at <= start + Duration::from_secs_f64(seconds) && at > now => {
                 now = at;
                 run.wakes.push((at - start).as_secs_f64());
@@ -96,29 +97,32 @@ fn idle_power_report() {
     let playing_rate = wakes as f64 / 10.;
     assert!((55. ..=65.).contains(&playing_rate), "playing wakes {playing_rate}/min");
 
-    // Hidden playing, normal state: host timers only, no poll asked for.
-    let hidden = run_hidden(false, false, None, 600.0);
-    assert_eq!(hidden.slept_at, Some(60.0), "minimized sleeps after a minute");
-    let hidden_after: Vec<f64> = hidden.wakes.iter().copied().filter(|&w| w > 60.0).collect();
-    let hidden_steady = rate(&hidden_after, 60.0, 600.0);
-    assert_eq!(hidden_steady, 0.0, "hidden after sleep must have no wakes");
-    let hidden_first = hidden.wakes.iter().filter(|&&w| w <= 60.0).count() as f64;
+    // Hidden or minimized with no poll asked for: deep sleep at once, no timer ever.
+    let hidden = run_hidden(false, None, 600.0);
+    assert_eq!(hidden.slept_at, Some(0.0), "a hidden window sleeps at once");
+    assert!(hidden.wakes.is_empty(), "a hidden window has no wakes: {:?}", hidden.wakes);
+    let hidden_rate = rate(&hidden.wakes, 0.0, 600.0);
+    assert_eq!(hidden_rate, 0.0);
 
-    // Hidden paused has the same UI timers as hidden playing; the audio callback stops.
-    let hidden_paused = run_hidden(false, false, None, 600.0);
-    let hidden_paused_after: Vec<f64> = hidden_paused.wakes.iter().copied().filter(|&w| w > 60.0).collect();
-    let hidden_paused_steady = rate(&hidden_paused_after, 60.0, 600.0);
-    assert_eq!(hidden_paused_steady, 0.0);
+    // Hidden paused has the same schedule; the audio callback stops too.
+    let hidden_paused = run_hidden(false, None, 600.0);
+    let hidden_paused_rate = rate(&hidden_paused.wakes, 0.0, 600.0);
+    assert_eq!(hidden_paused_rate, 0.0);
 
-    // Closed/tray or locked screen: deep sleep at 4 s, one transition wake.
-    let closed = run_hidden(true, false, None, 600.0);
-    assert_eq!(closed.slept_at, Some(4.0));
-    assert_eq!(closed.wakes, vec![4.0], "only the timer that starts deep sleep");
-    let locked = run_hidden(true, true, Some(Duration::from_secs(1)), 600.0);
-    assert_eq!(locked.wakes, vec![4.0], "a locked screen has no polls");
+    // A locked screen sleeps at once even if a poll was asked for.
+    let locked = run_hidden(true, Some(Duration::from_secs(1)), 600.0);
+    assert_eq!(locked.slept_at, Some(0.0));
+    assert!(locked.wakes.is_empty());
+
+    // Remote control while minimized: the app asked for a poll every 10 s, so it stays awake
+    // only for those polls and rests its drawing meanwhile.
+    let remote = run_hidden(false, Some(Duration::from_secs(10)), 600.0);
+    let remote_rate = rate(&remote.wakes, 0.0, 600.0);
+    assert!((5.9..=6.1).contains(&remote_rate), "remote poll wakes {remote_rate}/min");
+    assert_eq!(remote.wakes.first(), Some(&10.0));
 
     // Deep sleep: no timers, whatever the app would have asked for.
-    let deep_plan = hidden_plan(Instant::now(), Instant::now(), true, true, false, false, Instant::now(), Some(Duration::from_secs(1)));
+    let deep_plan = hidden_plan(Instant::now(), true, true, false, Instant::now(), Some(Duration::from_secs(1)));
     assert_eq!(deep_plan.next, None);
     assert_eq!(deep_plan, Default::default());
 
@@ -144,10 +148,10 @@ fn idle_power_report() {
     println!("state                  wakes/min   cpu ticks / 0.3 s   rss");
     println!("paused visible         {:>9.2}   {:>18}   {}", paused_wakes, ticks.map_or("n/a".into(), |t| t.to_string()), mb(r1));
     println!("playing visible        {:>9.2}   {:>18}   {}", playing_rate, "not measured here", mb(r1));
-    println!("hidden (first 60 s)    {:>9.2}   {:>18}   {}", hidden_first, "transient timers", mb(r1));
-    println!("hidden after sleep     {:>9.2}   {:>18}   {}", hidden_steady, ticks.map_or("n/a".into(), |t| t.to_string()), mb(r1));
-    println!("hidden paused steady   {:>9.2}   {:>18}   {}", hidden_paused_steady, ticks.map_or("n/a".into(), |t| t.to_string()), mb(r1));
+    println!("hidden                 {:>9.2}   {:>18}   {}", hidden_rate, "sleeps at once", mb(r1));
+    println!("hidden paused          {:>9.2}   {:>18}   {}", hidden_paused_rate, ticks.map_or("n/a".into(), |t| t.to_string()), mb(r1));
     println!("deep sleep             {:>9.2}   {:>18}   {}", 0.0, ticks.map_or("n/a".into(), |t| t.to_string()), mb(r1));
+    println!("remote poll (asked)    {:>9.2}   network timers   {}", remote_rate, mb(r1));
     println!("idle cpu of this process over 0.3 s: {}", idle_cpu.map_or("n/a".into(), |c| format!("{c:.1}%")));
     println!(
         "rss: before {} peak {} after drop+purge {} (deep sleep gives freed memory back)",

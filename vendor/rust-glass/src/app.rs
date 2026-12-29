@@ -1629,15 +1629,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         // A minimized window gets no frames. Input and wakes call the app directly, and the only
         // timers are the memory it gives back and what the app itself asks for.
         if hidden {
-            // Closed, and not only minimized.
-            let closed = self.live.as_ref().is_none_or(|l| l.window.is_visible() == Some(false));
             let (since, rested) = *self.away.get_or_insert((now, false));
             let plan = hidden_plan(
                 now,
-                since,
                 rested,
                 self.asleep,
-                closed,
                 suspended,
                 self.poll_at,
                 self.app.minimized_interval(),

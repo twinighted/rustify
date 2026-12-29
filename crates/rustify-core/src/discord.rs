@@ -75,7 +75,7 @@ impl DiscordActivity {
     }
 }
 
-// Never turn local paths, private playlist URIs or DJ requests into public links.
+// Never turn local paths or private playlist URIs into public links.
 fn public_link(uri: &str) -> Option<String> {
     let (kind, id) = uri.strip_prefix("spotify:")?.split_once(':')?;
     if matches!(kind, "track" | "episode")

@@ -1,6 +1,7 @@
 //! Listening activity: what the people the listener follows are playing, in the panel on the right.
 use super::*;
-use rustify_core::friends::{short_ago, Ago, FriendActivity, FriendsCache, FriendsError};
+use rustify_core::friends::{write_short_ago, Ago, FriendActivity, FriendsCache, FriendsError};
+use std::fmt::{self, Write as _};
 
 /// How often the list is read again while the panel is open.
 const POLL: Duration = Duration::from_secs(20);
@@ -152,7 +153,9 @@ impl Desk {
         let right = b.right() - 12.;
 
         // The row opens the song; the names on it are links of their own.
-        let (r, h) = hit(ui, ("friend", n), b, &format!("{} {}", f.user_name, f.track_name));
+        let mut label = StackText::new();
+        let _ = write!(label, "{} {}", f.user_name, f.track_name);
+        let (r, h) = hit(ui, ("friend", n), b, label.as_str());
         if h > 0.01 {
             ui.painter().fill(b.shrink2(vec2(4., 1.)), 6., Color::white(0.08 * h));
         }
@@ -187,11 +190,17 @@ impl Desk {
         let name_clicked = link_text_ex(ui, ("friend-name", n), name_rect, &shown_name, 14.5, Weight::Bold, text_color()).0;
         let after = text_x + name_w.min(name_max);
         if !f.playing {
-            let when = match rustify_core::friends::ago(f.timestamp_ms, now_ms) {
-                Ago::Now => tr("now").to_string(),
-                other => short_ago(other),
-            };
-            text(ui, rect(after + 5., top + 1., 60., 20.), &format!("• {when}"), 13., Weight::Regular, muted_color());
+            let mut when = StackText::new();
+            let _ = when.write_str("• ");
+            match rustify_core::friends::ago(f.timestamp_ms, now_ms) {
+                Ago::Now => {
+                    let _ = when.write_str(tr("now"));
+                }
+                other => {
+                    let _ = write_short_ago(other, &mut when);
+                }
+            }
+            text(ui, rect(after + 5., top + 1., 60., 20.), when.as_str(), 13., Weight::Regular, muted_color());
         }
 
         // Second line: the bars of someone listening now, then the song and its artist.
@@ -200,7 +209,7 @@ impl Desk {
         let mut x = text_x;
         if f.playing {
             let playing = self.audio.is_playing();
-            equalizer_bars(ui, vec2(x, line_y + 10.), green, n, playing);
+            listening_bars(ui, vec2(x, line_y + 10.), green, n, playing);
             x += 18.;
         }
         let title = if f.track_name.is_empty() && !f.track_uri.is_empty() {
@@ -294,7 +303,7 @@ fn fitted_text<'a>(ui: &mut Ui, s: &'a str, size: f32, weight: Weight, w: f32) -
 /// in a window without the focus, or when the rows are out of sight, so a paused or
 /// hidden window never wakes for them. Only drawn rows ask for the next frame, so a
 /// closed panel or a list with nobody listening draws nothing more.
-fn equalizer_bars(ui: &mut Ui, at: Vec2, color: Color, n: usize, playing: bool) {
+fn listening_bars(ui: &mut Ui, at: Vec2, color: Color, n: usize, playing: bool) {
     let bars = rect(at.x, at.y, 12., 13.);
     let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.input.focused && bars.intersects(&ui.clip);
     // They take a step when the second of the song changes, with the progress bar of the song.
@@ -310,5 +319,33 @@ fn equalizer_bars(ui: &mut Ui, at: Vec2, color: Color, n: usize, playing: bool) 
         let hgt = (13. * k).max(2.6);
         let x = at.x + i as f32 * 4.5;
         p.fill(rect(x, baseline - hgt, 2.6, hgt), Corner::Capsule, color);
+    }
+}
+
+/// A short line built on the stack, so rows that draw every frame do not make a string.
+struct StackText {
+    bytes: [u8; 256],
+    len: usize,
+}
+
+impl StackText {
+    fn new() -> Self {
+        Self { bytes: [0; 256], len: 0 }
+    }
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
+    }
+}
+
+impl fmt::Write for StackText {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let room = self.bytes.len() - self.len;
+        let mut take = s.len().min(room);
+        while !s.is_char_boundary(take) {
+            take -= 1;
+        }
+        self.bytes[self.len..self.len + take].copy_from_slice(&s.as_bytes()[..take]);
+        self.len += take;
+        Ok(())
     }
 }

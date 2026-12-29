@@ -294,10 +294,6 @@ impl Desk {
                 if step != 0 {
                     f.go(step, now)
                 }
-                if ctx.input.take_key(Key::Char('m')) {
-                    f.muted = !f.muted;
-                    self.player.send(PlayerCommand::MuteClip(f.muted))
-                }
             }
         }
 
@@ -358,7 +354,7 @@ impl Desk {
             text(ui, sub(full, PAD, 16., full.width() * 0.45, 28.), &f.title, 14.5, Weight::Semibold, WHITE);
             let y = full.top() + 30.;
             if !f.songs.is_empty() {
-                let (i, label) = if f.muted { (Icon::VolumeX, tr("Unmute  ·  M")) } else { (Icon::Volume, tr("Mute  ·  M")) };
+                let (i, label) = if f.muted { (Icon::VolumeX, tr("Unmute")) } else { (Icon::Volume, tr("Mute")) };
                 if icon(ui, "mute", Rect::from_center_size(vec2(full.right() - PAD - 84., y), Vec2::splat(30.)), i, label, false) {
                     f.muted = !f.muted;
                     self.player.send(PlayerCommand::MuteClip(f.muted))

@@ -46,7 +46,6 @@ fn other(i: Icon) -> Option<(Icon, bool)> {
         Icon::PlusCircle => (Icon::CheckCircle, true),
         Icon::CheckCircle => (Icon::PlusCircle, false),
         Icon::Shuffle => (Icon::Shuffle, true),
-        Icon::SmartShuffle => (Icon::Shuffle, false),
         _ => return None,
     })
 }
@@ -71,9 +70,7 @@ fn part(f: f32, from: f32, to: f32) -> f32 {
 /// at rest and `c` its color, `lit` that of the ring.
 pub fn draw(ui: &mut Ui, id: Id, at: Vec2, size: f32, now: Icon, c: Color, lit: Color) -> bool {
     let Some(p) = ui.ctx.try_get::<Pressed>(id.with("sparks")) else { return false };
-    // Shuffle goes on to Smart Shuffle or off.
-    let smart = (p.from, now) == (Icon::Shuffle, Icon::SmartShuffle);
-    let next = if smart { Some((now, false)) } else { other(p.from) };
+    let next = other(p.from);
     let Some((to, adds)) = next else { return false };
     let since = (ui.ctx.time - p.at).max(0.);
     // Until the change is there, or after it was taken back, there is nothing to show.

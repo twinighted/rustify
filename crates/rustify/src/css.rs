@@ -54,9 +54,12 @@ pub struct Theme {
 fn true_black() -> Theme {
     let white = Color::rgba(1., 1., 1., 1.);
     let black = Color::hex(0);
-    let (panel, card) = (PANEL, CARD);
+    let surface = Color::rgba(1., 1., 1., 0.07);
+    // The color of the panels follows from the surface color; cards stay as far from them as usual.
+    let panel = black.lerp(Color { a: 1., ..surface }, surface.a);
     let light = 0.2126 * panel.r + 0.7152 * panel.g + 0.0722 * panel.b > 0.5;
     let apart = if light { black } else { white };
+    let card = panel.lerp(apart, 0.055);
     let side = |t: f32| panel.lerp(apart, t);
     Theme {
         bg_top: Some(black),
@@ -123,6 +126,5 @@ mod tests {
         assert_eq!(t.play_bg, Some(Color::hex(0xffffff)));
         assert_eq!(t.play_color, Some(Color::hex(0)));
         assert_eq!(t.surface_bg_bottom, t.surface_bg);
-        assert_eq!(t.panel, Some(PANEL));
     }
 }

@@ -843,7 +843,7 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
         muted = c;
     }
     let c = if i == Icon::Heart { SPOTIFY_GREEN } else { acc };
-    let mode = matches!(i, Icon::Shuffle | Icon::SmartShuffle | Icon::Repeat | Icon::RepeatOne);
+    let mode = matches!(i, Icon::Shuffle | Icon::Repeat | Icon::RepeatOne);
     let mut p = ui.painter();
     if mode {
         let dot = Rect::from_center_size(vec2(a.center().x, a.bottom() - 2.), vec2(4., 4.));

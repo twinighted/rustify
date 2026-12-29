@@ -460,12 +460,19 @@ pub fn ago(timestamp_ms: i64, now_ms: i64) -> Ago {
 
 /// `1m`, `3h`, `2d`, `1w`, as next to the names in the screenshot.
 pub fn short_ago(ago: Ago) -> String {
+    let mut out = String::new();
+    let _ = write_short_ago(ago, &mut out);
+    out
+}
+
+/// Writes the short form of an age into `out`, without making a string first.
+pub fn write_short_ago(ago: Ago, out: &mut impl std::fmt::Write) -> std::fmt::Result {
     match ago {
-        Ago::Now => "now".into(),
-        Ago::Minutes(n) => format!("{n}m"),
-        Ago::Hours(n) => format!("{n}h"),
-        Ago::Days(n) => format!("{n}d"),
-        Ago::Weeks(n) => format!("{n}w"),
+        Ago::Now => out.write_str("now"),
+        Ago::Minutes(n) => write!(out, "{n}m"),
+        Ago::Hours(n) => write!(out, "{n}h"),
+        Ago::Days(n) => write!(out, "{n}d"),
+        Ago::Weeks(n) => write!(out, "{n}w"),
     }
 }
 
@@ -557,6 +564,22 @@ mod tests {
         assert_eq!(parse_iso_ms("2026-10-14T17:10:00-1é2"), None);
         assert_eq!(parse_iso_ms("2026-10-14T17:10:00+é12"), None);
         assert_eq!(parse_iso_ms("2026-10-14T17:10:00+12é"), None);
+    }
+
+    #[test]
+    fn writing_a_short_age_matches_the_string_form() {
+        for (age, want) in [
+            (Ago::Now, "now"),
+            (Ago::Minutes(1), "1m"),
+            (Ago::Hours(3), "3h"),
+            (Ago::Days(2), "2d"),
+            (Ago::Weeks(5), "5w"),
+        ] {
+            let mut out = String::new();
+            write_short_ago(age, &mut out).unwrap();
+            assert_eq!(out, want);
+            assert_eq!(short_ago(age), want);
+        }
     }
 
     #[test]
