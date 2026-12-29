@@ -164,9 +164,11 @@ pub fn background_bleed(ctx: &mut Context, g: ImageId, c: Color, bleed: f32) {
     }
 }
 pub fn welcome_panel(id: impl Hash, screen: Rect, t: f32, offset: f32) -> Panel {
+    // A phone screen is narrower than the panel, so the panel keeps a small margin.
+    let width = (screen.width() - 24.).min(534.).max(300.);
     let area = Rect::from_center_size(
         screen.center() + vec2(0., offset + 15. * (1. - t)),
-        vec2(534., 422.),
+        vec2(width, 422.),
     );
     Panel::new(id, area).corner(24.).padding(29.).presence(t)
 }

@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 const STRIP: f32 = 36.;
 /// Width kept free for the window controls at the right end of the strip.
 const CONTROLS: f32 = 105.;
-pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
+pub const OWN_FRAME: bool = !cfg!(any(target_os = "macos", target_os = "android"));
 /// Size of a window button in the Apple Music version: as wide as in Windows 11, and as tall as the line with
 /// the buttons of the page, so that all of their signs are in one row. The Spotify version has them in the
 /// line with its search, see [`set_line`].
@@ -148,7 +148,7 @@ thread_local! {
 
 /// How far a page stays below the top of the window. `own` is the room for the controls Rustify
 /// draws itself. macOS lays its title bar over the page instead, equally tall at any zoom.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_os = "android")))]
 pub fn top_inset(own: f32) -> f32 {
     own
 }
@@ -156,6 +156,11 @@ pub fn top_inset(own: f32) -> f32 {
 pub fn top_inset(_own: f32) -> f32 {
     const TITLE_BAR: f32 = 38.;
     TITLE_BAR * 100. / ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32
+}
+/// Phones have no window title strip: the system draws its own bars.
+#[cfg(target_os = "android")]
+pub fn top_inset(_own: f32) -> f32 {
+    0.
 }
 
 // Native non-client hit tests run before press/move events can be batched

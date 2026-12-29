@@ -313,6 +313,12 @@ pub struct Context {
     prev_hits: Vec<Hit>,
     pub(crate) hovered: Option<Id>,
     scroll_target: [Option<Id>; 2],
+    /// The scroll areas under the finger when the current press began, per axis.
+    press_scroll: [Option<Id>; 2],
+    /// A finger dragging the content of a scroll area.
+    touch_scroll: Option<TouchScroll>,
+    /// Leftover speed of a drag that ended, for the scroll area to glide on.
+    touch_flick: Option<(Id, usize, f32, u64)>,
     pub(crate) active: Option<Id>,
     pub(crate) focus: Option<Id>,
     focus_by_key: bool,
@@ -339,6 +345,16 @@ pub struct Context {
     morphs: HashMap<Id, Morph>,
     /// Drawing a lifted drag copy: register no hits, focus targets or scroll areas.
     pub(crate) ghost: bool,
+}
+
+/// A finger that drags the content of a scroll area.
+#[derive(Clone, Copy)]
+struct TouchScroll {
+    id: Id,
+    axis: usize,
+    last: Vec2,
+    /// Points per second along `axis`.
+    velocity: f32,
 }
 
 /// A widget's state, with the frame and time it was last used.
@@ -403,6 +419,9 @@ impl Context {
             prev_hits: Vec::new(),
             hovered: None,
             scroll_target: [None; 2],
+            press_scroll: [None; 2],
+            touch_scroll: None,
+            touch_flick: None,
             active: None,
             focus: None,
             focus_by_key: false,
@@ -518,6 +537,14 @@ impl Context {
             if self.hovered != self.focus {
                 self.focus = None;
             }
+            self.touch_scroll = None;
+            self.touch_flick = None;
+            self.press_scroll = self.scroll_target;
+        }
+        if let Some((_, _, _, at)) = self.touch_flick
+            && self.frame > at + 2
+        {
+            self.touch_flick = None;
         }
         if self.drag.is_some() && self.input.take_key(Key::Escape) {
             self.drag = None;
@@ -556,6 +583,13 @@ impl Context {
         };
         crate::widgets::toast::show_toasts(self);
         if self.input.released || !self.input.down {
+            if let Some(t) = self.touch_scroll.take() {
+                let speed = t.velocity;
+                if self.input.released && !self.input.canceled && speed.abs() > 60.0 {
+                    self.touch_flick = Some((t.id, t.axis, speed.clamp(-9000.0, 9000.0), self.frame));
+                }
+            }
+            self.press_scroll = [None; 2];
             self.dismissed = None;
             self.active = None;
             if self.drag.take().is_some() {
@@ -1003,6 +1037,71 @@ impl Context {
     /// it to the clip.
     pub fn scroll_area(&mut self, id: Id, rect: Rect, layer: usize) -> Vec2 {
         self.scroll_area_axes(id, rect, layer, true, true)
+    }
+
+    /// Touch dragging for the scroll area `id`: returns how far the finger
+    /// moved this frame along the axes it scrolls (`x`, `y`). A drag starts
+    /// after the finger moves 8 points from where it went down, when the press
+    /// did not land on a widget that drags itself, such as a slider or a scroll
+    /// bar. The press then belongs to the scroll area, so no click fires.
+    pub fn touch_scroll(&mut self, id: Id, layer: usize, x: bool, y: bool) -> Vec2 {
+        // A mouse drag selects text or picks the item it ends on; only a finger scrolls.
+        if self.hidden > 0 || !self.input.down || !self.input.touch {
+            return Vec2::ZERO;
+        }
+        let Some(p) = self.input.pointer else { return Vec2::ZERO };
+        if let Some(t) = &mut self.touch_scroll {
+            if t.id != id {
+                return Vec2::ZERO;
+            }
+            let d = p - t.last;
+            t.last = p;
+            let dt = self.dt.max(1.0 / 240.0);
+            let v = if t.axis == 0 { d.x } else { d.y };
+            t.velocity = t.velocity * 0.55 + (v / dt) * 0.45;
+            self.repaint = true;
+            return vec2(if t.axis == 0 { d.x } else { 0.0 }, if t.axis == 1 { d.y } else { 0.0 });
+        }
+        if self.input.pressed || self.drag.is_some() {
+            return Vec2::ZERO;
+        }
+        let d = p - self.input.press_origin;
+        if d.x.abs().max(d.y.abs()) < 8.0 {
+            return Vec2::ZERO;
+        }
+        let axis = if d.x.abs() > d.y.abs() { 0 } else { 1 };
+        if (axis == 0 && !x) || (axis == 1 && !y) {
+            return Vec2::ZERO;
+        }
+        let Some(target) = self.press_scroll[axis].or(self.scroll_target[axis]) else { return Vec2::ZERO };
+        if target != id {
+            return Vec2::ZERO;
+        }
+        // A widget that drags itself (slider, scroll bar, splitter) keeps the press,
+        // and so does anything on a layer above this one.
+        if let Some(a) = self.active
+            && let Some(h) = self.prev_hits.iter().find(|h| h.id == a)
+            && (h.sense == Sense::Drag || self.layers[h.layer].order > self.layers[layer].order)
+        {
+            return Vec2::ZERO;
+        }
+        let dt = self.dt.max(1.0 / 240.0);
+        let v = if axis == 0 { d.x } else { d.y };
+        self.touch_scroll = Some(TouchScroll { id, axis, last: p, velocity: v / dt });
+        self.active = None;
+        self.repaint = true;
+        vec2(if axis == 0 { v } else { 0.0 }, if axis == 1 { v } else { 0.0 })
+    }
+
+    /// Speed in points per second left over from a touch drag of `id` along `axis`, if any.
+    pub fn take_touch_flick(&mut self, id: Id, axis: usize) -> f32 {
+        match self.touch_flick {
+            Some((fid, fa, v, _)) if fid == id && fa == axis => {
+                self.touch_flick = None;
+                v
+            }
+            _ => 0.0,
+        }
     }
 
     /// Registers a scroll area that scrolls on the given axes and returns the
@@ -1730,5 +1829,57 @@ mod tests {
         }
         assert_eq!(shown, large);
         assert!(!c.is_morphing(key));
+    }
+
+    #[test]
+    fn a_finger_drag_scrolls_and_does_not_click() {
+        let mut c = Context::new();
+        let (list, row) = (Id::new("list"), Id::new("row"));
+        let (clicked, moved) = (std::cell::Cell::new(false), std::cell::Cell::new(0.0));
+        let mut run = |c: &mut Context, ev: &[Event]| {
+            frame(c, ev, |c| {
+                let l = c.layer(Id::new("l"), Order::Content);
+                let r = rect(0.0, 0.0, 100.0, 100.0);
+                c.scroll_area_axes(list, r, l, false, true);
+                clicked.set(clicked.get() | c.interact(row, r, r, l, Sense::Click).clicked);
+                moved.set(moved.get() + c.touch_scroll(list, l, false, true).y);
+            });
+        };
+        run(&mut c, &[Event::Touch(true), Event::PointerMoved(vec2(50.0, 50.0))]);
+        run(&mut c, &[Event::PointerDown]);
+        run(&mut c, &[Event::PointerMoved(vec2(50.0, 20.0))]);
+        assert!(moved.get() < -20.0, "moved {}", moved.get());
+        run(&mut c, &[Event::PointerUp, Event::PointerLeft]);
+        assert!(!clicked.get());
+        let mut flick = 0.0;
+        frame(&mut c, &[], |c| flick = c.take_touch_flick(list, 1));
+        assert!(flick < -100.0, "flick {flick}");
+    }
+
+    #[test]
+    fn a_finger_drag_leaves_drags_alone() {
+        let mut c = Context::new();
+        let (list, slider) = (Id::new("list"), Id::new("slider"));
+        let moved = std::cell::Cell::new(0.0);
+        let mut run = |c: &mut Context, ev: &[Event]| {
+            frame(c, ev, |c| {
+                let l = c.layer(Id::new("l"), Order::Content);
+                let r = rect(0.0, 0.0, 100.0, 100.0);
+                c.scroll_area_axes(list, r, l, false, true);
+                c.interact(slider, r, r, l, Sense::Drag);
+                moved.set(moved.get() + c.touch_scroll(list, l, false, true).y);
+            });
+        };
+        run(&mut c, &[Event::Touch(true), Event::PointerMoved(vec2(50.0, 50.0))]);
+        run(&mut c, &[Event::PointerDown]);
+        run(&mut c, &[Event::PointerMoved(vec2(50.0, 20.0))]);
+        assert_eq!(moved.get(), 0.0);
+        // The same drag with a mouse never scrolls the page.
+        c = Context::new();
+        moved.set(0.0);
+        run(&mut c, &[Event::Touch(false), Event::PointerMoved(vec2(50.0, 50.0))]);
+        run(&mut c, &[Event::PointerDown]);
+        run(&mut c, &[Event::PointerMoved(vec2(50.0, 20.0))]);
+        assert_eq!(moved.get(), 0.0);
     }
 }

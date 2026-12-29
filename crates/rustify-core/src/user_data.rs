@@ -21,6 +21,16 @@ use std::time::Duration;
 pub const OWN_NAME: Option<&str> = option_env!("RUSTIFY_OWN_NAME");
 
 pub fn data_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        // The Android activity sets this to the app's private files directory.
+        if let Ok(dir) = std::env::var("RUSTIFY_DATA_DIR") {
+            if !dir.is_empty() {
+                return PathBuf::from(dir).join("rustify");
+            }
+        }
+        PathBuf::from("rustify")
+    }
     #[cfg(windows)]
     {
         let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
@@ -38,7 +48,7 @@ pub fn data_dir() -> PathBuf {
         }
         PathBuf::from(".rustify")
     }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
+    #[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))]
     {
         if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
             // The specification has a relative path ignored.

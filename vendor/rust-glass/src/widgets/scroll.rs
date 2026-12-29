@@ -52,6 +52,8 @@ struct State {
     bar: Spring,
     last_move: f64,
     last_pointer: Option<Vec2>,
+    /// Speed in points per second left by a flick of a finger.
+    flick: [f32; 2],
     view_height: f32,
     /// The offset was set for a layout that is yet to be measured.
     restored: bool,
@@ -231,9 +233,19 @@ impl ScrollArea {
             let max = (s.axes[a].content - size[a]).max(0.0);
             if restored { max.max(s.axes[a].target) } else { max }
         });
-        let wheel = ui.scroll_wheel(id, view, self.x, self.y);
-        let wheel = [wheel.x, wheel.y];
-        let precise = ui.ctx.input.scroll_precise;
+        let (wheel, touch) = ui.scroll_wheel_with_touch(id, view, self.x, self.y);
+        let touch = [touch.x, touch.y];
+        if ui.ctx.input.pressed {
+            s.flick = [0.0; 2];
+        }
+        for a in 0..2 {
+            let flick = ui.ctx.take_touch_flick(id, a);
+            if flick != 0.0 {
+                s.flick[a] = flick;
+            }
+        }
+        let precise = ui.ctx.input.scroll_precise || touch[0] != 0.0 || touch[1] != 0.0;
+        let wheel = [wheel.x + touch[0], wheel.y + touch[1]];
         let limit = if ui.ctx.theme.reduce_motion { 0.5 } else { 46.0 };
         let mut shown = [0.0; 2];
         for a in 0..2 {
@@ -241,6 +253,9 @@ impl ScrollArea {
             if !on[a] {
                 *ax = Axis::default();
                 continue;
+            }
+            if touch[a] != 0.0 {
+                s.flick[a] = 0.0;
             }
             if wheel[a] != 0.0 {
                 if precise {
@@ -268,6 +283,17 @@ impl ScrollArea {
                 }
                 s.last_move = ui.ctx.time;
                 ui.ctx.add_scroll_energy(wheel[a] * 0.004);
+            }
+            // A finger that left the screen keeps the content moving for a moment.
+            if s.flick[a] != 0.0 && !ui.ctx.input.down {
+                let v = s.flick[a];
+                ax.target -= v * dt;
+                s.flick[a] = v * (-dt * 4.5).exp();
+                if s.flick[a].abs() < 15.0 {
+                    s.flick[a] = 0.0;
+                }
+                s.last_move = ui.ctx.time;
+                ui.ctx.request_repaint();
             }
             // Past the ends the target gives like rubber while the wheel
             // turns, and returns at the same speed at any frame rate.

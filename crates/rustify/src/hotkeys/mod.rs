@@ -17,6 +17,26 @@ use linux as imp;
 use macos as imp;
 #[cfg(windows)]
 use windows as imp;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+use other as imp;
+
+/// Phones have no global shortcut keys for other apps.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+mod other {
+    use super::{Keys, Report};
+    pub struct Listener;
+    impl Listener {
+        pub fn configure(&self) -> bool {
+            false
+        }
+    }
+    pub fn start(_keys: Keys, _report: Report) -> Option<Listener> {
+        None
+    }
+    pub fn kept_by_desktop() -> bool {
+        false
+    }
+}
 
 /// Actions with the keys they shall have.
 pub type Keys = Vec<(Action, Shortcut)>;

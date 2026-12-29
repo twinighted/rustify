@@ -228,11 +228,18 @@ impl<'a> Ui<'a> {
     /// and returns the movement it receives. The part outside [`Self::clip`]
     /// does not take the wheel.
     pub fn scroll_wheel(&mut self, id: Id, rect: Rect, x: bool, y: bool) -> Vec2 {
+        self.scroll_wheel_with_touch(id, rect, x, y).0
+    }
+
+    /// Like [`Ui::scroll_wheel`], and also the finger movement of a touch drag on the area.
+    pub(crate) fn scroll_wheel_with_touch(&mut self, id: Id, rect: Rect, x: bool, y: bool) -> (Vec2, Vec2) {
         if !self.enabled {
-            return Vec2::ZERO;
+            return (Vec2::ZERO, Vec2::ZERO);
         }
         let visible = rect.intersect(self.clip);
-        self.ctx.scroll_area_axes(id, visible, self.layer, x, y)
+        let wheel = self.ctx.scroll_area_axes(id, visible, self.layer, x, y);
+        let touch = self.ctx.touch_scroll(id, self.layer, x, y);
+        (wheel, touch)
     }
 
     /// Runs `f` as usual, but nothing it adds is shown or reacts. See

@@ -220,6 +220,8 @@ impl Default for Options {
 pub(crate) enum HostEvent {
     Access(accesskit_winit::Event),
     Wake,
+    #[cfg(target_os = "android")]
+    Back,
 }
 
 impl From<accesskit_winit::Event> for HostEvent {
@@ -471,9 +473,97 @@ struct Host<A: App> {
 /// # Errors
 ///
 /// Returns an error when the window or the GPU cannot be set up.
+#[cfg(not(target_os = "android"))]
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
-    let start = Instant::now();
     let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    run_host(el, options, app)
+}
+
+/// Opens the Android activity window and runs `app` until the activity closes.
+///
+/// # Errors
+///
+/// Returns an error when the window or the GPU cannot be set up.
+#[cfg(target_os = "android")]
+pub fn run_android(
+    options: Options,
+    app: impl App + 'static,
+    android_app: winit::platform::android::activity::AndroidApp,
+) -> Result<(), String> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let _ = ANDROID_APP.set(android_app.clone());
+    let el = EventLoop::<HostEvent>::with_user_event()
+        .with_android_app(android_app)
+        .build()
+        .map_err(|e| e.to_string())?;
+    run_host(el, options, app)
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+static ANDROID_PROXY: std::sync::Mutex<Option<EventLoopProxy<HostEvent>>> = std::sync::Mutex::new(None);
+
+/// The Android system back gesture or button was pressed. The app receives it as a back event.
+#[cfg(target_os = "android")]
+pub fn android_system_back() {
+    if let Ok(proxy) = ANDROID_PROXY.lock()
+        && let Some(proxy) = proxy.as_ref()
+    {
+        let _ = proxy.send_event(HostEvent::Back);
+    }
+}
+
+/// Calls `method` with no arguments on the Android activity.
+#[cfg(target_os = "android")]
+fn call_activity(method: &str) {
+    use jni::jni_str;
+    use jni::objects::JObject;
+    let Some(app) = ANDROID_APP.get() else { return };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let activity_ptr = app.activity_as_ptr();
+    let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        // SAFETY: the pointer is an unowned global reference owned by the activity.
+        let activity = unsafe { JObject::from_raw(env, activity_ptr.cast()) };
+        match method {
+            "moveTaskToBack" => {
+                let name = jni_str!("moveTaskToBack");
+                env.call_method(
+                    &activity,
+                    name,
+                    jni::jni_sig!("(Z)Z"),
+                    &[jni::objects::JValue::Bool(true)],
+                )?;
+            }
+            "finish" => {
+                let name = jni_str!("finish");
+                env.call_method(&activity, name, jni::jni_sig!("()V"), &[])?;
+            }
+            _ => {}
+        }
+        Ok(())
+    });
+}
+
+/// Sends the app to the background, keeping its process and playback alive.
+#[cfg(target_os = "android")]
+pub fn android_move_to_back() {
+    call_activity("moveTaskToBack");
+}
+
+/// Closes the Android activity.
+#[cfg(target_os = "android")]
+pub fn android_finish() {
+    call_activity("finish");
+}
+
+fn run_host(el: EventLoop<HostEvent>, options: Options, app: impl App + 'static) -> Result<(), String> {
+    let start = Instant::now();
+    #[cfg(target_os = "android")]
+    if let Ok(mut proxy) = ANDROID_PROXY.lock() {
+        *proxy = Some(el.create_proxy());
+    }
     let mut host = Host {
         app,
         ctx: Context::new(),
@@ -551,6 +641,7 @@ impl<A: App> Host<A> {
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
+        #[cfg(not(target_os = "android"))]
         fit_on_screen(&window);
         Ok((window, access))
     }
@@ -1172,6 +1263,8 @@ impl<A: App> Host<A> {
                 }
                 HostCommand::OpenUrl(u) => open_url(&u),
                 HostCommand::Close => if self.app.close_requested(&mut self.ctx) {
+                    #[cfg(target_os = "android")]
+                    android_finish();
                     self.hide(el);
                     el.exit();
                 },
@@ -1345,6 +1438,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn user_event(&mut self, el: &ActiveEventLoop, ev: HostEvent) {
         use accesskit_winit::WindowEvent as W;
         let ev = match ev {
+            #[cfg(target_os = "android")]
+            HostEvent::Back => {
+                self.events.push(Event::Back);
+                self.redraw = true;
+                return;
+            }
             HostEvent::Access(ev) => ev,
             HostEvent::Wake => {
                 self.redraw = true;
@@ -1433,19 +1532,24 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(ppp);
+                self.events.push(Event::Touch(false));
                 self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
             }
             WindowEvent::CursorLeft { .. } => self.events.push(Event::PointerLeft),
-            WindowEvent::MouseInput { state, button, .. } => match (state, button) {
-                (ElementState::Pressed, MouseButton::Left) => self.events.push(Event::PointerDown),
-                (ElementState::Released, MouseButton::Left) => self.events.push(Event::PointerUp),
-                (ElementState::Pressed, MouseButton::Right) => self.events.push(Event::SecondaryDown),
-                (ElementState::Pressed, MouseButton::Back) => self.events.push(Event::Back),
-                (ElementState::Pressed, MouseButton::Forward) => self.events.push(Event::Forward),
-                _ => dirty = false,
-            },
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.events.push(Event::Touch(false));
+                match (state, button) {
+                    (ElementState::Pressed, MouseButton::Left) => self.events.push(Event::PointerDown),
+                    (ElementState::Released, MouseButton::Left) => self.events.push(Event::PointerUp),
+                    (ElementState::Pressed, MouseButton::Right) => self.events.push(Event::SecondaryDown),
+                    (ElementState::Pressed, MouseButton::Back) => self.events.push(Event::Back),
+                    (ElementState::Pressed, MouseButton::Forward) => self.events.push(Event::Forward),
+                    _ => dirty = false,
+                }
+            }
             WindowEvent::Touch(t) => {
                 let p = t.location.to_logical::<f32>(ppp);
+                self.events.push(Event::Touch(true));
                 self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
                 match t.phase {
                     winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
@@ -1623,6 +1727,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 }
 
 /// Center the window on its monitor, smaller if it would not fit.
+#[cfg(not(target_os = "android"))]
 fn fit_on_screen(window: &Window) {
     let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else { return };
     let (area, at) = (m.size(), m.position());
@@ -1679,10 +1784,57 @@ fn open_url(u: &str) {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
         return;
     }
+    #[cfg(target_os = "android")]
+    let r: Result<(), String> = (|| {
+        use jni::jni_str;
+        use jni::objects::{JObject, JValue};
+        let app = ANDROID_APP.get().ok_or_else(|| "the activity is not ready".to_string())?;
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        let activity_ptr = app.activity_as_ptr();
+        vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+            let action = env.new_string("android.intent.action.VIEW")?;
+            let intent = env.new_object(
+                jni_str!("android/content/Intent"),
+                jni::jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&action)],
+            )?;
+            let uri = env.new_string(u)?;
+            let parsed = env
+                .call_static_method(
+                    jni_str!("android/net/Uri"),
+                    jni_str!("parse"),
+                    jni::jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
+                    &[JValue::Object(&uri)],
+                )
+                .and_then(|v| v.l())?;
+            env.call_method(
+                &intent,
+                jni_str!("setData"),
+                jni::jni_sig!("(Landroid/net/Uri;)Landroid/content/Intent;"),
+                &[JValue::Object(&parsed)],
+            )?;
+            env.call_method(
+                &intent,
+                jni_str!("addFlags"),
+                jni::jni_sig!("(I)Landroid/content/Intent;"),
+                &[JValue::Int(0x10000000)],
+            )?;
+            // SAFETY: the pointer is an unowned global reference owned by the activity.
+            let activity = unsafe { JObject::from_raw(env, activity_ptr.cast()) };
+            env.call_method(
+                &activity,
+                jni_str!("startActivity"),
+                jni::jni_sig!("(Landroid/content/Intent;)V"),
+                &[JValue::Object(&intent)],
+            )?;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())
+    })();
     #[cfg(target_os = "windows")]
     let r = open_url_windows(u);
     // Something has to wait for the program, or it stays in the process list until this one ends.
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     let r = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
         .arg(u)
         .spawn()

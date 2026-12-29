@@ -290,6 +290,45 @@ Updates replace `Rustify.exe` in place and show a short list of changes once on 
 | Windows | `cargo build --locked --release --workspace`, then run `target\release\Rustify.exe`. Run `.\scripts\package-windows.ps1` to create both downloads in `dist\windows`. |
 | Linux | Build from source with `cargo build --release --workspace`; dependencies and run notes are in [LINUX.md](LINUX.md) |
 | macOS | The GitHub Actions workflow `.github/workflows/release.yml` builds universal `.app`/`.dmg`/`.zip` bundles; see [MACOS.md](MACOS.md) |
+| Android | The GitHub Actions workflow `.github/workflows/android.yml` builds an arm64-v8a APK (Rustify Mobile) and uploads it as the artifact `Rustify-Mobile-android-arm64`. See [Android (Rustify Mobile)](#android-rustify-mobile). |
+
+## Android (Rustify Mobile)
+
+This branch (`android-mobile`) adds a phone port of Rustify. It uses the same Rust app and Liquid Glass interface as the desktop build, with a touch layout for portrait screens:
+
+- A top bar with the library drawer, back, home, search and account buttons.
+- The library opens as a drawer from the left. The inspector and mix panels open as overlays.
+- Drag to scroll with your finger. A short flick keeps the list moving.
+- The system back gesture closes the top panel, goes back to the previous page, then sends the app to the background. Playback keeps running in the background while Android allows it.
+- On Android the data folder is the app's private storage. The `RUSTIFY_DATA_DIR` environment variable overrides it.
+
+### Install the APK
+
+1. Open the **Actions** tab on GitHub, select the latest green **Android** run and download the artifact **Rustify-Mobile-android-arm64** (a zip file with the APK inside).
+2. On the phone, allow installs from the browser or file manager, then open the `.apk` file and install it.
+3. Start **Rustify Mobile** from the app list and sign in with Spotify.
+
+The APK is signed with the test key `android/rustify-mobile.keystore` (password `rustify-mobile`), which is in this repository. Keep this key to install updates over the same app.
+
+### Build the APK yourself
+
+You need Rust with the `aarch64-linux-android` target, JDK 17 or newer, the Android SDK (platform `android-34`, build-tools `35.0.0`) and the Android NDK (r27 or newer):
+
+```sh
+export ANDROID_HOME=/path/to/android-sdk
+export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018
+rustup target add aarch64-linux-android
+bash scripts/build-android.sh
+```
+
+The APK is written to `dist/android/Rustify-Mobile-0.2.2-arm64.apk`. The build script uses `aapt2`, `javac`, `d8`, `zipalign` and `apksigner` directly; it does not use Gradle.
+
+### Limits of the Android port
+
+- It is tested by compilation and packaging only. It has not run on a phone yet.
+- There is no Android media notification or lock-screen control yet. Android may stop playback after the app stays in the background for some time. Use the in-app setting to keep the screen on if needed.
+- The Android status bar stays visible. The app is locked to portrait.
+- Desktop-only parts stay desktop-only: Discord Rich Presence, tray icon, self-update, Spotify Connect device list, global hotkeys, multi-window handoff.
 
 ## Building from source
 

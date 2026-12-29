@@ -54,6 +54,8 @@ pub struct Modifiers {
 pub enum Event {
     /// The pointer moved to this position.
     PointerMoved(Vec2),
+    /// The pointer is a finger on a touch screen (`true`) or a mouse (`false`).
+    Touch(bool),
     /// The pointer left the window.
     PointerLeft,
     /// The primary button or a touch went down.
@@ -139,6 +141,8 @@ pub struct Input {
     pub double_clicked: bool,
     /// Where the last press started.
     pub press_origin: Vec2,
+    /// The pointer events come from a touch screen, not a mouse.
+    pub touch: bool,
     /// Wheel movement this frame. Shift turns vertical movement sideways.
     pub scroll: Vec2,
     /// `true` when [`Self::scroll`] came from continuous pixel-accurate input
@@ -235,6 +239,7 @@ impl Input {
                     }
                     self.pointer = Some(p);
                 }
+                Event::Touch(t) => self.touch = t,
                 Event::PointerLeft => {
                     if !self.down {
                         self.pointer = None;

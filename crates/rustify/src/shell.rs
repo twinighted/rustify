@@ -68,59 +68,84 @@ fn inspector_width_for(saved: f32, usual: f32, max: f32) -> f32 {
 }
 
 impl Desk {
-    /// Closes the topmost thing, one per press.
-    fn escape(&mut self, ctx: &mut Context) {
-        if self.updater.visible() {
+    /// Closes the topmost thing, one per press. Returns whether something was closed.
+    fn escape(&mut self, ctx: &mut Context) -> bool {
+        let closed = if self.updater.visible() {
             let now = ctx.time;
             self.updater.dismiss(now);
-            ctx.set_focus(None)
+            ctx.set_focus(None);
+            true
         } else if self.v.cover_view.is_some() {
             self.close_cover(ctx.time);
-            ctx.set_focus(None)
+            ctx.set_focus(None);
+            true
         } else if self.v.credits.is_some() {
             if let Some(m) = self.v.credits.as_mut() {
                 if m.closing.is_none() {
                     m.closing = Some(ctx.time);
                 }
             }
-            ctx.set_focus(None)
+            ctx.set_focus(None);
+            true
         } else if self.v.artist_modal.is_some() {
             if self.v.artist_modal.as_ref().is_some_and(|m| m.closing_at.is_none()) {
                 let now = ctx.time;
                 self.close_artist_modal(now);
             }
-            ctx.set_focus(None)
+            ctx.set_focus(None);
+            true
         } else if self.dj.open {
             self.dj_escape(ctx);
+            true
         } else if ctx.close_popups() {
+            true
+        } else if self.v.mobile_library {
+            self.v.mobile_library = false;
+            ctx.request_repaint();
+            ctx.set_focus(None);
+            true
         } else if self.v.menu.is_none() && self.v.feed.is_some() {
-            self.close_feed(ctx.time)
+            self.close_feed(ctx.time);
+            true
         } else if self.v.search_history_open || self.v.suggest_open {
             (self.v.search_history_open, self.v.suggest_open) = (false, false);
-            ctx.set_focus(None)
+            ctx.set_focus(None);
+            true
         } else if self.stop_renaming(ctx) {
+            true
         } else if self.v.library_typing {
-            self.search_library(ctx, false)
+            self.search_library(ctx, false);
+            true
         } else if self.v.searching || !self.v.query.is_empty() && !self.v.expanded {
-            self.leave_search(ctx)
+            self.leave_search(ctx);
+            true
         } else if self.v.editing {
-            ctx.set_focus(None)
+            ctx.set_focus(None);
+            true
         } else if self.ab_available() && self.audio.ab_repeat != rustify_player::AbRepeat::Off {
             self.ab_action(rustify_player::AbRepeatAction::Clear);
+            true
         } else if self.v.fullscreen {
             self.v.fullscreen = false;
             if self.v.fullscreen_once {
                 (self.v.player_at_once, self.v.player_rests) = (true, 0);
                 self.v.expanded = false
             }
+            true
         } else if self.v.pane != Pane::None {
-            self.v.pane = Pane::None
+            self.v.pane = Pane::None;
+            true
         } else if self.v.expanded {
-            self.v.expanded = false
+            self.v.expanded = false;
+            true
         } else if self.v.library_search {
-            self.search_library(ctx, false)
-        }
-        self.v.editing = false
+            self.search_library(ctx, false);
+            true
+        } else {
+            false
+        };
+        self.v.editing = false;
+        closed
     }
     /// Clears the search, and leaves its results for the page it began on.
     fn leave_search(&mut self, ctx: &mut Context) {
@@ -162,6 +187,25 @@ impl Desk {
             return;
         }
         // The two buttons on the side of a mouse.
+        #[cfg(target_os = "android")]
+        if ctx.input.take_back() {
+            // Android back: close what is open, else leave the page, else leave the app.
+            // Content keeps playing when the app goes to the background.
+            ctx.close_popups();
+            if !self.escape(ctx) {
+                if self.v.past.is_empty() {
+                    if self.route == Route::home() {
+                        rust_glass::android_move_to_back()
+                    } else {
+                        self.visit(Route::home())
+                    }
+                } else {
+                    self.history_back()
+                }
+            }
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
         if !self.v.editing && ctx.input.take_back() {
             ctx.close_popups();
             self.history_back()
@@ -285,6 +329,9 @@ impl Desk {
         self.lab_keys(ctx);
         let show_news = self.begin(ctx);
         self.apply_look(ctx);
+        if self.v.mobile_library && self.v.mobile_library_route.as_ref().is_some_and(|r| r != &self.route) {
+            self.v.mobile_library = false;
+        }
         if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
@@ -303,7 +350,117 @@ impl Desk {
         #[cfg(feature = "lab")]
         self.tuner(ctx);
     }
+    /// Whether the window is a phone held upright: too narrow for the library and the page side by side.
+    pub fn phone(ctx: &Context) -> bool {
+        ctx.screen.width() < 700.
+    }
+    /// The portrait phone layout of Liquid Glass: the library in a drawer, panels over the page,
+    /// the player at the bottom.
+    fn phone_layout(&mut self, ctx: &mut Context) {
+        self.drop_pane(ctx);
+        let (t, s) = (self.look, ctx.screen);
+        let gap = t.gap;
+        self.v.library_typing = false;
+        let top = if self.v.fullscreen { gap } else { chrome::top_inset(42.) };
+        let side_open = self.v.pane != Pane::None;
+        if side_open {
+            self.v.last_pane = self.v.pane;
+        }
+        let editing = self.editing_mix();
+        let (mix_t, mix_full) = if editing { self.mix_panel_motion(ctx) } else { (0., 0.) };
+        let slide = |ctx: &mut Context, name: &str, on: bool| ctx.animate_bool(Id::new(name), on, SLIDE).clamp(0., 1.);
+        let pane = slide(ctx, "inspector", side_open);
+        let expand = player_slide(ctx, self.v.expanded);
+        let lang_ease = if self.v.lang_at > 0. && !self.extra.reduce {
+            let v = ((ctx.time - self.v.lang_at) / 0.34).clamp(0., 1.) as f32;
+            if v < 1. {
+                ctx.request_repaint();
+            }
+            Some(v * v * (3. - 2. * v))
+        } else {
+            None
+        };
+        let lang_alpha = lang_ease.unwrap_or(1.);
+        let lang_slide = lang_ease.map_or(0., |e| 8. * (1. - e));
+
+        let bar_h = 104.;
+        let bar = rect(gap, s.bottom() - gap - bar_h, s.width() - 2. * gap, bar_h);
+        let h = lerp(bar.top(), s.bottom(), expand) - gap - top;
+        let page = rect(gap, top, s.width() - 2. * gap, h);
+        self.v.floating = Default::default();
+        self.v.floating[0] = bar;
+        if editing {
+            self.v.floating[4] = page;
+        }
+        let bare = (1. - expand * 2.).max(0.);
+        // The page fills the screen; everything else floats over it.
+        self.content(ctx, page.translate(vec2(0., TOOLBAR)), 1., (16., bar_h + gap + 20.), (16., bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
+        if bare > 0.001 {
+            self.phone_toolbar(ctx, rect(page.left(), top, page.width(), TOOLBAR), bare, lang_alpha);
+        }
+        if editing && mix_t > 0.001 && expand < 0.999 {
+            let mix = self.mix_place_phone(Rect { min: vec2(page.left(), top), max: vec2(page.right(), bar.top() - gap) }, mix_t, mix_full);
+            let dense = Material { dark_range: (0.05, 0.16), ..ctx.theme.thick };
+            Panel::new("mix-panel", mix.now).padding(0.).corner(t.radius).material(dense).presence(1. - expand).show(ctx, |ui| {
+                ui.clip = ui.clip.intersect(mix.now);
+                self.mix_panel(ui)
+            });
+        }
+        self.v.page_targets = self.v.right_targets.len();
+        self.dj.anchor = dj::NOWHERE;
+        if expand < 0.999 {
+            let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
+            Panel::new("player", bar).padding(0.).corner(t.radius).material(dense).presence(1. - expand).show(ctx, |ui| {
+                let opacity = ui.opacity;
+                ui.opacity = opacity * lang_alpha;
+                self.player_bar(ui, bar, true);
+                ui.opacity = opacity;
+            });
+        }
+        if expand > 0.001 {
+            let outer = Rect { min: vec2(page.left(), top), max: vec2(page.right(), s.bottom() - gap) };
+            self.stage(ctx, outer, outer.shrink2(vec2(gap, 0.)), expand);
+        }
+        if pane > 0.001 {
+            let inspector = rect(page.right() - (page.width() + gap) * pane, top, page.width(), page.height());
+            Panel::new("inspector", inspector).padding(16.).corner(t.radius).show(ctx, |ui| {
+                let opacity = ui.opacity;
+                ui.opacity = opacity * lang_alpha;
+                self.inspector(ui);
+                ui.opacity = opacity;
+            });
+        }
+        // The library slides in from the left over the page.
+        let drawer = slide(ctx, "mobile-library", self.v.mobile_library);
+        if drawer > 0.001 {
+            let drawer_w = (s.width() * 0.84).min(332.);
+            let panel = rect(gap - (drawer_w + gap) * (1. - drawer), top, drawer_w, (bar.top() - gap - top).max(120.));
+            let layer = ctx.layer(Id::new("mobile-library-scrim"), Order::Bar);
+            let scrim = Rect { min: vec2(panel.right(), top), max: vec2(s.right(), bar.top()) };
+            let r = ctx.interact(Id::new("mobile-library-scrim-hit"), scrim, Rect::EVERYTHING, layer, Sense::Click);
+            ctx.painter(layer, scrim).fill(scrim, 0., Color::black(0.45 * drawer));
+            if r.clicked() {
+                self.v.mobile_library = false;
+            }
+            Panel::new("library", panel).padding(0.).corner(t.radius).show(ctx, |ui| {
+                ui.clip = ui.clip.intersect(panel);
+                let opacity = ui.opacity;
+                ui.opacity = opacity * lang_alpha;
+                self.shelf(ui);
+                ui.opacity = opacity;
+            });
+        }
+        self.recent_searches(ctx);
+        self.library_menu(ctx);
+        self.more_menu(ctx, bar.width());
+        self.key_menu(ctx);
+        self.tempo_menu(ctx);
+        self.leave_mix(ctx)
+    }
     fn layout(&mut self, ctx: &mut Context) {
+        if Self::phone(ctx) {
+            return self.phone_layout(ctx);
+        }
         self.drop_pane(ctx);
         let (t, s) = (self.look, ctx.screen);
         let gap = t.gap;

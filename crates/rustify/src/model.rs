@@ -1060,6 +1060,10 @@ pub struct View {
     pub library_played: HashMap<String, String>,
     /// The library shows covers only.
     pub rail: bool,
+    /// Phones: the library slides over the page from the left.
+    pub mobile_library: bool,
+    /// The route the library drawer was opened on, so that choosing a page closes it.
+    pub mobile_library_route: Option<Route>,
     /// The window is narrow enough to fold the library by itself, and the listener opened it.
     pub library_narrow: bool,
     pub library_open: bool,

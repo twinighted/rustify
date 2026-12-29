@@ -16,18 +16,25 @@ categories = ["gui", "graphics"]
 marks = []
 
 [dependencies]
-wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
-winit = "0.30.13"
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "gles", "wgsl"] }
 accesskit = "0.25.2"
-accesskit_winit = "0.34.2"
 cosmic-text = "0.19"
 zeno = "0.3.3"
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1"
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 unicode-script = "0.5"
 unicode-segmentation = "1"
 log = "0.4"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+winit = "0.30.13"
+accesskit_winit = "0.34.2"
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30.13", features = ["android-native-activity"] }
+accesskit_winit = { version = "0.34.2", default-features = false, features = ["rwh_06"] }
+jni = "0.22.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-clipboard = "0.7.2"

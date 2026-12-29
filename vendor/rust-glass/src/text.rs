@@ -459,6 +459,40 @@ pub struct TextEngine {
     grown: bool,
 }
 
+/// Android keeps its fonts in `/system/fonts`, which `fontdb` does not scan.
+/// The app's own fonts cover Latin and Cyrillic. These system fonts add the
+/// other common scripts and emoji.
+#[cfg(target_os = "android")]
+fn load_android_fallbacks(db: &mut fontdb::Database) {
+    for path in [
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/NotoSans-Regular.ttf",
+        "/system/fonts/NotoSansSymbols-Regular.ttf",
+        "/system/fonts/NotoSansSymbols2-Regular.ttf",
+        "/system/fonts/NotoSansMath-Regular.ttf",
+        "/system/fonts/NotoColorEmoji.ttf",
+        "/system/fonts/NotoSansArabic-Regular.ttf",
+        "/system/fonts/NotoSansHebrew-Regular.ttf",
+        "/system/fonts/NotoSansDevanagari-Regular.ttf",
+        "/system/fonts/NotoSansBengali-Regular.ttf",
+        "/system/fonts/NotoSansThai-Regular.ttf",
+        "/system/fonts/NotoSansTamil-Regular.ttf",
+        "/system/fonts/NotoSansTelugu-Regular.ttf",
+        "/system/fonts/NotoSansKannada-Regular.ttf",
+        "/system/fonts/NotoSansMalayalam-Regular.ttf",
+        "/system/fonts/NotoSansGujarati-Regular.ttf",
+        "/system/fonts/NotoSansGurmukhi-Regular.ttf",
+        "/system/fonts/NotoSansSinhala-Regular.ttf",
+        "/system/fonts/NotoSansKhmer-Regular.ttf",
+        "/system/fonts/NotoSansLao-Regular.ttf",
+        "/system/fonts/NotoSansMyanmar-Regular.ttf",
+    ] {
+        if let Ok(bytes) = std::fs::read(path) {
+            db.load_font_data(bytes);
+        }
+    }
+}
+
 impl Default for TextEngine {
     fn default() -> Self {
         Self::new()
@@ -470,6 +504,8 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        #[cfg(target_os = "android")]
+        load_android_fallbacks(&mut db);
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =
@@ -539,7 +575,14 @@ impl TextEngine {
             return;
         }
         let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
-        let (_, db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
+        let (_, mut db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
+        #[cfg(target_os = "android")]
+        if locale.starts_with("zh") || locale.starts_with("ja") || locale.starts_with("ko") {
+            // The CJK fonts are large, so they load only when the interface needs them.
+            if let Ok(bytes) = std::fs::read("/system/fonts/NotoSansCJK-Regular.ttc") {
+                db.load_font_data(bytes);
+            }
+        }
         self.fonts = FontSystem::new_with_locale_and_db(locale.into(), db);
         self.buffer = Buffer::new(&mut self.fonts, Metrics::new(16.0, 20.0));
         self.others.clear();

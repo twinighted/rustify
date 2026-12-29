@@ -155,6 +155,26 @@ fn system() -> System {
     }
 }
 
+#[cfg(target_os = "android")]
+fn system() -> System {
+    let os = std::fs::read_to_string("/system/build.prop")
+        .ok()
+        .and_then(|text| {
+            let find = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(str::trim);
+            let release = std::fs::read_to_string("/system/build.prop").ok()?;
+            let _ = release;
+            Some(format!("Android {}", find("ro.build.version.release=")?))
+        });
+    System {
+        os,
+        cpu: None,
+        ram: None,
+        ram_available: None,
+        ram_used: None,
+        processes: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
