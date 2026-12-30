@@ -1,3 +1,25 @@
+# Rustify 0.2.3
+
+Android release for Rustify Mobile: the start crash is fixed, the launcher icon and the start animation are new, and the app is tuned for the phone.
+
+## What’s new
+
+- **Start crash fixed:** the native library is now loaded through the app class loader, so the insets, back, link and media callbacks resolve on every start; a missing callback can no longer stop the UI.
+- **New launcher icon:** the adaptive icon fills the whole tile with the #1ED760 green circle and the black waves, like the real Spotify app icon.
+- **New start animation:** on a fresh start, green notes and pink leaves orbit and merge into the Spotify mark, then rings and particles burst over a swirling light scene; returning from the background skips it.
+
+## Android
+
+- Targets Android 16 (API 36): standard edge-to-edge insets, the predictive back dispatcher and 16 KB page alignment for the HyperOS 4 update.
+- Built for arm64-v8a with Cortex-A78 code generation for the Snapdragon 6s Gen 4.
+- While a song plays, the media notification is refreshed every 15 seconds instead of every second; a real seek still shows at once. Hidden, the renderer waits for events instead of ticking; paused, it draws no frame while nothing animates.
+
+## Downloads
+
+| Platform | Files |
+| --- | --- |
+| Android arm64-v8a (Android 8+) | `Rustify-Mobile-0.2.3-arm64.apk` |
+
 # Rustify 0.2.2
 
 The biggest update since 0.2.1: a third interface, Listening Activity, themes as whole looks, and many playback, desktop and speed improvements.

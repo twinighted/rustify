@@ -164,7 +164,7 @@ object RustifyMedia {
                 active = ensureFocus(ctx)
                 if (!active) {
                     resumeOnFocusGain = false
-                    RustifyNative.onMediaAction(1)
+                    RustifyNative.action(1)
                 } else {
                     resumeOnFocusGain = false
                 }
@@ -225,7 +225,7 @@ object RustifyMedia {
         }
         if (active && !protected) {
             isPlaying = false
-            RustifyNative.onMediaAction(1)
+            RustifyNative.action(1)
         }
     }
 
@@ -271,7 +271,7 @@ object RustifyMedia {
                 resumeOnFocusGain = false
                 pausePendingFromFocus = false
                 context?.let { abandonFocus(it) }
-                if (isPlaying) RustifyNative.onMediaAction(1)
+                if (isPlaying) RustifyNative.action(1)
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
@@ -280,7 +280,7 @@ object RustifyMedia {
                 if (isPlaying) {
                     resumeOnFocusGain = true
                     pausePendingFromFocus = true
-                    RustifyNative.onMediaAction(1)
+                    RustifyNative.action(1)
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
@@ -288,7 +288,7 @@ object RustifyMedia {
                 pausePendingFromFocus = false
                 if (resumeOnFocusGain) {
                     resumeOnFocusGain = false
-                    RustifyNative.onMediaAction(0)
+                    RustifyNative.action(0)
                 }
             }
         }
@@ -307,12 +307,12 @@ object RustifyMedia {
                 MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
         )
         s.setCallback(object : MediaSession.Callback() {
-            override fun onPlay() = RustifyNative.onMediaAction(0)
-            override fun onPause() = RustifyNative.onMediaAction(1)
-            override fun onSkipToNext() = RustifyNative.onMediaAction(3)
-            override fun onSkipToPrevious() = RustifyNative.onMediaAction(4)
-            override fun onStop() = RustifyNative.onMediaAction(5)
-            override fun onSeekTo(pos: Long) = RustifyNative.onMediaSeek(pos)
+            override fun onPlay() = RustifyNative.action(0)
+            override fun onPause() = RustifyNative.action(1)
+            override fun onSkipToNext() = RustifyNative.action(3)
+            override fun onSkipToPrevious() = RustifyNative.action(4)
+            override fun onStop() = RustifyNative.action(5)
+            override fun onSeekTo(pos: Long) = RustifyNative.seek(pos)
         }, main)
         s.isActive = true
         return s

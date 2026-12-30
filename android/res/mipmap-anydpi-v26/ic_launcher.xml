@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Full-bleed Spotify green: the launcher mask makes the tile shape, the green reaches
+     every edge and the black waves keep the official mark ratio (71% of the visible tile). -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/rustify_black" />
-    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <background android:drawable="@color/rustify_green" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
 </adaptive-icon>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon foreground layer (108 x 108 dp). The background layer (@color/rustify_green)
+     fills the tile green edge to edge in every launcher mask. This layer places the official
+     Spotify mark (ic_spotify_mark) so its disc equals the 72 dp visible tile (18..90 dp) and
+     the black waves span 71% of it, the same ratio as Spotify's own app icon. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:left="18dp"
+        android:top="16.84dp"
+        android:right="15.68dp"
+        android:bottom="16.84dp"
+        android:drawable="@drawable/ic_spotify_mark" />
+</layer-list>

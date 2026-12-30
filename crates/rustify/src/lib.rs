@@ -1356,9 +1356,7 @@ pub fn start() {
     }
 }
 
-/// Entry point of the Android NativeActivity. The system calls this on the activity thread
-/// after the shared library is loaded.
-/// Called from the Java activity when the system back gesture or button is pressed.
+/// Called from the Kotlin activity when the system back gesture or button is pressed.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyActivity_onNativeBack(
@@ -1382,6 +1380,23 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyActivity_o
     rust_glass::android_set_insets(left, top, right, bottom, ime);
 }
 
+/// Makes every Rust panic visible under the logcat tag `Rustify` and in `last-crash.txt`.
+#[cfg(target_os = "android")]
+fn install_panic_logger() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = format!("RUST PANIC: {info}");
+        log::error!("{text}");
+        if let Ok(dir) = std::env::var("RUSTIFY_DATA_DIR") {
+            let path = std::path::Path::new(&dir).join("last-crash.txt");
+            let _ = std::fs::write(&path, format!("{text}\n"));
+        }
+        previous(info);
+    }));
+}
+
+/// Entry point of the Android NativeActivity. The system calls this on its own thread right
+/// after the shared library is loaded.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "Rust" fn android_main(app: rust_glass::winit::platform::android::activity::AndroidApp) {
@@ -1401,6 +1416,7 @@ pub extern "Rust" fn android_main(app: rust_glass::winit::platform::android::act
         std::env::set_var("TMPDIR", tmp);
     }
     log::info!("startup: data directory ready in {} ms", t.elapsed().as_millis());
+    install_panic_logger();
     native::tune_allocator();
     let lang_at = Instant::now();
     let _ = i18n::init_for_launch();

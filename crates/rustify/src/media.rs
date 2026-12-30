@@ -1317,7 +1317,11 @@ mod android {
     /// A Spotify link handed over by the Kotlin activity, until Rustify opens it.
     static PENDING_URI: Mutex<Option<String>> = Mutex::new(None);
 
-    const SEND_EVERY: Duration = Duration::from_millis(1000);
+    // Android's MediaSession extrapolates the position from PlaybackState's speed and timestamp,
+    // so a full notification rebuild every second would only wake the system UI and the app for
+    // nothing. Real drift (a seek) is still caught at once by SEEK_DRIFT_MS; this is only the
+    // slow safety net that keeps the notification in step over long playback.
+    const SEND_EVERY: Duration = Duration::from_secs(15);
     const SEEK_DRIFT_MS: u64 = 1500;
 
     #[derive(Default)]

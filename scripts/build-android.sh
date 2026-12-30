@@ -39,8 +39,11 @@ export CXX_aarch64_linux_android="$TOOLCHAIN/bin/${TARGET}${API}-clang++"
 export AR_aarch64_linux_android="$TOOLCHAIN/bin/llvm-ar"
 export RANLIB_aarch64_linux_android="$TOOLCHAIN/bin/llvm-ranlib"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/bin/${TARGET}${API}-clang"
-# 16 KiB page alignment for newer phones. Harmless on 4 KiB pages.
-export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
+# Tuned for the Poco X8 (Snapdragon 6s Gen 4): Cortex-A78 big cores at 2.4 GHz and
+# Cortex-A55 little cores, both ARMv8.2 with NEON, LSE atomics, dot product, FP16 and RCPC.
+# Cortex-A78 adds SSBS and SPE, which the A55 cores lack, so both are turned off: the
+# code runs on either cluster. 16 KiB page alignment for newer phones; harmless on 4 KiB.
+export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=cortex-a78 -C target-feature=-ssbs,-spe -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--icf=safe"
 
 BT="$(find "$SDK/build-tools" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -1)"
 ANDROID_JAR="$(find "$SDK/platforms" -maxdepth 2 -name android.jar 2>/dev/null | sort -V | tail -1)"
@@ -99,7 +102,7 @@ mkdir -p "$OUT/dex" "$DIST"
     --java "$OUT/gen" \
     --auto-add-overlay \
     --min-sdk-version 26 \
-    --target-sdk-version 34 \
+    --target-sdk-version 36 \
     --version-code "$VCODE" \
     --version-name "$VERSION"
 

@@ -18,18 +18,19 @@ class RustifyPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        RustifyActivity.installCrashLogger(applicationContext)
         instance = this
         RustifyMedia.ensureChannel(applicationContext)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            RustifyMedia.ACTION_PLAY -> RustifyNative.onMediaAction(0)
-            RustifyMedia.ACTION_PAUSE -> RustifyNative.onMediaAction(1)
-            RustifyMedia.ACTION_TOGGLE -> RustifyNative.onMediaAction(2)
-            RustifyMedia.ACTION_NEXT -> RustifyNative.onMediaAction(3)
-            RustifyMedia.ACTION_PREVIOUS -> RustifyNative.onMediaAction(4)
-            RustifyMedia.ACTION_STOP -> RustifyNative.onMediaAction(5)
+            RustifyMedia.ACTION_PLAY -> RustifyNative.action(0)
+            RustifyMedia.ACTION_PAUSE -> RustifyNative.action(1)
+            RustifyMedia.ACTION_TOGGLE -> RustifyNative.action(2)
+            RustifyMedia.ACTION_NEXT -> RustifyNative.action(3)
+            RustifyMedia.ACTION_PREVIOUS -> RustifyNative.action(4)
+            RustifyMedia.ACTION_STOP -> RustifyNative.action(5)
         }
         val notification = RustifyMedia.currentNotification
         if (notification == null) {
@@ -37,7 +38,7 @@ class RustifyPlaybackService : Service() {
             return START_NOT_STICKY
         }
         if (!promote(notification, RustifyMedia.isPlaying) && RustifyMedia.isPlaying) {
-            RustifyNative.onMediaAction(1)
+            RustifyNative.action(1)
         }
         return START_NOT_STICKY
     }
