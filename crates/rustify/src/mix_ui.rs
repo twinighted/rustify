@@ -109,17 +109,6 @@ impl Desk {
         Place { docked, now: Rect { min: corner(docked.min, whole.min), max: corner(docked.max, whole.max) }, most }
     }
 
-    /// The editor on a phone: one panel over the whole page.
-    pub(crate) fn mix_place_phone(&self, area: Rect, t: f32, full: f32) -> Place {
-        let whole = area;
-        let now = Rect {
-            min: vec2(lerp(whole.min.x, whole.min.x, full), lerp(whole.min.y, whole.min.y, full)),
-            max: whole.max,
-        };
-        let _ = t;
-        Place { docked: area, now, most: area.width() }
-    }
-
     /// The gap left of the docked editor changes its width.
     pub(crate) fn mix_edge(&mut self, ctx: &mut Context, place: &Place) {
         let (a, gap, s) = (place.now, self.look.gap, ctx.screen);

@@ -76,7 +76,8 @@ if [ ! -f "$KOTLIN_STDLIB" ]; then
 fi
 
 VERSION="$(grep '^version = "' Cargo.toml | head -1 | cut -d'"' -f2)"
-VCODE="$(echo "$VERSION" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')"
+# Same scale as the first manifests: 0.2.3 was 20300, so 0.2.4 is 20400.
+VCODE="$(echo "$VERSION" | awk -F. '{printf "%d", $1 * 1000000 + $2 * 10000 + $3 * 100}')"
 NAME="Rustify-Mobile-${VERSION}-arm64"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 OUT="$ROOT/build/android"
@@ -94,10 +95,14 @@ echo "==> Packaging $NAME.apk"
 rm -rf "$OUT"
 mkdir -p "$OUT/dex" "$DIST"
 "$AAPT2" compile --dir android/res -o "$OUT/res.zip"
+# The version flags of aapt2 only fill in a manifest that has none: write this build's into a copy.
+sed -e "s/android:versionCode=\"[^\"]*\"/android:versionCode=\"$VCODE\"/" \
+    -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"$VERSION\"/" \
+    android/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
 "$AAPT2" link \
     -o "$OUT/base.apk" \
     -I "$ANDROID_JAR" \
-    --manifest android/AndroidManifest.xml \
+    --manifest "$OUT/AndroidManifest.xml" \
     -R "$OUT/res.zip" \
     --java "$OUT/gen" \
     --auto-add-overlay \

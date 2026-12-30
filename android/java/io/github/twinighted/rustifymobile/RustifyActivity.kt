@@ -26,6 +26,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.json.JSONObject
 
 /**
  * Hosts the Rustify native window.
@@ -58,6 +59,7 @@ class RustifyActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installCrashLogger(applicationContext)
         nativeReady = false
+        writeDeviceName()
         configureCutout()
         val fresh = savedInstanceState == null
         // The platform splash screen only exists on a fresh start, and its exit callback must
@@ -148,9 +150,10 @@ class RustifyActivity : NativeActivity() {
         }
         dialog.setCancelable(false)
         dialog.setCanceledOnTouchOutside(false)
-        val view = SplashView(this) { onSplashAnimationEnd() }
+        val (shader, highFps) = splashPrefs()
+        val view = SplashView(this, shader, highFps) { onSplashAnimationEnd() }
         dialog.setContentView(view)
-        prepareSplashWindow(dialog.window)
+        prepareSplashWindow(dialog.window, highFps)
         dialog.show()
         splashDialog = dialog
         splashView = view
@@ -159,9 +162,53 @@ class RustifyActivity : NativeActivity() {
         if (systemSplashGone || Build.VERSION.SDK_INT < 31) view.start()
     }
 
+    /** The saved GPU shader splash and high performance choices; defaults are shader on, high performance on. */
+    private fun splashPrefs(): Pair<Boolean, Boolean> {
+        var shader = true
+        var highFps = true
+        try {
+            val file = File(File(filesDir, "rustify"), "splash.json")
+            if (file.isFile) {
+                val json = JSONObject(file.readText())
+                shader = json.optBoolean("shader", true)
+                highFps = json.optBoolean("high_fps", true)
+            }
+        } catch (_: Throwable) {
+            // Keep the defaults.
+        }
+        return shader to highFps
+    }
+
+    /** Stores the phone's name for the player screen; Rust reads it once at the first song. */
+    private fun writeDeviceName() {
+        try {
+            val dir = File(filesDir, "rustify")
+            dir.mkdirs()
+            val chosen = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)?.trim().orEmpty()
+            val name = chosen.ifEmpty { Build.MODEL?.trim().orEmpty() }.ifEmpty { "This phone" }
+            File(dir, "device.txt").writeText(name)
+        } catch (_: Throwable) {
+            // The player falls back to "This phone".
+        }
+    }
+
+    /** Asks the panel for its fastest mode while the splash runs, in high performance mode. */
+    @Suppress("DEPRECATION")
+    private fun applyHighFrameRate(window: Window) {
+        try {
+            val display = windowManager.defaultDisplay ?: return
+            val best = display.supportedModes.maxByOrNull { it.refreshRate } ?: return
+            if (best.refreshRate > 60.5f) {
+                window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+            }
+        } catch (_: Throwable) {
+            // Keep the default mode of the display.
+        }
+    }
+
     /** Makes the splash window full-screen black, edge to edge, with light system bar icons. */
     @Suppress("DEPRECATION")
-    private fun prepareSplashWindow(window: Window?) {
+    private fun prepareSplashWindow(window: Window?, highFps: Boolean) {
         window ?: return
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
         window.addFlags(
@@ -169,6 +216,7 @@ class RustifyActivity : NativeActivity() {
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
         )
         window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        if (highFps) applyHighFrameRate(window)
         if (Build.VERSION.SDK_INT >= 30) {
             edgeToEdge(window, cutoutAlways = true)
             return

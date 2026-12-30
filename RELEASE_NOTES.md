@@ -1,3 +1,26 @@
+# Rustify 0.2.4
+
+Android release for Rustify Mobile: the new phone look, the liquid glass tab bar, the sleep timer and the new splash.
+
+## What’s new
+
+- **New phone look:** every screen takes the colours of the playing song from its album art, and stays pure AMOLED black until a song plays. The player is full bleed: the cover runs edge to edge, the title and artist sit over the lower art in Fredoka One, and a slim white progress bar sits above clean controls.
+- **Liquid glass tab bar:** Home, Search, Library, Album, Queue and Settings share one clear glass strip with a sliding glass bubble, a soft white glow and an outline ring that breathes in the song colour while music plays. Every song row and shortcut card has a glass play button with a white rim and glow.
+- **New screens and splash:** Home shows a 2x2 shortcut grid and the pinned playlist with three songs, Search shows the last played songs, and Settings groups the look, glass bar, performance and audio switches. The start animation can run at up to 120 Hz and compiles its shader before the first frame.
+
+## Android
+
+- **Glass bar:** hold and drag on the tab strip to move the bubble; a glass glow and light bend follow the finger. At rest the bar runs no timer and does not repaint.
+- **Sleep timer:** 15, 30, 45 or 60 minutes from Queue or Settings. It never arms while playback is paused.
+- **Audio:** post gain and limiter on the phone Settings screen, the limiter also sets loudness levelling; the crossfade switch is stored with the other settings.
+- **Splash:** the GPU shader splash switch skips the shader and uses the vector backdrop. High performance mode lets the splash run at the fastest mode of the display.
+
+## Downloads
+
+| Platform | Files |
+| --- | --- |
+| Android arm64-v8a (Android 8+) | `Rustify-Mobile-0.2.4-arm64.apk` |
+
 # Rustify 0.2.3
 
 Android release for Rustify Mobile: the start crash is fixed, the launcher icon and the start animation are new, and the app is tuned for the phone.

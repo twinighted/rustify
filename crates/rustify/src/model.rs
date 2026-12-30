@@ -918,7 +918,11 @@ pub struct Extras {
     /// Folder track downloads are saved to. `None` means the system Downloads folder.
     #[serde(default)]
     pub download_dir: Option<String>,
+    /// Look, glass bar, performance and audio settings of the phone UI.
+    #[serde(default)]
+    pub mobile: crate::mobile::Prefs,
 }
+
 fn normal_size() -> usize {
     1
 }
@@ -1063,10 +1067,6 @@ pub struct View {
     pub library_played: HashMap<String, String>,
     /// The library shows covers only.
     pub rail: bool,
-    /// Phones: the library slides over the page from the left.
-    pub mobile_library: bool,
-    /// The route the library drawer was opened on, so that choosing a page closes it.
-    pub mobile_library_route: Option<Route>,
     /// The window is narrow enough to fold the library by itself, and the listener opened it.
     pub library_narrow: bool,
     pub library_open: bool,
@@ -1316,6 +1316,8 @@ pub struct View {
     pub selection_uri: String,
     pub selected_tracks: HashSet<String>,
     pub selection_anchor: Option<usize>,
+    /// Screens and scroll of the phone UI.
+    pub mobile: crate::mobile::State,
 }
 /// An endless list on the search page.
 #[derive(Clone, Copy, Debug, PartialEq)]

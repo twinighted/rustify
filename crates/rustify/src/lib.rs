@@ -41,6 +41,7 @@ mod media;
 mod mini;
 mod mixer;
 mod mix_ui;
+mod mobile;
 mod model;
 mod stage;
 mod sung;
@@ -715,7 +716,16 @@ impl Rustify {
 impl Rustify {
     /// The chosen version of the interface. `None` before the first choice.
     fn skin(&self) -> Option<Skin> {
-        self.desk.as_ref().map_or(self.stored_skin, |d| d.extra.skin)
+        let skin = self.desk.as_ref().map_or(self.stored_skin, |d| d.extra.skin);
+        // The phone has one look, the agreed one, and needs no chooser.
+        #[cfg(target_os = "android")]
+        {
+            Some(skin.unwrap_or(Skin::Glass))
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            skin
+        }
     }
     fn apply_skin(&self, ctx: &mut Context) {
         let skin = self.skin().unwrap_or_default();
@@ -1278,7 +1288,7 @@ fn run_app(#[cfg(target_os = "android")] android: rust_glass::winit::platform::a
         display: None,
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
-        stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),
+        stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)).or(cfg!(target_os = "android").then_some(Skin::Glass)),
         mini: mini::MiniWindow::default(),
     };
     let options = Options {

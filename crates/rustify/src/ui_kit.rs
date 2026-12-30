@@ -113,6 +113,7 @@ pub fn load_fonts(ctx: &mut Context) {
         include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").as_slice(),
         include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").as_slice(),
         include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/FredokaOne-Regular.ttf").as_slice(),
     ] {
         ctx.text.add_font(font.to_vec())
     }
@@ -2140,6 +2141,14 @@ impl Art {
     }
     pub fn color(&self, art: &ImageSet) -> Option<u32> {
         urls(art).find_map(|u| self.images.get(&*u).map(|i| i.avg))
+    }
+    /// The blurred copy of a cover in the cache, for the song colour background. Marks it as seen.
+    pub fn wash(&mut self, ctx: &Context, art: &ImageSet) -> Option<ImageId> {
+        let (url, id) = urls(art).find_map(|u| self.images.get(&*u).map(|e| (u.into_owned(), e.blur)))?;
+        if let Some(e) = self.images.get_mut(&url) {
+            e.seen = ctx.frame;
+        }
+        Some(id)
     }
 }
 impl Desk {

@@ -27,7 +27,12 @@ import kotlin.math.sin
  * The frames come from [Choreographer] and stop when the animation ends or the view goes
  * away, so the splash uses no CPU after it is done.
  */
-class SplashView(context: Context, private val onDone: () -> Unit) : View(context) {
+class SplashView(
+    context: Context,
+    private val shaderOn: Boolean,
+    highFps: Boolean,
+    private val onDone: () -> Unit,
+) : View(context) {
     private val green = Color.rgb(0x1E, 0xD7, 0x60)
     private val pink = Color.rgb(0xFF, 0x7A, 0xB8)
     private val mint = Color.rgb(0x73, 0xFF, 0xB7)
@@ -59,6 +64,9 @@ class SplashView(context: Context, private val onDone: () -> Unit) : View(contex
     private var sweep: SweepGradient? = null
     private var swirl: Any? = null
     private var swirlTried = false
+
+    /** One frame every 16 ms, or every 8 ms when high performance mode asks for 120 Hz. */
+    private val frameStepNanos: Long = if (highFps) FRAME_STEP_120_NANOS else FRAME_STEP_60_NANOS
 
     private val choreographer = Choreographer.getInstance()
     private var started = false
@@ -121,6 +129,13 @@ class SplashView(context: Context, private val onDone: () -> Unit) : View(contex
             particleStart[i] = 0.05f + (i % 6) * 0.04f
         }
         setBackgroundColor(Color.BLACK)
+        // Shader pre-warm: the swirl shader is compiled here, while the system splash is still
+        // on screen, so its first animated frame does not wait for the compiler. Without the GPU
+        // shader splash the shader is never built and the vector backdrop is used.
+        if (shaderOn && Build.VERSION.SDK_INT >= 33) {
+            swirl = Agsl.create()
+            swirlTried = true
+        }
     }
 
     /** Swallows touches while the splash covers the app. */
@@ -182,14 +197,14 @@ class SplashView(context: Context, private val onDone: () -> Unit) : View(contex
         if (!running) return
         if (startNanos == 0L) {
             startNanos = frameTimeNanos
-            lastDrawNanos = frameTimeNanos - FRAME_STEP_NANOS
+            lastDrawNanos = frameTimeNanos - frameStepNanos
         }
         val elapsed = (frameTimeNanos - startNanos) / 1_000_000_000f
         val ended = elapsed >= LENGTH
         time = if (ended) LENGTH else elapsed
-        // Draw at most about 60 frames a second: the 120 Hz panel does not need twice the
-        // work for a short animation, and the timeline stays time based.
-        if (ended || frameTimeNanos - lastDrawNanos >= FRAME_STEP_NANOS) {
+        // At most 60 frames a second, or 120 in high performance mode. The timeline stays
+        // time based, so the animation ends at the same moment on every panel.
+        if (ended || frameTimeNanos - lastDrawNanos >= frameStepNanos) {
             lastDrawNanos = frameTimeNanos
             invalidate()
         }
@@ -221,7 +236,7 @@ class SplashView(context: Context, private val onDone: () -> Unit) : View(contex
     private fun drawBackdrop(canvas: Canvas, t: Float, w: Float, h: Float, cx: Float, cy: Float, u: Float) {
         val alpha = keyed(t, BACKDROP_TIMES, BACKDROP_ALPHA)
         if (alpha <= 0f) return
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (shaderOn && Build.VERSION.SDK_INT >= 33) {
             if (!swirlTried) {
                 swirlTried = true
                 swirl = Agsl.create()
@@ -527,7 +542,8 @@ half4 main(float2 coord) {
         const val PARTICLE_LIFE = 1.6f
         const val END_FADE = 0.3f
         const val WAVE_DELAY = 0.26f
-        const val FRAME_STEP_NANOS = 16_000_000L
+        const val FRAME_STEP_60_NANOS = 16_000_000L
+        const val FRAME_STEP_120_NANOS = 8_000_000L
         const val PARTICLE_COUNT = 140
         const val RING_COUNT = 9
         const val NOTE_COUNT = 5

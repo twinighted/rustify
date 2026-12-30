@@ -452,7 +452,7 @@ impl Desk {
         let player = Player::spawn_with(s.clone(), cache);
         player.on_playback_change(tray::wake);
         let audio = player.snapshot();
-        player.set_volume(prefs.volume);
+        player.set_volume((prefs.volume * extra.mobile.post_gain).clamp(0., 1.));
         player.normalize(extra.normalized());
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
@@ -685,7 +685,8 @@ impl Desk {
         let a = self.player.snapshot();
         let p = &mut self.prefs;
         if self.v.snapshot_ready {
-            p.volume = a.volume;
+            // The player holds the volume after the post gain; the saved one stays before it.
+            p.volume = crate::mobile::pre_gain(a.volume, self.extra.mobile.post_gain);
             p.autoplay = a.autoplay;
             if a.context_uri != rustify_core::dj::URI {
                 p.shuffle = a.shuffle;
@@ -1190,6 +1191,13 @@ impl Desk {
     pub fn set_sleep_minutes(&mut self, ctx: &mut Context, minutes: u64) {
         let until = Instant::now() + Duration::from_secs(minutes * 60);
         self.v.sleep = Some(SleepTimer::Minutes { until, minutes });
+        // A parked window gets no frames: wake it when the timer runs out so it can pause.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(minutes * 60)).await;
+                crate::tray::wake();
+            });
+        }
         ctx.toast(
             Some(Icon::Sleep),
             &tf(
@@ -1317,7 +1325,7 @@ impl Desk {
                 self.connect.set_volume(&id, volume);
             }
         } else {
-            self.player.set_volume(volume);
+            self.player.set_volume((volume * self.extra.mobile.post_gain).clamp(0., 1.));
         }
     }
     /// Off, shuffle, Smart Shuffle and off again. Another device only has the first two, and so has this
@@ -1588,7 +1596,7 @@ impl Desk {
         match timer {
             SleepTimer::Minutes { until, minutes } => {
                 if Instant::now() >= until {
-                    if self.audio.is_playing() {
+                    if self.audio.is_on() {
                         self.pause_active();
                     }
                     ended = true;
@@ -1749,6 +1757,15 @@ impl Desk {
     pub fn transport_woken(&mut self) {
         self.player.acknowledge_playback_change();
         self.local = self.player.snapshot();
+        // A sleep timer that runs out without frames, such as on a locked phone, still stops the music.
+        if let Some(SleepTimer::Minutes { until, .. }) = self.v.sleep {
+            if Instant::now() >= until {
+                self.v.sleep = None;
+                if self.local.is_on() {
+                    self.pause_active();
+                }
+            }
+        }
         self.mix_tick();
         if self.v.starts.as_ref().is_some_and(|s| s.is_over(&self.local, s.at.elapsed())) {
             self.v.starts = None;

@@ -75,67 +75,6 @@ impl Desk {
             self.friends_button(ui, friends.shrink(4.))
         })
     }
-    /// The line above the page on a phone: the library drawer, back, Home, the search and the listener.
-    pub fn phone_toolbar(&mut self, ctx: &mut Context, a: Rect, shown: f32, lang_alpha: f32) {
-        let ppp = ctx.pixels_per_point;
-        let h = a.height();
-        let gap = 8.;
-        let menu = rect(a.left(), a.top(), h, h);
-        let back = rect(menu.right() + 6., a.top(), h, h);
-        let home = rect(back.right() + 6., a.top(), h, h);
-        let me = rect(a.right() - h, a.top(), h, h);
-        let from = home.right() + gap;
-        let field = rect(from, a.top(), (me.left() - gap - from).max(40.), h);
-        let [menu, back, home, field, me] = [menu, back, home, field, me].map(|r| r.snap(ppp));
-        self.v.floating[1..4].copy_from_slice(&[menu, back.union(field), me]);
-        let thick = ctx.theme.thick;
-        afloat(ctx, "mobile-menu", menu, shown, |ui| {
-            let (r, hov) = hit(ui, "PhoneLibrary", menu, tr("Library"));
-            let gel = PressEffect::update(ui.ctx, &r, 1.);
-            let on = ui.ctx.animate_bool(r.id.with("on"), self.v.mobile_library, Tuning::SNAP).clamp(0., 1.);
-            let mut glass = Glass::new(gel.rect, button_corner(gel.rect.height()), thick).presence(ui.opacity);
-            ui.ctx.prepare_glass(r.id, &mut glass, false);
-            gel.apply(&mut glass);
-            let mut p = ui.painter();
-            p.glass(&glass);
-            p.fill(gel.rect.shrink(1.), button_corner(gel.rect.height()), accent_color().fade(0.2 * on));
-            p.icon(gel.rect.center(), lerp(20., 21., on) * gel.scale, Icon::List, muted_color().lerp(text_color(), hov).lerp(accent_color(), on));
-            drop(p);
-            if r.clicked() {
-                self.v.mobile_library = !self.v.mobile_library;
-                self.v.mobile_library_route = Some(self.route.clone());
-                ui.ctx.request_repaint();
-            }
-        });
-        afloat(ctx, "mobile-back", back, shown, |ui| {
-            let on = !self.v.past.is_empty();
-            let (r, hov) = hit(ui, "PhoneBack", back, tr("Back"));
-            let gel = PressEffect::update(ui.ctx, &r, 1.);
-            let mut glass = Glass::new(gel.rect, button_corner(gel.rect.height()), thick).presence(ui.opacity);
-            ui.ctx.prepare_glass(r.id, &mut glass, false);
-            gel.apply(&mut glass);
-            let mut p = ui.painter();
-            p.glass(&glass);
-            p.icon(gel.rect.center(), 19. * gel.scale, Icon::ChevronLeft, Color::white(0.24).lerp(muted_color().lerp(text_color(), hov), on as u8 as f32));
-            drop(p);
-            if r.clicked() && on {
-                self.history_back()
-            }
-        });
-        afloat(ctx, "home", home, shown, |ui| self.home_button(ui, home, thick));
-        Panel::new("search", field).presence(shown).corner(button_corner(field.height())).padding(4.).show(ctx, |ui| {
-            let opacity = ui.opacity;
-            ui.opacity = opacity * lang_alpha;
-            let w = field.width();
-            let hint = search_hint(ui, w);
-            self.search_box(ui, w - 8., hint);
-            ui.opacity = opacity;
-        });
-        region(ctx, "me", me, |ui| {
-            ui.opacity = shown;
-            self.me(ui, me.shrink(3.))
-        });
-    }
     /// Back and forward: one piece of glass with a line down its middle. It swells on the side that
     /// is pressed.
     pub fn history_pair(&mut self, ui: &mut Ui, a: Rect, material: Material) {

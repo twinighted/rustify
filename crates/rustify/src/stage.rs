@@ -97,14 +97,13 @@ impl Desk {
             self.v.stage.was_open = false;
         }
     }
-    /// First frame of the big player after it was closed: drops the page's keyboard focus, search
-    /// overlays and library drawer so nothing behind the modal keeps reacting to input.
+    /// First frame of the big player after it was closed: drops the page's keyboard focus and
+    /// search overlays so nothing behind the modal keeps reacting to input.
     pub fn stage_open_begin(&mut self, ctx: &mut Context) {
         if self.v.expanded && !self.v.stage.was_open {
             self.v.searching = false;
             self.v.search_history_open = false;
             self.v.suggest_open = false;
-            self.v.mobile_library = false;
             ctx.set_focus(None);
         }
         self.v.stage.was_open = self.v.expanded;

@@ -495,7 +495,7 @@ impl Desk {
                 });
             }
         } else {
-            self.player.set_volume(v)
+            self.player.set_volume((v * self.extra.mobile.post_gain).clamp(0., 1.))
         }
     }
     pub fn volume(&mut self, ui: &mut Ui, a: Rect) {
