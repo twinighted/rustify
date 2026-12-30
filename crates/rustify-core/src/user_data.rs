@@ -38,7 +38,17 @@ pub fn data_dir() -> PathBuf {
         }
         PathBuf::from(".rustify")
     }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        // The activity sets this to its private files directory before anything reads data.
+        if let Some(dir) = std::env::var_os("RUSTIFY_DATA_DIR") {
+            if !dir.is_empty() {
+                return PathBuf::from(dir);
+            }
+        }
+        PathBuf::from(".")
+    }
+    #[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))]
     {
         if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
             // The specification has a relative path ignored.

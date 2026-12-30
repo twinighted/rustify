@@ -1,11 +1,14 @@
+#[cfg(not(target_os = "android"))]
 use winit::event_loop::ActiveEventLoop;
 
+#[cfg(not(target_os = "android"))]
 pub(crate) enum Clipboard {
     System(arboard::Clipboard),
     #[cfg(target_os = "linux")]
     Wayland(smithay_clipboard::Clipboard),
 }
 
+#[cfg(not(target_os = "android"))]
 impl Clipboard {
     pub fn new(el: &ActiveEventLoop) -> Option<Self> {
         #[cfg(target_os = "linux")]
@@ -35,5 +38,24 @@ impl Clipboard {
             #[cfg(target_os = "linux")]
             Self::Wayland(c) => c.load().ok(),
         }
+    }
+}
+
+/// The Android clipboard is the system clipboard reached through the Java shell.
+#[cfg(target_os = "android")]
+pub(crate) struct Clipboard;
+
+#[cfg(target_os = "android")]
+impl Clipboard {
+    pub fn new(_el: &winit::event_loop::ActiveEventLoop) -> Option<Self> {
+        Some(Self)
+    }
+
+    pub fn set_text(&mut self, text: String) {
+        crate::android::clipboard_set(&text);
+    }
+
+    pub fn text(&mut self) -> Option<String> {
+        crate::android::clipboard_get()
     }
 }

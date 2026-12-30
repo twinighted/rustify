@@ -21,6 +21,10 @@ use bytemuck::{Pod, Zeroable};
 use crate::paint::{ANY_IMAGE, Cmd, DrawData, GShapeInst, GlassInst, ImageId, MaskInst, SOFT_IMAGE, ShapeInst};
 use crate::text::{ATLAS_SIZE, SPRITE_ATLAS_SIZE, TextEngine};
 
+mod splash;
+pub use splash::{SplashScene, set_splash_mask};
+use splash::SplashPass;
+
 /// Format of the scene. With its two bits of alpha the scene is opaque.
 const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
 /// Format of a see-through scene: full 8-bit alpha matching the window surface.
@@ -1104,6 +1108,8 @@ pub struct Renderer {
     /// Radius of the window corners in pixels. Outside them the output is
     /// transparent.
     pub corner: f32,
+    /// The splash overlay, built with the renderer so its shader is pre-warmed.
+    splash: SplashPass,
 }
 
 pub(crate) fn trace(line: &str) {
@@ -1403,6 +1409,7 @@ impl Renderer {
             large: false,
         });
 
+        let splash = SplashPass::new(&device, &queue, output);
         let mut r = Self {
             device,
             queue,
@@ -1461,6 +1468,7 @@ impl Renderer {
             auto: AutoQuality::default(),
             frame_stats: FrameStats::default(),
             corner: 0.0,
+            splash,
         };
         r.add_image(1, 1, &[255; 4]);
         // Drawn in place of an image that was removed.

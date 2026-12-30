@@ -666,7 +666,7 @@ impl Desk {
         d.v.transition_at = -1.;
         d.v.entered = -1.;
         d.jobs.history();
-        if user_data::OWN_NAME.is_none() {
+        if user_data::OWN_NAME.is_none() && !cfg!(target_os = "android") {
             d.updater.check(false)
         }
         d
@@ -2757,6 +2757,10 @@ impl Desk {
         if ctx.time - self.v.saved_at > 6. && self.local.is_playing() {
             self.save();
             self.v.saved_at = ctx.time
+        }
+        // The phone chooses its own frame pacing in `mobile`: no idle timer.
+        if cfg!(target_os = "android") {
+            return;
         }
         let busy = self.movie.busy()
             || self.dj.busy()

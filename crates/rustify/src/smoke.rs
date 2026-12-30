@@ -31,6 +31,7 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
         stored_skin: Some(Skin::Glass),
         window_place: (None, None),
         mini: mini::MiniWindow::default(),
+        mobile: mobile::Mobile::default(),
     }
 }
 

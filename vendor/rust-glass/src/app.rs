@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+#[cfg(not(target_os = "android"))]
+use winit::dpi::LogicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
@@ -18,11 +20,13 @@ use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::clipboard::Clipboard;
 use crate::color::Color;
-use crate::context::{Context, Cursor, HostCommand, Waker};
+use crate::context::{Context, Cursor, HostCommand, Insets, Waker};
 use crate::geometry::{Rect, vec2};
 pub use crate::gpu::{FrameStats, Quality};
-use crate::gpu::{Gpu, Renderer};
+use crate::gpu::{Gpu, Renderer, SplashScene};
 use crate::input::{Event, Key, Modifiers};
+#[cfg(target_os = "android")]
+use crate::android;
 
 /// Timings of recent frames, passed to [`App::update`].
 ///
@@ -150,6 +154,18 @@ pub trait App {
     fn close_requested(&mut self, _ctx: &mut Context) -> bool {
         true
     }
+    /// Draws the GPU splash intro over the UI on this launch, before the app is
+    /// shown. Read once, right after [`Self::setup`].
+    fn splash(&self) -> bool {
+        false
+    }
+    /// The UI under the splash is ready, so the splash may fade out once its
+    /// intro has played. While this is `false` after the intro, the logo is held.
+    fn splash_ready(&self) -> bool {
+        true
+    }
+    /// The splash has faded out; the next frame shows the UI alone.
+    fn splash_done(&mut self) {}
     /// Called once with the window, after it is created and before it is
     /// shown. It gives the platform handle for calls rust-glass does not make
     /// itself, through `winit::raw_window_handle::HasWindowHandle`.
@@ -319,10 +335,12 @@ fn a_driver_that_crashes_is_not_asked_again() {
 /// Events sent to the event loop from other threads.
 #[derive(Debug)]
 pub(crate) enum HostEvent {
+    #[cfg(not(target_os = "android"))]
     Access(accesskit_winit::Event),
     Wake,
 }
 
+#[cfg(not(target_os = "android"))]
 impl From<accesskit_winit::Event> for HostEvent {
     fn from(e: accesskit_winit::Event) -> Self {
         HostEvent::Access(e)
@@ -377,20 +395,86 @@ pub(crate) fn run_ui(
 struct Live {
     window: Arc<Window>,
     gpu: Gpu,
-    surface: wgpu::Surface<'static>,
+    /// `None` while Android has taken the native window away from the app.
+    surface: Option<wgpu::Surface<'static>>,
     config: wgpu::SurfaceConfiguration,
     renderer: Option<Renderer>,
     raster: Option<crate::raster::Raster>,
     /// Radius of the window corners in points, 0 for a surface without alpha.
     corner: f32,
     cursor: Cursor,
-    access: accesskit_winit::Adapter,
+    access: Access,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
     /// macOS split-layer surfaces: transparent sidebar over `NSVisualEffectView`
     /// plus an opaque main `CAMetalLayer`.
     #[cfg(target_os = "macos")]
     split: Option<macos_split::SplitViews>,
+}
+
+/// Accessibility bridge. Android uses a no-op: accesskit's Android backend only
+/// knows GameActivity, and creating it under NativeActivity would fail.
+#[cfg(not(target_os = "android"))]
+type Access = accesskit_winit::Adapter;
+#[cfg(target_os = "android")]
+struct Access;
+#[cfg(target_os = "android")]
+impl Access {
+    fn process_event(&mut self, _window: &Window, _event: &WindowEvent) {}
+    fn update_if_active(&mut self, _update: impl FnOnce() -> accesskit::TreeUpdate) {}
+}
+
+/// Playback state of the GPU splash.
+#[derive(Clone, Copy)]
+enum SplashState {
+    Off,
+    Playing { started: Instant },
+    Fading { since: Instant },
+    Done,
+}
+
+/// Length of the splash intro animation in seconds; matches the shader timeline.
+const SPLASH_ANIM: f32 = 3.05;
+/// Length of the fade from the held logo to the UI.
+const SPLASH_FADE: f32 = 0.40;
+
+/// Advances the splash for a frame. Requests the repaint the splash needs.
+fn splash_frame<A: App + ?Sized>(
+    state: &mut SplashState,
+    ctx: &mut Context,
+    app: &mut A,
+    now: Instant,
+) -> Option<SplashScene> {
+    match *state {
+        SplashState::Off | SplashState::Done => None,
+        SplashState::Playing { started } => {
+            let t = now.saturating_duration_since(started).as_secs_f32();
+            if t < SPLASH_ANIM {
+                ctx.request_repaint();
+                Some(SplashScene { time: t, fade: 1.0 })
+            } else if app.splash_ready() {
+                *state = SplashState::Fading { since: now };
+                ctx.request_repaint();
+                Some(SplashScene { time: SPLASH_ANIM, fade: 1.0 })
+            } else {
+                // The UI is not ready: hold the finished logo and look again soon.
+                ctx.request_repaint_after(Duration::from_millis(33));
+                Some(SplashScene { time: SPLASH_ANIM, fade: 1.0 })
+            }
+        }
+        SplashState::Fading { since } => {
+            let k = now.saturating_duration_since(since).as_secs_f32() / SPLASH_FADE;
+            if k >= 1.0 {
+                *state = SplashState::Done;
+                app.splash_done();
+                ctx.request_repaint();
+                None
+            } else {
+                ctx.request_repaint();
+                Some(SplashScene { time: SPLASH_ANIM, fade: 1.0 - k })
+            }
+        }
+    }
 }
 
 /// What draws in a window, all of it made with the same device.
@@ -582,6 +666,10 @@ struct Host<A: App> {
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
+    splash: SplashState,
+    /// Android took the native window away while the activity is in the background.
+    #[cfg(target_os = "android")]
+    android_suspended: bool,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -589,8 +677,46 @@ struct Host<A: App> {
 /// # Errors
 ///
 /// Returns an error when the window or the GPU cannot be set up.
+#[cfg(not(target_os = "android"))]
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
+    run_host(options, app)
+}
+
+/// Runs `app` on the Android activity in `android_app` until the activity ends.
+///
+/// # Errors
+///
+/// Returns an error when the window or the GPU cannot be set up. The caller
+/// shows it on the error screen.
+#[cfg(target_os = "android")]
+pub fn run_android(
+    options: Options,
+    app: impl App + 'static,
+    android_app: winit::platform::android::activity::AndroidApp,
+) -> Result<(), String> {
+    android::set_app(android_app.clone());
+    android::android_crumb("event loop: attached to activity");
+    let result = run_host(options, app, android_app);
+    match &result {
+        Ok(()) => android::android_crumb("event loop ended"),
+        Err(e) => android::android_crumb(&format!("event loop failed: {e}")),
+    }
+    result
+}
+
+#[allow(unused_variables)]
+fn run_host(
+    options: Options,
+    app: impl App + 'static,
+    #[cfg(target_os = "android")] android_app: winit::platform::android::activity::AndroidApp,
+) -> Result<(), String> {
     let start = Instant::now();
+    #[cfg(target_os = "android")]
+    let el = {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        EventLoop::<HostEvent>::with_user_event().with_android_app(android_app).build().map_err(|e| e.to_string())?
+    };
+    #[cfg(not(target_os = "android"))]
     let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
     let mut host = Host {
         app,
@@ -619,7 +745,12 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
+        splash: SplashState::Off,
+        #[cfg(target_os = "android")]
+        android_suspended: false,
     };
+    #[cfg(target_os = "android")]
+    android::set_proxy(host.proxy.clone());
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
     ran?;
@@ -630,8 +761,15 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
 }
 
 impl<A: App> Host<A> {
-    fn open_window(&mut self, el: &ActiveEventLoop, maximized: bool, fullscreen: bool) -> Result<(Arc<Window>, accesskit_winit::Adapter), String> {
+    fn open_window(&mut self, el: &ActiveEventLoop, maximized: bool, fullscreen: bool) -> Result<(Arc<Window>, Access), String> {
         let o = &self.options;
+        #[cfg(target_os = "android")]
+        let attrs = {
+            // The activity owns size, orientation and full screen on Android.
+            let _ = (maximized, fullscreen);
+            Window::default_attributes().with_decorations(false).with_title(&o.title)
+        };
+        #[cfg(not(target_os = "android"))]
         let attrs = Window::default_attributes()
             .with_decorations(self.app.decorations())
             .with_transparent(self.app.corner_radius() > 0.0 || self.app.see_through())
@@ -673,7 +811,11 @@ impl<A: App> Host<A> {
         };
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         // Must exist before the window is shown.
+        #[cfg(not(target_os = "android"))]
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
+        #[cfg(target_os = "android")]
+        let access = Access;
+        #[cfg(not(target_os = "android"))]
         fit_on_screen(&window, o.position.is_some());
         Ok((window, access))
     }
@@ -685,7 +827,7 @@ impl<A: App> Host<A> {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
         let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.first_graphics(&window)?;
-        Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
+        Ok(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
     }
 
     fn first_graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
@@ -843,7 +985,7 @@ impl<A: App> Host<A> {
         }
         match made {
             Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split }) => {
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster, corner, cursor, access, ime, #[cfg(target_os = "macos")] split });
+                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor, access, ime, #[cfg(target_os = "macos")] split });
                 self.ctx.forget_drawing();
                 self.app.sleep(&mut self.ctx);
                 self.app.awake(&mut self.ctx);
@@ -885,7 +1027,9 @@ impl<A: App> Host<A> {
                 if l.renderer.take().is_some() {
                     // As small as a surface gets. The first frame gives it its size again.
                     (l.config.width, l.config.height) = (1, 1);
-                    l.surface.configure(&l.gpu.device, &l.config);
+                    if let Some(surface) = &l.surface {
+                        surface.configure(&l.gpu.device, &l.config);
+                    }
                     #[cfg(target_os = "macos")]
                     if let Some(split) = &mut l.split {
                         split.sleep(&l.gpu.device);
@@ -909,6 +1053,10 @@ impl<A: App> Host<A> {
     /// Gets a window that is there ready to draw again after [`Self::sleep`].
     fn wake(&mut self) -> bool {
         let Some(live) = self.live.as_mut().filter(|_| self.asleep) else { return false };
+        #[cfg(target_os = "android")]
+        if live.surface.is_none() {
+            return false;
+        }
         self.asleep = false;
         if live.gpu.lost() {
             return self.restore();
@@ -963,7 +1111,7 @@ impl<A: App> Host<A> {
                 p.config.width = 0;
                 self.app.host_window(window.clone());
                 let Parked { gpu, config, renderer, .. } = p;
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split: None });
+                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split: None });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -974,6 +1122,10 @@ impl<A: App> Host<A> {
 
     fn frame(&mut self) {
         let Some(live) = self.live.as_mut().filter(|_| !self.asleep) else { return };
+        #[cfg(target_os = "android")]
+        if self.android_suspended || live.surface.is_none() {
+            return;
+        }
         let PhysicalSize { width, height } = live.window.inner_size();
         if width == 0 || height == 0 || live.gpu.lost() && !self.restore() {
             return;
@@ -986,7 +1138,11 @@ impl<A: App> Host<A> {
         if !using_split_base && (width, height) != (live.config.width, live.config.height) {
             live.config.width = width;
             live.config.height = height;
-            if live.raster.is_none() { live.surface.configure(&live.gpu.device, &live.config); }
+            if live.raster.is_none()
+                && let Some(surface) = &live.surface
+            {
+                surface.configure(&live.gpu.device, &live.config);
+            }
             self.exposed = true;
         }
         let now = Instant::now();
@@ -1017,6 +1173,10 @@ impl<A: App> Host<A> {
         let ppp = pixels_per_point(PhysicalSize { width, height }, scale, self.app.zoom(), self.options.min_size);
         let size = vec2(width as f32, height as f32) / ppp;
         let mut events = std::mem::take(&mut self.events);
+        #[cfg(target_os = "android")]
+        if let Some(back) = android::take_event() {
+            events.push(back);
+        }
         // A new scale moves everything under a pointer that rests.
         let old = self.ctx.pixels_per_point;
         if old != ppp
@@ -1025,6 +1185,16 @@ impl<A: App> Host<A> {
             events.insert(0, Event::PointerMoved(p * (old / ppp)));
         }
         let time = (now - self.start).as_secs_f64();
+        #[cfg(target_os = "android")]
+        {
+            let [left, top, right, bottom] = android::android_insets();
+            self.ctx.insets = Insets {
+                left: left as f32 / ppp,
+                top: top as f32 / ppp,
+                right: right as f32 / ppp,
+                bottom: bottom as f32 / ppp,
+            };
+        }
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
@@ -1049,6 +1219,8 @@ impl<A: App> Host<A> {
         let smooth = |old: f32, new: f32| if old == 0.0 { new } else { old * 0.9 + new * 0.1 };
         let ui_ms = (ui_done - now).as_secs_f32() * 1000.0;
         self.info.ui_ms = smooth(self.info.ui_ms, ui_ms);
+        // The splash overlays the frame just built by the app.
+        let splash = splash_frame(&mut self.splash, &mut self.ctx, &mut self.app, now);
 
         if let Some(renderer) = &mut live.renderer {
             send_images(renderer, &mut self.ctx);
@@ -1103,7 +1275,7 @@ impl<A: App> Host<A> {
         };
 
         let mut enc = Instant::now();
-        let same = live.renderer.as_mut().is_some_and(|r| !r.changed(&self.ctx.paint.data, width, height)) && !self.exposed;
+        let same = live.renderer.as_mut().is_some_and(|r| !r.changed(&self.ctx.paint.data, width, height)) && !self.exposed && splash.is_none();
         if same {
             self.info.gpu = live.renderer.as_ref().map(|r| r.frame_stats).unwrap_or_default();
             self.paced = Paced::Same;
@@ -1192,7 +1364,11 @@ impl<A: App> Host<A> {
             if !handled_split {
             use wgpu::CurrentSurfaceTexture as C;
             let looked = enc.elapsed();
-            let frame = match live.surface.get_current_texture() {
+            let current = match live.surface.as_ref() {
+                Some(surface) => surface.get_current_texture(),
+                None => return,
+            };
+            let frame = match current {
                 C::Success(t) => t,
                 C::Suboptimal(t) => {
                     // Use it now, reconfigure on the next frame.
@@ -1200,7 +1376,9 @@ impl<A: App> Host<A> {
                     t
                 }
                 C::Outdated | C::Lost => {
-                    live.surface.configure(&live.gpu.device, &live.config);
+                    if let Some(surface) = &live.surface {
+                        surface.configure(&live.gpu.device, &live.config);
+                    }
                     renderer.forget();
                     self.exposed = true;
                     self.redraw = true;
@@ -1229,8 +1407,13 @@ impl<A: App> Host<A> {
             renderer.corner = if square { 0.0 } else { live.corner * ppp };
             renderer.render(&self.ctx.paint.data, &view, width, height);
             self.info.gpu = renderer.frame_stats;
+            if let Some(scene) = &splash {
+                renderer.render_splash(&view, scene, width, height);
+            }
             live.window.pre_present_notify();
             live.gpu.queue.present(frame);
+            #[cfg(target_os = "android")]
+            android::note_presented();
             self.paced = Paced::Display;
             self.exposed = false;
             }
@@ -1410,6 +1593,81 @@ impl<A: App> Host<A> {
     }
 }
 
+/// Android lifecycle: the native window is gone, so everything that holds it goes too.
+#[cfg(target_os = "android")]
+fn android_make_surface(live: &mut Live) -> Result<(), String> {
+    let window = live.window.clone();
+    let surface = live.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+    let caps = surface.get_capabilities(&live.gpu.adapter);
+    let format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
+        .unwrap_or(caps.formats[0]);
+    let size = window.inner_size();
+    let mut config = surface
+        .get_default_config(&live.gpu.adapter, size.width.max(1), size.height.max(1))
+        .ok_or("the surface is not supported by the adapter")?;
+    config.format = format;
+    config.present_mode = wgpu::PresentMode::AutoVsync;
+    config.desired_maximum_frame_latency = 1;
+    surface.configure(&live.gpu.device, &config);
+    live.renderer = Some(Renderer::new(&live.gpu, format, false));
+    live.surface = Some(surface);
+    live.config = config;
+    live.raster = None;
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+impl<A: App> Host<A> {
+    fn android_park_surface(&mut self) {
+        if self.android_suspended {
+            return;
+        }
+        self.android_suspended = true;
+        self.redraw = false;
+        self.wake_at = None;
+        self.ctx.clear_pending();
+        if let Some(live) = self.live.as_mut() {
+            // Drop the renderer before the surface it draws into, then the
+            // surface itself, while Android still keeps the window alive.
+            live.renderer = None;
+            live.raster = None;
+            live.surface = None;
+            live.config.width = 0;
+            live.config.height = 0;
+        }
+        self.asleep = true;
+        self.ctx.forget_drawing();
+        self.app.sleep(&mut self.ctx);
+        android::android_crumb("surface released");
+    }
+
+    fn android_resume_surface(&mut self) {
+        if !self.android_suspended {
+            return;
+        }
+        self.android_suspended = false;
+        self.redraw = true;
+        self.exposed = true;
+        let Some(live) = self.live.as_mut() else { return };
+        if live.surface.is_none()
+            && let Err(e) = android_make_surface(live)
+        {
+            self.error = Some(format!("graphics surface could not be rebuilt: {e}"));
+            return;
+        }
+        if self.asleep {
+            self.asleep = false;
+            self.ctx.forget_drawing();
+            self.app.awake(&mut self.ctx);
+        }
+        android::android_crumb("surface rebuilt");
+    }
+}
+
 // Preserve logical Latin shortcuts (e.g. AZERTY). With a non-Latin layout
 // use the physical letter key for commands only. Text stays in event.text.
 fn shortcut_letter(logical: char, physical: PhysicalKey) -> char {
@@ -1500,26 +1758,27 @@ fn shortcut_letters_follow_non_latin_key_positions() {
 
 impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn user_event(&mut self, el: &ActiveEventLoop, ev: HostEvent) {
-        use accesskit_winit::WindowEvent as W;
-        let ev = match ev {
-            HostEvent::Access(ev) => ev,
+        match ev {
+            #[cfg(not(target_os = "android"))]
+            HostEvent::Access(ev) => {
+                use accesskit_winit::WindowEvent as W;
+                match ev.window_event {
+                    W::InitialTreeRequested => self.ctx.set_accessibility(true),
+                    W::ActionRequested(req) => {
+                        if let Some((id, a)) = crate::accessibility::from_accesskit(&req, self.ctx.access_nodes()) {
+                            self.events.push(Event::Access(id, a));
+                        }
+                    }
+                    W::AccessibilityDeactivated => self.ctx.set_accessibility(false),
+                }
+                self.redraw = true;
+            }
             HostEvent::Wake => {
                 self.redraw = true;
                 self.app.woken(&mut self.ctx);
                 self.run_commands(el);
-                return;
             }
-        };
-        match ev.window_event {
-            W::InitialTreeRequested => self.ctx.set_accessibility(true),
-            W::ActionRequested(req) => {
-                if let Some((id, a)) = crate::accessibility::from_accesskit(&req, self.ctx.access_nodes()) {
-                    self.events.push(Event::Access(id, a));
-                }
-            }
-            W::AccessibilityDeactivated => self.ctx.set_accessibility(false),
         }
-        self.redraw = true;
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
@@ -1527,6 +1786,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        // Android sends Resumed each time the native window is created again
+        // (including when the app returns from the background). Only the new
+        // surface is rebuilt; the splash is not shown again.
+        #[cfg(target_os = "android")]
+        if self.android_suspended {
+            self.android_resume_surface();
+            return;
+        }
         if self.live.is_some() || self.parked.is_some() {
             return;
         }
@@ -1536,6 +1803,9 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.app.host_window(l.window.clone());
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
+                if self.app.splash() && matches!(self.splash, SplashState::Off) {
+                    self.splash = SplashState::Playing { started: Instant::now() };
+                }
                 self.frame();
                 if let Some(l) = &self.live
                     && self.options.visible
@@ -1550,6 +1820,13 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 el.exit();
             }
         }
+    }
+
+    /// Android is taking the native window away while the activity pauses.
+    /// Everything that holds the window is dropped before the system frees it.
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _el: &ActiveEventLoop) {
+        self.android_park_surface();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
@@ -1707,6 +1984,31 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             return;
         }
         let now = Instant::now();
+        // Android: in the background nothing is drawn and no timer runs. The
+        // app still receives Waker wake-ups for playback and its sleep timer.
+        #[cfg(target_os = "android")]
+        {
+            android::beat();
+            if self.android_suspended || !android::android_foreground() {
+                self.wake_at = None;
+                self.redraw = false;
+                self.was_animating = false;
+                self.ctx.clear_pending();
+                // In the background nothing is drawn. While a song plays, the app
+                // wakes once a second to advance the queue, run the sleep timer
+                // and keep the media notification in step. Idle means no timer.
+                if let Some(dt) = self.app.minimized_interval() {
+                    if now.duration_since(self.last) >= dt {
+                        self.last = now;
+                        self.app.minimized_update();
+                    }
+                    el.set_control_flow(ControlFlow::WaitUntil(self.last + dt));
+                } else {
+                    el.set_control_flow(ControlFlow::Wait);
+                }
+                return;
+            }
+        }
         let hidden = match &self.live {
             Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
             None => self.parked.is_some(),
@@ -1786,6 +2088,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
 /// Center the window on its monitor, or keep a restored position on the monitor it belongs to,
 /// smaller if it would not fit.
+#[cfg(not(target_os = "android"))]
 fn fit_on_screen(window: &Window, placed: bool) {
     let saved = placed.then(|| window.outer_position().ok().map(|p| (p.x, p.y))).flatten();
     let monitors: Vec<_> = window.available_monitors().collect();
@@ -1863,6 +2166,14 @@ fn open_url_windows(u: &str) -> std::io::Result<()> {
     }
 }
 
+#[cfg(target_os = "android")]
+fn open_url(u: &str) {
+    if u.starts_with("https://") || u.starts_with("http://") {
+        crate::android::android_open_url(u);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 fn open_url(u: &str) {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
         return;

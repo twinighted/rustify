@@ -257,6 +257,19 @@ pub(crate) struct ImageUpload {
     pub nv12: Option<std::sync::Arc<Vec<u8>>>,
 }
 
+/// System bar and cutout insets of the window, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    /// Covered strip on the left.
+    pub left: f32,
+    /// Covered strip at the top (status bar and cutout).
+    pub top: f32,
+    /// Covered strip on the right.
+    pub right: f32,
+    /// Covered strip at the bottom (gesture or button navigation bar).
+    pub bottom: f32,
+}
+
 /// The state of one window. Every widget reads and writes it.
 ///
 /// [`App::update`](crate::App::update) gets it each frame. Most code reaches
@@ -283,6 +296,9 @@ pub struct Context {
     pub screen: Rect,
     /// Physical pixels per point, from the display scale.
     pub pixels_per_point: f32,
+    /// Parts of the window covered by system bars and cutouts, in points.
+    /// Zero on desktop; on Android the UI keeps its controls clear of them.
+    pub insets: Insets,
     /// Color behind everything. Below full opacity the desktop shows where nothing is painted, in
     /// a window of an application that is [`see_through`](crate::App::see_through). Glass there
     /// takes this color for what it cannot see.
@@ -386,6 +402,7 @@ impl Context {
             frame: 0,
             screen: Rect::default(),
             pixels_per_point: 1.0,
+            insets: Insets::default(),
             clear_color: Color::gray(0.85),
             quality: crate::Quality::Auto,
             cursor: Cursor::Default,
@@ -612,6 +629,12 @@ impl Context {
     /// Returns `true` if another frame was asked for.
     pub fn wants_repaint(&self) -> bool {
         self.repaint
+    }
+    /// Drops a pending frame request. The Android host uses this while the app
+    /// is in the background, where frames are not drawn.
+    pub(crate) fn clear_pending(&mut self) {
+        self.repaint = false;
+        self.repaint_at = None;
     }
     /// Asks for a frame once `delay` has passed, such as the next blink of a
     /// caret or the next reading of a meter. The window sleeps until then.

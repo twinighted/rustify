@@ -1,0 +1,91 @@
+name: Rustify Mobile (Android)
+
+on:
+  push:
+    branches: [android-mobile-0.2.6]
+  pull_request:
+    paths: ['.github/workflows/android.yml', 'android/**', 'scripts/build-android.sh']
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Build signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/.android-sdk
+      ANDROID_NDK_HOME: ${{ github.workspace }}/.android-sdk/ndk/27.2.12479018
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../target
+      RUSTIFY_ANDROID_OUT: ${{ github.workspace }}/build/android
+      KOTLIN_HOME: ${{ github.workspace }}/.kotlinc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Disk space
+        run: df -h / /home/runner 2>/dev/null || df -h /
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Android SDK
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          cd "$ANDROID_HOME"
+          curl -fsSL -o tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q tools.zip -d cmdline-tools
+          mv cmdline-tools/cmdline-tools cmdline-tools/latest
+          rm tools.zip
+          yes | cmdline-tools/latest/bin/sdkmanager --sdk_root="$ANDROID_HOME" --licenses > /dev/null
+          cmdline-tools/latest/bin/sdkmanager --sdk_root="$ANDROID_HOME" \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "platform-tools"
+          rm -rf "$ANDROID_HOME/.temp" "$ANDROID_HOME/.downloadIntermediates"
+
+      - name: Kotlin compiler 2.0.21
+        run: |
+          curl -fsSL -o kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q kotlin.zip -d /tmp/kotlin-unpack
+          mv /tmp/kotlin-unpack/kotlinc "$KOTLIN_HOME"
+          rm -rf /tmp/kotlin-unpack kotlin.zip
+          "$KOTLIN_HOME/bin/kotlinc" -version
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: android-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: android-cargo-
+
+      - name: Build APK
+        run: bash scripts/build-android.sh
+
+      - name: Print result
+        run: |
+          ls -lh build/android/dist/
+          cat build/android/dist/verify.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-0.2.6-arm64
+          path: build/android/dist/Rustify-0.2.6-arm64.apk
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Disk after build
+        if: always()
+        run: df -h / 2>/dev/null || true

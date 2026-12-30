@@ -155,6 +155,25 @@ fn system() -> System {
     }
 }
 
+#[cfg(target_os = "android")]
+fn system() -> System {
+    // Android keeps the kernel version in /proc/version and the memory in /proc/meminfo.
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    let field = |text: &str, key: &str| Some(text.lines().find_map(|l| l.strip_prefix(key))?.split_whitespace().next()?.to_owned());
+    let kb = |text: &str, key: &str| Some(field(text, key)?.parse::<u64>().ok()? * 1024);
+    let memory = read("/proc/meminfo");
+    let version = read("/proc/version");
+    let kernel = version.split_whitespace().nth(2).map(|k| format!("kernel {k}"));
+    System {
+        os: Some(format!("Android {}", known(kernel))),
+        cpu: None,
+        ram: kb(&memory, "MemTotal:"),
+        ram_available: kb(&memory, "MemAvailable:"),
+        ram_used: kb(&read("/proc/self/status"), "VmRSS:"),
+        processes: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

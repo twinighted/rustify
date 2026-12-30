@@ -1,0 +1,1928 @@
+//! Phone interface for Rustify Mobile.
+//!
+//! This file holds the state, the frame loop, the bottom glass bar, the mini
+//! player, the full player and the sign-in screen. `screens` draws the
+//! browsable pages, `settings` draws the settings groups and the equalizer.
+//! All of them work on the same [`Desk`] as the desktop window, so every
+//! feature shares one implementation.
+
+use super::*;
+use rust_glass::context::{HostCommand, Insets};
+use rust_glass::input::Key;
+use rust_glass::prelude::*;
+
+mod screens;
+mod settings;
+
+pub(super) const GREEN: u32 = 0x1ED760;
+
+// ----- state -----
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Tab {
+    Home,
+    Search,
+    Library,
+}
+
+impl Tab {
+    pub(super) const ALL: [Tab; 3] = [Tab::Home, Tab::Search, Tab::Library];
+    pub(super) fn index(self) -> usize {
+        match self {
+            Tab::Home => 0,
+            Tab::Search => 1,
+            Tab::Library => 2,
+        }
+    }
+    fn icon(self) -> Icon {
+        match self {
+            Tab::Home => Icon::Home,
+            Tab::Search => Icon::Search,
+            Tab::Library => Icon::Library,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Home => "Home",
+            Tab::Search => "Search",
+            Tab::Library => "Library",
+        }
+    }
+}
+
+/// A place above the tab root. Model routes behave like on the desktop; the
+/// rest are phone-only pages that still drive the same `Desk` data.
+#[derive(Clone, PartialEq)]
+pub(super) enum Dest {
+    Route(Route),
+    Downloads,
+    Equalizer,
+    Connect,
+    PickPinned,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum SheetTab {
+    Lyrics,
+    Queue,
+    Timer,
+}
+
+impl SheetTab {
+    const ALL: [SheetTab; 3] = [SheetTab::Lyrics, SheetTab::Queue, SheetTab::Timer];
+    fn label(self) -> &'static str {
+        match self {
+            SheetTab::Lyrics => "Lyrics",
+            SheetTab::Queue => "Queue",
+            SheetTab::Timer => "Timer",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Group {
+    Playback,
+    Glass,
+    Shortcut,
+    Performance,
+    TabBar,
+    Audio,
+}
+
+impl Group {
+    pub(super) const ALL: [Group; 6] = [
+        Group::Playback,
+        Group::Glass,
+        Group::Shortcut,
+        Group::Performance,
+        Group::TabBar,
+        Group::Audio,
+    ];
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Group::Playback => "Playback and look",
+            Group::Glass => "Glass bar",
+            Group::Shortcut => "Playlist shortcut",
+            Group::Performance => "Performance",
+            Group::TabBar => "Tab bar",
+            Group::Audio => "Audio",
+        }
+    }
+    fn icon(self) -> Icon {
+        match self {
+            Group::Playback => Icon::Palette,
+            Group::Glass => Icon::Sparkles,
+            Group::Shortcut => Icon::Pin,
+            Group::Performance => Icon::Sliders,
+            Group::TabBar => Icon::Grid,
+            Group::Audio => Icon::Volume,
+        }
+    }
+}
+
+pub(super) enum LoginAction {
+    None,
+    SignIn,
+    Retry,
+    Cancel,
+    ApplyProxy,
+}
+
+/// The small copy of the glass switches that drawing needs every frame.
+#[derive(Clone, Copy)]
+pub(super) struct Look {
+    pub reduce_blur: bool,
+    pub no_blend: bool,
+    pub reduce: bool,
+}
+
+impl Look {
+    pub(super) fn of(e: &Extras) -> Self {
+        Self {
+            reduce_blur: e.reduce_blur,
+            no_blend: e.no_blend,
+            reduce: e.reduce,
+        }
+    }
+}
+
+/// Playback position smoothed between player snapshots.
+#[derive(Default)]
+pub(super) struct PosSync {
+    uri: String,
+    generation: u64,
+    raw: u64,
+    base: u64,
+    at: f64,
+    playing: bool,
+}
+
+pub(crate) struct Mobile {
+    frames: u32,
+    splash_t0: f64,
+    splash_age: f32,
+    splash_enabled: bool,
+    pub(super) tab: Tab,
+    pub(super) stack: Vec<Dest>,
+    pub(super) pending_dest: Option<Dest>,
+    pub(super) player_open: bool,
+    pub(super) sheet: Option<SheetTab>,
+    pub(super) group: Group,
+    pub(super) query: String,
+    /// The query whose results are on the Search tab, if any.
+    pub(super) search_active: Option<String>,
+    pub(super) query_draft: String,
+    pub(super) lib_filter: u8,
+    pub(super) pending_uri: Option<String>,
+    // Tab bar gestures and animation.
+    bar_down: bool,
+    bar_started: f64,
+    bar_x: f32,
+    bar_from: f32,
+    bar_drag: bool,
+    bar_lift: f32,
+    // Player.
+    pub(super) seek_frac: Option<f32>,
+    vol_last: f32,
+    pos: PosSync,
+    pulse_phase: f32,
+    // Service sync.
+    media_key: Option<(String, bool)>,
+    asked_notifications: bool,
+    desk_ready: bool,
+    save_at: f64,
+    /// Key of the scroll view on screen, to reset its offset when it changes.
+    pub(super) scroll_key: String,
+}
+
+impl Default for Mobile {
+    fn default() -> Self {
+        Self {
+            frames: 0,
+            splash_t0: 0.0,
+            splash_age: 0.0,
+            splash_enabled: true,
+            tab: Tab::Home,
+            stack: Vec::new(),
+            pending_dest: None,
+            player_open: false,
+            sheet: None,
+            group: Group::Playback,
+            query: String::new(),
+            search_active: None,
+            query_draft: String::new(),
+            lib_filter: 0,
+            pending_uri: None,
+            bar_down: false,
+            bar_started: 0.0,
+            bar_x: 0.0,
+            bar_from: 0.0,
+            bar_drag: false,
+            bar_lift: 0.0,
+            seek_frac: None,
+            vol_last: 0.0,
+            pos: PosSync::default(),
+            pulse_phase: 0.0,
+            media_key: None,
+            asked_notifications: false,
+            desk_ready: false,
+            save_at: 0.0,
+            scroll_key: String::new(),
+        }
+    }
+}
+
+// ----- platform hooks -----
+
+#[cfg(target_os = "android")]
+fn platform_media_update(playing: bool, title: &str, artist: &str, art: &str, dur: u64, pos: u64) {
+    crate::android::media_update(playing, title, artist, art, dur, pos);
+}
+#[cfg(not(target_os = "android"))]
+fn platform_media_update(_playing: bool, _title: &str, _artist: &str, _art: &str, _dur: u64, _pos: u64) {}
+
+#[cfg(target_os = "android")]
+fn platform_media_stop() {
+    crate::android::media_stop();
+}
+#[cfg(not(target_os = "android"))]
+fn platform_media_stop() {}
+
+#[cfg(target_os = "android")]
+fn platform_ask_notifications() {
+    crate::android::request_notifications();
+}
+#[cfg(not(target_os = "android"))]
+fn platform_ask_notifications() {}
+
+pub(super) fn device_label() -> String {
+    #[cfg(target_os = "android")]
+    {
+        let name = crate::android::device_name();
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    "This phone".to_owned()
+}
+
+// ----- frame loop -----
+
+impl Rustify {
+    pub(crate) fn update_mobile(&mut self, ctx: &mut Context, _info: &FrameInfo) {
+        ctx.text.set_locale("en-US");
+        if self.mobile.frames == 0 {
+            self.mobile.splash_t0 = ctx.time;
+        }
+        self.mobile.frames = self.mobile.frames.saturating_add(1);
+        self.mobile.splash_age = (ctx.time - self.mobile.splash_t0).max(0.0) as f32;
+        #[cfg(target_os = "android")]
+        self.mobile_media_actions();
+        self.poll_auth();
+        if let Some(uri) = rust_glass::take_uri() {
+            self.mobile.pending_uri = Some(uri);
+        }
+        let back = std::mem::take(&mut ctx.input.back);
+        self.css.set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
+        self.css.poll();
+        css::apply_to_context(ctx, ACCENT);
+
+        if let Some(d) = self.desk.as_ref() {
+            ctx.theme.reduce_motion = d.extra.reduce;
+        }
+        if self.desk.is_some() {
+            let Rustify { desk, mobile, .. } = self;
+            let d = desk.as_mut().unwrap();
+            if !mobile.desk_ready {
+                mobile.desk_ready = true;
+                mobile.vol_last = d.audio.volume;
+            }
+            let handled_back = before(ctx, mobile, d, back);
+            let _ = handled_back;
+            d.tick(ctx);
+            let delay = draw(ctx, mobile, d);
+            after(ctx, mobile, d, delay);
+        } else {
+            let action = draw_login(ctx, &self.auth, &mut self.proxy);
+            match action {
+                LoginAction::SignIn => self.connect(true),
+                LoginAction::Retry => {
+                    if self.auth_device || login::load_stored_session().is_none() {
+                        self.connect(true)
+                    } else {
+                        self.connect(false)
+                    }
+                }
+                LoginAction::Cancel => {
+                    if let Some(task) = self.task.take() {
+                        task.abort()
+                    }
+                    self.rx = mpsc::channel().1;
+                    self.auth = Auth::Start(tr("Sign in when you’re ready."));
+                }
+                LoginAction::ApplyProxy => {
+                    if !(signed_out().exists() && matches!(self.auth, Auth::Start(_))) {
+                        self.connect(self.auth_device && login::load_stored_session().is_none())
+                    }
+                }
+                LoginAction::None => {}
+            }
+            if matches!(self.auth, Auth::Waiting { .. } | Auth::Checking) {
+                ctx.request_repaint_after(Duration::from_millis(250));
+            }
+            if back {
+                rust_glass::move_to_back();
+            }
+        }
+    }
+
+    pub(crate) fn mobile_setup(&mut self, ctx: &mut Context) {
+        ctx.theme.dark = true;
+        ctx.theme.accent = Color::hex(GREEN);
+        ctx.theme.body_size = 15.;
+        ctx.theme.scroll_bars = false;
+        ctx.theme.quiet_scroll_bars = true;
+        ctx.quality = Quality::Reduced;
+        ctx.text.add_font(include_bytes!("../../../../assets/fonts/FredokaOne-Regular.ttf").to_vec());
+        ctx.text.set_family("Fredoka One", false);
+        ctx.text.set_locale("en-US");
+        // Read the saved switches before the account session exists, so the
+        // splash and the first frame already follow them.
+        let stored: Option<Extras> = std::fs::read(user_data::data_dir().join("interface.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(e) = stored {
+            self.mobile.splash_enabled = e.gpu_splash;
+        }
+        self.login_since = None;
+        if !signed_out().exists() {
+            self.connect(false)
+        }
+    }
+
+    pub(crate) fn mobile_woken(&mut self, _ctx: &mut Context) {
+        #[cfg(target_os = "android")]
+        self.mobile_media_actions();
+        if let Some(d) = self.desk.as_mut() {
+            let a = d.player.snapshot();
+            d.local = a.clone();
+            d.audio = a;
+            d.mix_tick();
+        }
+    }
+
+    /// Runs in the background once a second while a song plays. No drawing,
+    /// no animation: only the queue, the sleep timer and the notification.
+    pub(crate) fn mobile_minimized(&mut self) {
+        #[cfg(target_os = "android")]
+        self.mobile_media_actions();
+        self.poll_auth();
+        let Rustify { desk, mobile, .. } = self;
+        if let Some(d) = desk.as_mut() {
+            let a = d.player.snapshot();
+            d.local = a.clone();
+            d.mix_tick();
+            d.audio = a;
+            d.sleep_poll(None);
+            if d.v.sleep.is_some() && !d.audio.is_playing() {
+                d.clear_sleep(None);
+            }
+            if d.audio.is_playing() && d.audio.now_playing.is_some() {
+                d.sync_discord();
+            }
+            media_sync(mobile, d);
+        }
+    }
+
+    pub(crate) fn mobile_close(&mut self, _ctx: &mut Context) {
+        platform_media_stop();
+        self.shutdown();
+    }
+
+    pub(crate) fn mobile_sleep(&mut self, _ctx: &mut Context) {
+        // No finger is on the glass while the screen is away.
+        self.mobile.bar_down = false;
+        self.mobile.bar_drag = false;
+        self.mobile.seek_frac = None;
+    }
+
+    pub(crate) fn mobile_awake(&mut self, ctx: &mut Context) {
+        ctx.request_repaint();
+    }
+
+    pub(crate) fn mobile_splash_enabled(&self) -> bool {
+        self.mobile.splash_enabled
+    }
+
+    pub(crate) fn mobile_splash_ready(&self) -> bool {
+        let m = &self.mobile;
+        if m.frames < 3 || m.splash_age < 0.75 {
+            return false;
+        }
+        match &self.desk {
+            Some(d) => {
+                let ready = d.pages.contains_key(&d.route) || d.errors.contains_key(&d.route) || d.route.is_local();
+                ready || m.splash_age > 2.4
+            }
+            None => !matches!(self.auth, Auth::Checking) || m.splash_age > 1.6,
+        }
+    }
+
+    pub(crate) fn mobile_splash_done(&mut self) {
+        rust_glass::crumb("splash done");
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Rustify {
+    /// Buttons pressed on the notification, the lock screen or a headset.
+    pub(crate) fn mobile_media_actions(&mut self) {
+        let actions = crate::android::take_actions();
+        if actions.is_empty() {
+            return;
+        }
+        let Some(d) = self.desk.as_mut() else {
+            return;
+        };
+        for action in actions {
+            use crate::android::MediaAction as A;
+            match action {
+                A::Play => {
+                    if !d.audio.is_playing() {
+                        d.toggle()
+                    }
+                }
+                A::Pause => {
+                    if d.audio.is_playing() {
+                        d.toggle()
+                    }
+                }
+                A::Toggle => d.toggle(),
+                A::Next => d.player.send(PlayerCommand::Next),
+                A::Previous => d.player.send(PlayerCommand::Previous),
+                A::Stop => d.player.stop(),
+                A::Seek(ms) => d.seek_active(ms.max(0) as u64),
+            }
+        }
+        let a = d.player.snapshot();
+        d.local = a.clone();
+        d.audio = a;
+    }
+}
+
+// ----- service sync -----
+
+fn media_sync(m: &mut Mobile, d: &mut Desk) {
+    let a = d.audio.clone();
+    let Some(t) = a.now_playing.as_ref().filter(|_| a.is_on()) else {
+        if m.media_key.take().is_some() {
+            platform_media_stop();
+        }
+        return;
+    };
+    let playing = a.is_playing();
+    let key = (t.uri.clone(), playing);
+    if m.media_key.as_ref() == Some(&key) {
+        return;
+    }
+    m.media_key = Some(key);
+    let title = if t.title.is_empty() { "Unknown".to_owned() } else { t.title.clone() };
+    let artist = if !t.artist_names.is_empty() {
+        t.artist_names.clone()
+    } else {
+        t.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
+    };
+    let art = t.art.pick(512).or_else(|| t.art.best_url()).unwrap_or_default();
+    let dur = if a.duration_ms > 0 { a.duration_ms } else { t.duration_ms };
+    platform_media_update(playing, &title, &artist, &art, dur, a.position_ms);
+    if playing && !m.asked_notifications {
+        m.asked_notifications = true;
+        platform_ask_notifications();
+    }
+}
+
+// ----- text and glass helpers -----
+
+pub(super) fn fill(ui: &mut Ui, r: Rect, corner: impl Into<Corner>, color: Color) {
+    ui.painter().fill(r, corner, color);
+}
+
+pub(super) fn grad(ui: &mut Ui, r: Rect, corner: impl Into<Corner>, a: Color, b: Color, dir: Vec2) {
+    ui.painter().gradient(r, corner, a, b, dir)
+}
+
+pub(super) fn stroke(ui: &mut Ui, r: Rect, corner: impl Into<Corner>, width: f32, color: Color) {
+    ui.painter().stroke(r, corner, width, color);
+}
+
+pub(super) fn glow(ui: &mut Ui, r: Rect, corner: impl Into<Corner>, softness: f32, color: Color) {
+    ui.painter().shadow(r, corner, softness, color);
+}
+
+
+pub(super) fn text_c(ui: &mut Ui, r: Rect, s: &str, size: f32, weight: Weight, color: Color) {
+    let l = ui.layout_text(s, &TextStyle::new(size).weight(weight));
+    let y = (r.center().y - l.size.y * 0.5).round();
+    let x = (r.center().x - l.size.x * 0.5).round();
+    ui.painter().text(vec2(x, y), &l, color);
+}
+
+/// Text starting at `x`, vertically centred on `cy`. Returns its width.
+pub(super) fn text_l(ui: &mut Ui, x: f32, cy: f32, s: &str, size: f32, weight: Weight, color: Color) -> f32 {
+    let l = ui.layout_text(s, &TextStyle::new(size).weight(weight));
+    let w = l.size.x;
+    let y = (cy - l.size.y * 0.5).round();
+    ui.painter().text(vec2(x.round(), y), &l, color);
+    w
+}
+
+/// Text ending at `xr`, vertically centred on `cy`. Returns its width.
+pub(super) fn text_r(ui: &mut Ui, xr: f32, cy: f32, s: &str, size: f32, weight: Weight, color: Color) -> f32 {
+    let l = ui.layout_text(s, &TextStyle::new(size).weight(weight));
+    let w = l.size.x;
+    let y = (cy - l.size.y * 0.5).round();
+    ui.painter().text(vec2((xr - w).round(), y), &l, color);
+    w
+}
+
+/// Text centred on a point.
+pub(super) fn text_cx(ui: &mut Ui, cx: f32, cy: f32, s: &str, size: f32, weight: Weight, color: Color) {
+    let l = ui.layout_text(s, &TextStyle::new(size).weight(weight));
+    let pos = vec2((cx - l.size.x * 0.5).round(), (cy - l.size.y * 0.5).round());
+    ui.painter().text(pos, &l, color);
+}
+
+/// Cuts a long label to `chars` characters with an ellipsis.
+pub(super) fn fit(s: &str, chars: usize) -> String {
+    let count = s.chars().count();
+    if count <= chars {
+        return s.to_owned();
+    }
+    let mut out: String = s.chars().take(chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+pub(super) fn mmss(ms: u64) -> String {
+    let secs = ms / 1000;
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+pub(super) fn long_time(ms: u64) -> String {
+    let mins = ms / 60000;
+    if mins >= 60 {
+        format!("{} hr {} min", mins / 60, mins % 60)
+    } else {
+        format!("{mins} min")
+    }
+}
+
+pub(super) fn song_rgb(d: &Desk) -> u32 {
+    d.audio
+        .now_playing
+        .as_ref()
+        .and_then(|t| t.color)
+        .unwrap_or(0x7b5cff)
+}
+
+pub(super) fn is_liked(d: &Desk, uri: &str) -> bool {
+    d.likes.contains(uri) || d.saved(uri)
+}
+
+/// Glass material for the phone: rounder and with a brighter rim than the
+/// preset, less blur when asked for, and no bending at all when blend effects
+/// are off.
+pub(super) fn glass_mat(look: Look, base: Material, tint: Option<Color>, _alpha: f32) -> Material {
+    let mut m = base;
+    m.blur = if look.reduce_blur { 3.0 } else { m.blur.min(14.0) };
+    if look.no_blend {
+        m.refraction = 0.;
+        m.outer_refraction = 0.;
+        m.dispersion = 0.;
+        m.corner_dispersion = 0.;
+        m.light_spill = 0.;
+        m.pinch = 0.;
+    }
+    m.rim = (m.rim * 1.3).max(0.55);
+    m.rim_width = m.rim_width.max(1.4);
+    m.inner_glow = m.inner_glow.max(0.35);
+    if let Some(c) = tint {
+        m = m.tinted(c);
+    }
+    m
+}
+
+/// Draws liquid glass with an opacity of its own. The material has no
+/// opacity field: it lives on the glass shape.
+pub(super) fn glass_at(ui: &mut Ui, id: Id, r: Rect, corner: impl Into<Corner>, mat: Material, alpha: f32) {
+    let corner: Corner = corner.into();
+    let alpha = alpha.clamp(0.05, 1.0);
+    if alpha >= 0.999 {
+        glass_at(ui, id, r, corner, mat, 1.0);
+        return;
+    }
+    let mut g = Glass::new(r, corner, mat).opacity(alpha);
+    let _ = ui.ctx.prepare_glass(id, &mut g, false);
+    ui.painter().glass(&g);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PillKind {
+    /// Clear glass over the background.
+    Glass,
+    /// Green accent: the main action of a screen.
+    Accent,
+    /// Quiet glass for small secondary actions.
+    Quiet,
+}
+
+/// A wide glass pill button with a bright rim and a glow. Returns whether it
+/// was clicked this frame.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pill_button(
+    ui: &mut Ui,
+    id: Id,
+    r: Rect,
+    label: &str,
+    icon: Option<Icon>,
+    kind: PillKind,
+    song: Option<u32>,
+    look: Look,
+) -> bool {
+    let resp = ui.interact(id, r, Sense::Click);
+    let tint = song.unwrap_or(GREEN);
+    let held = resp.held || resp.pressed;
+    match kind {
+        PillKind::Accent => {
+            if held {
+                glow(ui, r, Corner::Capsule, 22.0, Color::hex(GREEN).alpha(0.7));
+            }
+            grad(ui, r, Corner::Capsule, Color::hex(0x2BE477), Color::hex(0x12B24A), vec2(0., 1.));
+            stroke(ui, r.shrink(0.6), Corner::Capsule, 1.4, Color::white(0.6));
+            draw_label(ui, r, label, icon, 16.0, Weight::Bold, Color::black(0.9));
+        }
+        PillKind::Glass | PillKind::Quiet => {
+            let base = if matches!(kind, PillKind::Quiet) { Material::CLEAR } else { Material::REGULAR };
+            let quiet = matches!(kind, PillKind::Quiet);
+            let alpha = if quiet { 0.8 } else { 0.9 };
+            let tint_c = Color::hex(tint).alpha(if quiet { 0.14 } else { 0.24 });
+            let mat = glass_mat(look, base, Some(tint_c), alpha);
+            glass_at(ui, ui.make_id(("pill", id)), r, Corner::Capsule, mat, alpha);
+            if held {
+                fill(ui, r, Corner::Capsule, Color::white(0.14));
+            }
+            stroke(ui, r.shrink(0.75), Corner::Capsule, 1.3, Color::white(if held { 0.62 } else { 0.38 }));
+            draw_label(ui, r, label, icon, 15.5, Weight::Semibold, Color::WHITE);
+        }
+    }
+    resp.clicked()
+}
+
+fn draw_label(ui: &mut Ui, r: Rect, label: &str, icon: Option<Icon>, size: f32, weight: Weight, color: Color) {
+    if label.is_empty() {
+        if let Some(ic) = icon {
+            ui.painter().icon(r.center(), (r.height() * 0.46).min(26.0), ic, color);
+        }
+        return;
+    }
+    let l = ui.layout_text(label, &TextStyle::new(size).weight(weight));
+    let iw = if icon.is_some() { size + 8.0 } else { 0.0 };
+    let total = l.size.x + iw;
+    let x = r.center().x - total * 0.5;
+    let cy = r.center().y;
+    if let Some(ic) = icon {
+        ui.painter().icon(vec2(x + size * 0.5, cy), size + 2.0, ic, color);
+    }
+    let y = (cy - l.size.y * 0.5).round();
+    ui.painter().text(vec2((x + iw).round(), y), &l, color);
+}
+
+/// A square or round icon button, optionally highlighted in the accent colour.
+pub(super) fn icon_button(
+    ui: &mut Ui,
+    id: Id,
+    r: Rect,
+    icon: Icon,
+    size: f32,
+    active: bool,
+    song: Option<u32>,
+    look: Look,
+) -> bool {
+    let resp = ui.interact(id, r, Sense::Click);
+    let held = resp.held || resp.pressed;
+    let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song.unwrap_or(GREEN)).alpha(0.16)), 0.75);
+    glass_at(ui, ui.make_id(("ibtn", id)), r, Corner::Capsule, mat, 0.75);
+    if held {
+        fill(ui, r, Corner::Capsule, Color::white(0.16));
+    }
+    stroke(ui, r.shrink(0.75), Corner::Capsule, 1.2, Color::white(if held { 0.6 } else { 0.3 }));
+    let color = if active { Color::hex(GREEN) } else { Color::WHITE };
+    ui.painter().icon(r.center(), size, icon, color);
+    resp.clicked()
+}
+
+
+/// Choice chips in rows of three. Returns the index picked this frame.
+pub(super) fn chips(ui: &mut Ui, look: Look, song: u32, key: &'static str, labels: &[&str], selected: usize) -> Option<usize> {
+    let w = ui.available_width();
+    let gap = 8.0;
+    let n = labels.len();
+    let rows = n.div_ceil(3).max(1);
+    let cw = if n > 0 && n <= 3 { (w - gap * (n as f32 - 1.0)) / n as f32 } else { (w - gap * 2.0) / 3.0 };
+    let mut out = None;
+    for r in 0..rows {
+        let row = ui.allocate_response(vec2(w, 42.0), Sense::Hover).rect;
+        for k in 0..3 {
+            let i = r * 3 + k;
+            if i >= n {
+                break;
+            }
+            let rr = rect(row.left() + (cw + gap) * k as f32, row.top(), cw, 40.0);
+            let on = i == selected;
+            let resp = ui.interact(ui.make_id((key, i)), rr, Sense::Click);
+            if on {
+                grad(ui, rr, Corner::Capsule, Color::white(0.32), Color::hex(song).alpha(0.45), vec2(0., 1.));
+                stroke(ui, rr.shrink(0.6), Corner::Capsule, 1.3, Color::white(0.62));
+                text_c(ui, rr, &fit(labels[i], 16), 13.0, Weight::Bold, Color::WHITE);
+            } else {
+                let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.12)), 0.8);
+                glass_at(ui, ui.make_id(("chip", key, i)), rr, Corner::Capsule, mat, 1.0);
+                stroke(ui, rr.shrink(0.65), Corner::Capsule, 1.1, Color::white(0.3));
+                text_c(ui, rr, &fit(labels[i], 16), 13.0, Weight::Medium, Color::white(0.82));
+            }
+            if resp.clicked() && !on {
+                out = Some(i);
+            }
+        }
+        ui.space(4.0);
+    }
+    out
+}
+
+// ----- frame pieces -----
+
+fn bg_targets(d: &Desk) -> (Color, Color) {
+    let e = &d.extra;
+    let idle = !d.audio.is_playing();
+    if e.amoled_idle && idle {
+        return (Color::rgb(0.0, 0.0, 0.0), Color::rgb(0.0, 0.0, 0.0));
+    }
+    match d.audio.now_playing.as_ref() {
+        None => (Color::hex(0x141126), Color::hex(0x05040a)),
+        Some(t) => {
+            let base = t.color.unwrap_or(0x3b2a7a);
+            let (h, s, _) = Color::hex(base).to_hsv();
+            let s = s.max(0.38);
+            (
+                Color::from_hsv(h, (s * 0.74).min(0.86), 0.32),
+                Color::from_hsv(h, (s * 0.55).min(0.70), 0.055),
+            )
+        }
+    }
+}
+
+fn anim_color(ctx: &mut Context, key: &'static str, target: Color, tuning: Tuning) -> Color {
+    let t = target.to_array();
+    let r = ctx.animate(Id::new((key, 0u8)), t[0], tuning);
+    let g = ctx.animate(Id::new((key, 1u8)), t[1], tuning);
+    let b = ctx.animate(Id::new((key, 2u8)), t[2], tuning);
+    Color::rgb(r, g, b)
+}
+
+fn sync_pos(m: &mut Mobile, d: &Desk, time: f64) {
+    let a = &d.audio;
+    let uri = a.now_playing.as_ref().map(|t| t.uri.as_str()).unwrap_or("");
+    let p = &mut m.pos;
+    if p.uri != uri || p.generation != a.playback_generation {
+        p.uri = uri.to_owned();
+        p.generation = a.playback_generation;
+        p.raw = a.position_ms;
+        p.base = a.position_ms;
+        p.at = time;
+        p.playing = a.is_playing();
+    } else if p.raw != a.position_ms || p.playing != a.is_playing() {
+        p.raw = a.position_ms;
+        p.base = a.position_ms;
+        p.at = time;
+        p.playing = a.is_playing();
+    }
+}
+
+fn current_ms(m: &Mobile, a: &PlayerState, time: f64) -> u64 {
+    let p = &m.pos;
+    let dur = a.duration_ms;
+    let extra = if p.playing { ((time - p.at).max(0.0) * 1000.0) as u64 } else { 0 };
+    let v = p.base.saturating_add(extra);
+    if dur > 0 { v.min(dur) } else { v }
+}
+
+fn link_route(text: &str) -> Option<Route> {
+    let trimmed = text.trim();
+    if let Some(r) = Route::link(trimmed) {
+        return Some(r);
+    }
+    // Shared text may hold a link inside a sentence.
+    for word in trimmed.split_whitespace() {
+        let w = word.trim_matches(|c: char| ",.;:!?()[]{}<>\"'".contains(c));
+        if w.starts_with("https://open.spotify.com/") || w.starts_with("spotify:") {
+            if let Some(r) = Route::link(w) {
+                return Some(r);
+            }
+        }
+    }
+    None
+}
+
+fn root_route(m: &Mobile) -> Route {
+    match m.tab {
+        Tab::Home => Route::home(),
+        Tab::Library => Route::library(),
+        Tab::Search => match m.search_active.clone().filter(|q| !q.is_empty()) {
+            Some(q) => Route::Search(q),
+            None => Route::Search(String::new()),
+        },
+    }
+}
+
+pub(super) fn select_tab(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, idx: usize) {
+    let tab = Tab::ALL[idx.min(2)];
+    m.stack.clear();
+    m.pending_dest = None;
+    m.player_open = false;
+    m.sheet = None;
+    m.tab = tab;
+    match tab {
+        Tab::Home => d.go(Route::home()),
+        Tab::Library => d.go(Route::library()),
+        Tab::Search => {
+            if let Some(q) = m.search_active.clone().filter(|q| !q.is_empty()) {
+                d.go(Route::Search(q));
+            } else if !matches!(d.route, Route::Search(_)) {
+                // The empty search page needs nothing from Spotify; it shows Last played.
+                d.route = Route::Search(String::new());
+            }
+        }
+    }
+    ctx.request_repaint();
+}
+
+/// Handles system links and Back before the page is drawn.
+fn before(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, back: bool) -> bool {
+    if let Some(uri) = m.pending_uri.take() {
+        if let Some(r) = link_route(&uri) {
+            m.pending_dest = Some(Dest::Route(r));
+            m.player_open = false;
+            m.sheet = None;
+            ctx.request_repaint();
+        }
+    }
+    if let Some(dest) = m.pending_dest.take() {
+        push_dest(m, d, dest);
+    }
+    if !back {
+        return false;
+    }
+    if m.player_open {
+        if m.sheet.is_some() {
+            m.sheet = None;
+        } else {
+            m.player_open = false;
+        }
+    } else if let Some(dest) = m.stack.pop() {
+        if matches!(dest, Dest::Route(_)) {
+            let prev = match m.stack.last() {
+                Some(Dest::Route(r)) => Some(r.clone()),
+                Some(_) => None,
+                None => Some(root_route(m)),
+            };
+            if let Some(r) = prev {
+                if matches!(r, Route::Search(ref q) if q.is_empty()) {
+                    d.route = r;
+                } else {
+                    d.go(r);
+                }
+            }
+        }
+    } else if matches!(m.tab, Tab::Search) && m.search_active.is_some() {
+        m.search_active = None;
+        m.query.clear();
+        m.query_draft.clear();
+        d.route = Route::Search(String::new());
+    } else {
+        rust_glass::move_to_back();
+    }
+    ctx.request_repaint();
+    true
+}
+
+fn after(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, delay: Option<u64>) {
+    // A sleep timer is never armed while playback is paused or stopped.
+    if d.v.sleep.is_some() && !d.audio.is_playing() {
+        d.clear_sleep(None);
+    }
+    media_sync(m, d);
+    if d.audio.is_playing() && ctx.time - m.save_at > 10.0 {
+        m.save_at = ctx.time;
+        d.save();
+    }
+    if let Some(ms) = delay {
+        ctx.request_repaint_after(Duration::from_millis(ms));
+    }
+    if d.audio.audio_loading || !d.loading.is_empty() {
+        // A spinner is on screen: keep it turning.
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+}
+
+fn pulse_runs(d: &Desk) -> bool {
+    d.extra.pulse_on && !d.extra.reduce && (!d.extra.freeze_paused || d.audio.is_playing())
+}
+
+fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk) -> Option<u64> {
+    let screen = ctx.screen;
+    let ins = ctx.insets;
+    let (top_t, bot_t) = bg_targets(d);
+    let bg_top = anim_color(ctx, "bg-top", top_t, Tuning::SMOOTH);
+    let bg_bot = anim_color(ctx, "bg-bot", bot_t, Tuning::SMOOTH);
+    if pulse_runs(d) && !ctx.theme.reduce_motion {
+        let speed = d.extra.pulse_speed.max(20) as f32 / 100.0;
+        m.pulse_phase = (m.pulse_phase + ctx.dt * 2.2 * speed).rem_euclid(std::f32::consts::TAU);
+    }
+    sync_pos(m, d, ctx.time);
+
+    let playing = d.audio.is_playing();
+    let full_player = m.player_open && d.audio.now_playing.is_some();
+    if m.player_open && !full_player {
+        m.player_open = false;
+        m.sheet = None;
+    }
+    let busy = d.audio.audio_loading || !d.loading.is_empty() || d.download.is_some() || m.pending_uri.is_some() || !d.art.settled();
+    let look = Look::of(&d.extra);
+    let bar_alpha = d.extra.bar_alpha();
+    let pulse_on = d.extra.pulse_on && !d.extra.reduce && d.extra.pulse_speed > 0;
+    let pulse_rgb = d.extra.pulse_rgb(Some(song_rgb(d)));
+    let pulse_bright = (d.extra.pulse_bright.max(20) as f32 / 100.0).clamp(0.2, 1.5);
+    let show_labels = d.extra.tab_labels;
+    let song = song_rgb(d);
+    let pulse_phase = m.pulse_phase;
+
+    // Bottom geometry, shared with the pointer handling of the bar.
+    let bar_h = 64.0;
+    let has_mini = !full_player && d.audio.now_playing.is_some();
+    let mini_h = if has_mini { 62.0 } else { 0.0 };
+    let bar_rect = rect(
+        screen.left() + 16.0,
+        screen.bottom() - ins.bottom - 12.0 - bar_h,
+        screen.width() - 32.0,
+        bar_h,
+    );
+    let mini_rect = rect(
+        screen.left() + 16.0,
+        bar_rect.top() - 8.0 - mini_h,
+        screen.width() - 32.0,
+        mini_h,
+    );
+    let content_top = ins.top + 8.0;
+    let content_bottom = if full_player {
+        screen.bottom() - ins.bottom - 8.0
+    } else {
+        (if has_mini { mini_rect.top() } else { bar_rect.top() }) - 10.0
+    };
+
+    // Tab bar hold and drag: the bubble follows the finger, holding lifts the glass.
+    let mut bubble_target = m.tab.index() as f32;
+    let mut lift_target = 0.0f32;
+    if !full_player {
+        let ptr = ctx.input.pointer;
+        let down = ctx.input.down;
+        if ctx.input.pressed {
+            if let Some(p) = ptr {
+                if bar_rect.contains(p) {
+                    m.bar_down = true;
+                    m.bar_started = ctx.time;
+                    m.bar_x = p.x;
+                    m.bar_from = m.tab.index() as f32;
+                    m.bar_drag = false;
+                }
+            }
+        }
+        if m.bar_down {
+            if let Some(p) = ptr {
+                m.bar_x = p.x;
+            }
+            let tab_w = bar_rect.width() / 3.0;
+            let start_x = bar_rect.left() + tab_w * (m.bar_from + 0.5);
+            if (m.bar_x - start_x).abs() > 10.0 {
+                m.bar_drag = true;
+            }
+            if (ctx.time - m.bar_started) > 0.08 || m.bar_drag {
+                lift_target = 1.0;
+            }
+            let pos = (m.bar_x - bar_rect.left()) / tab_w - 0.5;
+            bubble_target = if m.bar_drag { pos.clamp(-0.35, 2.35) } else { m.bar_from };
+            if !down || ctx.input.released {
+                let inside = ptr.is_some_and(|p| bar_rect.expand(6.0).contains(p));
+                let idx = (((m.bar_x - bar_rect.left()) / tab_w).floor() as i32).clamp(0, 2) as usize;
+                m.bar_down = false;
+                let was_drag = m.bar_drag;
+                m.bar_drag = false;
+                if inside {
+                    let target = if was_drag { idx } else { m.bar_from as usize };
+                    if target != m.tab.index() || was_drag {
+                        select_tab(ctx, m, d, target);
+                    }
+                    bubble_target = target as f32;
+                } else {
+                    bubble_target = m.tab.index() as f32;
+                }
+                lift_target = 0.0;
+            }
+        }
+        m.bar_lift = ctx.animate(Id::new("bar-lift"), lift_target, Tuning::SMOOTH);
+    } else {
+        m.bar_lift = 0.0;
+        if m.bar_down {
+            m.bar_down = false;
+            m.bar_drag = false;
+        }
+    }
+    let bubble = ctx.animate(Id::new("tab-bubble"), bubble_target, if m.bar_down && m.bar_drag { Tuning::SNAP } else { Tuning::BOUNCY });
+    let lift = m.bar_lift;
+    let active_tab = if m.bar_down && m.bar_drag {
+        (bubble.round().clamp(0.0, 2.0)) as usize
+    } else {
+        m.tab.index()
+    };
+
+    let mut delay: Option<u64> = if busy { Some(40) } else { None };
+    if playing {
+        let target = if full_player { 20 } else { 40 };
+        delay = Some(delay.map_or(target, |v| v.min(target)));
+    }
+    if pulse_on && pulse_runs(d) && !ctx.theme.reduce_motion {
+        delay = Some(delay.map_or(34, |v| v.min(34)));
+    }
+    if m.bar_down {
+        delay = Some(16);
+    }
+
+    region(ctx, "mobile", screen, |ui| {
+        grad(ui, screen, Corner::Radius(0.0), bg_top, bg_bot, vec2(0.0, 1.0));
+        if full_player {
+            if let Some(a) = draw_player(ui, m, d, look, ins, content_bottom) {
+                apply_player_action(m, d, a);
+            }
+            if let Some(dest) = m.pending_dest.take() {
+                push_dest(m, d, dest);
+            }
+        } else {
+            let page_rect = rect(screen.left(), content_top, screen.width(), (content_bottom - content_top).max(80.0));
+            ui.in_rect("page", page_rect, |ui| {
+                screens::page(ui, m, d, look);
+            });
+            if let Some(dest) = m.pending_dest.take() {
+                push_dest(m, d, dest);
+            }
+            if has_mini {
+                if let Some(a) = draw_mini(ui, m, d, look, mini_rect) {
+                    apply_player_action(m, d, a);
+                }
+                if let Some(dest) = m.pending_dest.take() {
+                    push_dest(m, d, dest);
+                }
+            }
+            draw_bar(
+                ui,
+                bar_rect,
+                bubble,
+                lift,
+                active_tab,
+                song,
+                bar_alpha,
+                pulse_on,
+                pulse_rgb,
+                pulse_bright,
+                pulse_phase,
+                show_labels,
+                look,
+                m.bar_down && m.bar_drag,
+            );
+        }
+    });
+    delay
+}
+
+/// Applies a control pressed in the mini player or the full player.
+fn apply_player_action(m: &mut Mobile, d: &mut Desk, a: PlayerAction) {
+    match a {
+        PlayerAction::Open => {
+            m.player_open = true;
+            m.sheet = None;
+        }
+        PlayerAction::CloseSheet => m.sheet = None,
+        PlayerAction::ClosePlayer => {
+            m.player_open = false;
+            m.sheet = None;
+            let r = root_route(m);
+            if !matches!(r, Route::Search(ref q) if q.is_empty()) {
+                d.go(r);
+            }
+        }
+        PlayerAction::Sheet(tab) => m.sheet = Some(tab),
+        PlayerAction::Device => {
+            m.player_open = false;
+            m.sheet = None;
+            let r = root_route(m);
+            if !matches!(r, Route::Search(ref q) if q.is_empty()) {
+                d.go(r);
+            }
+            m.pending_dest = Some(Dest::Connect);
+        }
+        PlayerAction::Volume(v) => d.set_volume_active(v),
+    }
+}
+
+pub(super) enum PlayerAction {
+    Open,
+    ClosePlayer,
+    CloseSheet,
+    Sheet(SheetTab),
+    Device,
+    Volume(f32),
+}
+
+pub(super) fn push_dest(m: &mut Mobile, d: &mut Desk, dest: Dest) {
+    match &dest {
+        Dest::Route(r) => {
+            if m.stack.last() != Some(&dest) {
+                d.go(r.clone());
+                m.stack.push(dest);
+            }
+        }
+        _ => m.stack.push(dest),
+    }
+}
+
+// ----- mini player -----
+
+fn draw_mini(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, r: Rect) -> Option<PlayerAction> {
+    let t = d.audio.now_playing.as_ref()?;
+    let art = t.art.clone();
+    let uri = t.uri.clone();
+    let title = if t.title.is_empty() { "Unknown".to_owned() } else { t.title.clone() };
+    let artist = if !t.artist_names.is_empty() {
+        t.artist_names.clone()
+    } else {
+        t.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
+    };
+    let playing = d.audio.is_playing();
+    let liked = is_liked(d, &uri);
+    let song = t.color.unwrap_or(0x7b5cff);
+    let dur = d.audio.duration_ms.max(t.duration_ms);
+    let pos = if dur > 0 {
+        (current_ms(m, &d.audio, ui.ctx.time).min(dur)) as f32 / dur as f32
+    } else {
+        0.0
+    };
+
+    let mut action: Option<PlayerAction> = None;
+    let mat = glass_mat(look, Material::REGULAR, Some(Color::hex(song).alpha(0.26)), 0.92);
+    glass_at(ui, ui.make_id("mini-glass"), r, Corner::Radius(28.0), mat, 0.92);
+    stroke(ui, r.shrink(0.75), Corner::Radius(27.5), 1.2, Color::white(0.32));
+    // Progress hairline along the bottom edge.
+    let line = rect(r.left() + 66.0, r.bottom() - 9.0, r.width() - 66.0 - 58.0, 2.5);
+    fill(ui, line, Corner::Capsule, Color::white(0.16));
+    if pos > 0.0 {
+        let fill_r = rect(line.left(), line.top(), line.width() * pos.clamp(0.0, 1.0), line.height());
+        fill(ui, fill_r, Corner::Capsule, Color::white(0.92));
+    }
+    let art_r = rect(r.left() + 8.0, r.center().y - 23.0, 46.0, 46.0);
+    d.cover(ui, art_r, &art, true, Icon::Music);
+    stroke(ui, art_r, Corner::Radius(23.0), 1.2, Color::white(0.25));
+    let cy = r.center().y - 2.0;
+    let text_x = art_r.right() + 12.0;
+    let room = (r.right() - 96.0 - text_x).max(40.0);
+    let max_chars = ((room / 8.6) as usize).max(6);
+    text_l(ui, text_x, cy - 9.0, &fit(&title, max_chars), 15.5, Weight::Semibold, Color::WHITE);
+    text_l(ui, text_x, cy + 10.0, &fit(&artist, max_chars + 3), 12.5, Weight::Regular, Color::white(0.68));
+
+    // Like, then the flat white play button, both at the right.
+    let pp_r = rect(r.right() - 50.0, r.center().y - 21.0, 42.0, 42.0);
+    let like_r = rect(r.right() - 88.0, r.center().y - 16.0, 32.0, 32.0);
+    if icon_button(ui, ui.make_id("mini-like"), like_r, if liked { Icon::Heart } else { Icon::HeartOutline }, 19.0, liked, Some(song), look) {
+        let t = Track { uri: uri.clone(), title: title.clone(), ..Default::default() };
+        d.like(ui.ctx, &t);
+    }
+    let pp = ui.interact(ui.make_id("mini-pp"), pp_r, Sense::Click);
+    fill(ui, pp_r, Corner::Capsule, if pp.held { Color::white(0.82) } else { Color::WHITE });
+    ui.painter().icon(pp_r.center(), 21.0, if playing { Icon::Pause } else { Icon::Play }, Color::black(0.92));
+    if pp.clicked() {
+        d.toggle();
+    }
+    // Tapping the rest of the capsule opens the player.
+    let tap = ui.interact(ui.make_id("mini-tap"), rect(r.left(), r.top(), (r.width() - 96.0).max(10.0), r.height()), Sense::Click);
+    if tap.clicked() {
+        action = Some(PlayerAction::Open);
+    }
+    action
+}
+
+// ----- bottom tab bar -----
+
+#[allow(clippy::too_many_arguments)]
+fn draw_bar(
+    ui: &mut Ui,
+    r: Rect,
+    bubble: f32,
+    lift: f32,
+    active_tab: usize,
+    song: u32,
+    bar_alpha: f32,
+    pulse_on: bool,
+    pulse_rgb: u32,
+    pulse_bright: f32,
+    pulse_phase: f32,
+    show_labels: bool,
+    look: Look,
+    dragging: bool,
+) {
+    let corner = Corner::Radius(32.0);
+    // 1. Dynamic blur and stronger bend, only in the strip behind the bar and
+    //    only while a finger holds or drags the bar.
+    if lift > 0.01 && !look.reduce_blur && !look.no_blend && !look.reduce {
+        ui.painter().blur(r.expand(2.0), corner.clone(), 16.0 * lift);
+    }
+    // 2. Song colour glow behind the glass, stronger while the pulse is high.
+    let pulse_a = if pulse_on {
+        let wave = 0.5 + 0.5 * pulse_phase.sin();
+        (0.22 + 0.55 * wave) * pulse_bright
+    } else {
+        0.0
+    };
+    if pulse_a > 0.01 {
+        glow(ui, r, corner.clone(), 12.0, Color::hex(pulse_rgb).alpha((0.45 * pulse_a).min(0.8)));
+    }
+    // 3. The one connected glass bar.
+    let mut base = Material::REGULAR;
+    base.refraction += 26.0 * lift;
+    base.depth += 8.0 * lift;
+    let mat = glass_mat(look, base, Some(Color::hex(song).alpha(0.22)), bar_alpha);
+    glass_at(ui, ui.make_id("tab-bar"), r, corner.clone(), mat, bar_alpha);
+    // 4. Outline pulse: a bright rim in the song colour that breathes.
+    if pulse_on && pulse_a > 0.01 {
+        let c = Color::hex(pulse_rgb);
+        stroke(
+            ui,
+            r.expand(1.5 - 0.5 * lift),
+            Corner::Radius(33.5),
+            2.2,
+            c.alpha((0.35 + 0.6 * pulse_a.min(1.0)).min(1.0)),
+        );
+    }
+    stroke(ui, r.shrink(0.75), Corner::Radius(31.5), 1.2, Color::white(0.26 + 0.3 * lift));
+
+    // 5. Sliding highlight bubble.
+    let tab_w = r.width() / 3.0;
+    let bcx = r.left() + tab_w * (bubble + 0.5);
+    let bw = tab_w - 12.0;
+    let bh = r.height() - 14.0;
+    let bubble_r = rect(bcx - bw * 0.5, r.center().y - bh * 0.5, bw, bh);
+    let bcolor = Color::hex(song);
+    glow(ui, bubble_r, Corner::Capsule, 18.0, bcolor.alpha(0.42 + 0.25 * lift));
+    grad(
+        ui,
+        bubble_r,
+        Corner::Capsule,
+        Color::white(0.30 + 0.12 * lift),
+        bcolor.alpha(0.34 + 0.16 * lift),
+        vec2(0.0, 1.0),
+    );
+    stroke(ui, bubble_r.shrink(0.6), Corner::Capsule, 1.4, Color::white(0.62));
+
+    // 6. Icons and labels.
+    for (i, tab) in Tab::ALL.iter().enumerate() {
+        let cx = r.left() + tab_w * (i as f32 + 0.5);
+        let active = i == active_tab;
+        let ink = if active { Color::WHITE } else { Color::white(0.56) };
+        if show_labels {
+            ui.painter().icon(vec2(cx, r.center().y - 9.0), 23.0, tab.icon(), ink);
+            text_cx(ui, cx, r.center().y + 15.0, tab.label(), 10.5, Weight::Semibold, ink);
+        } else {
+            ui.painter().icon(vec2(cx, r.center().y), 25.0, tab.icon(), ink);
+        }
+    }
+    let _ = dragging;
+}
+
+// ----- full player -----
+
+fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Insets, bottom: f32) -> Option<PlayerAction> {
+    let screen = ui.ctx.screen;
+    let time = ui.ctx.time;
+    let Some(track) = d.audio.now_playing.clone() else {
+        m.player_open = false;
+        return None;
+    };
+    let mut action: Option<PlayerAction> = None;
+    let sheet = m.sheet;
+    let a = d.audio.clone();
+    let song = track.color.unwrap_or(0x7b5cff);
+    let pad = 22.0;
+    let w = screen.width() - pad * 2.0;
+    let cx = screen.center().x;
+    let top = ins.top + 14.0;
+
+    // Header row: close chevron, where it plays from, like.
+    if icon_button(ui, ui.make_id("pl-close"), rect(pad, top, 44.0, 44.0), Icon::ChevronDown, 22.0, false, Some(song), look) {
+        action = Some(if sheet.is_some() { PlayerAction::CloseSheet } else { PlayerAction::ClosePlayer });
+    }
+    let from = if a.context_label.is_empty() { "Your queue".to_owned() } else { a.context_label.clone() };
+    text_cx(ui, cx, top + 13.0, "PLAYING FROM", 10.5, Weight::Semibold, Color::white(0.5));
+    text_cx(ui, cx, top + 29.0, &fit(&from, 24), 13.5, Weight::Semibold, Color::white(0.86));
+    let liked = is_liked(d, &track.uri);
+    if icon_button(ui, ui.make_id("pl-like"), rect(screen.right() - pad - 44.0, top, 44.0, 44.0), if liked { Icon::Heart } else { Icon::HeartOutline }, 22.0, liked, Some(song), look) {
+        d.like(ui.ctx, &track);
+    }
+
+    let header_bottom = top + 50.0;
+    if let Some(tab) = sheet {
+        // The sheet takes the rest of the screen under the header.
+        let sheet_r = rect(screen.left(), header_bottom + 4.0, screen.width(), (bottom - header_bottom - 4.0).max(120.0));
+        if let Some(a2) = draw_sheet(ui, m, d, look, sheet_r, tab, &a, song, time, ins) {
+            action = Some(a2);
+        }
+        return action;
+    }
+
+    // Art with a song coloured glow and the dark wash that carries the title.
+    let art_size = w.min((bottom - header_bottom) * 0.46).min(420.0);
+    let art_r = rect(cx - art_size * 0.5, header_bottom + 4.0, art_size, art_size);
+    glow(ui, art_r, Corner::Radius(30.0), 46.0, Color::hex(song).alpha(0.55));
+    d.cover(ui, art_r, &track.art, false, Icon::Music);
+    grad(ui, art_r, Corner::Radius(30.0), Color::black(0.0), Color::black(0.86), vec2(0.0, 1.0));
+    stroke(ui, art_r.shrink(0.75), Corner::Radius(30.0), 1.2, Color::white(0.22));
+    let title = if track.title.is_empty() { "Unknown".to_owned() } else { track.title.clone() };
+    let artist = if !track.artist_names.is_empty() {
+        track.artist_names.clone()
+    } else {
+        track.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
+    };
+    let max_chars = ((art_size / 13.0) as usize).max(8);
+    text_l(ui, art_r.left() + 20.0, art_r.bottom() - 58.0, &fit(&title, max_chars), 25.0, Weight::Bold, Color::WHITE);
+    text_l(ui, art_r.left() + 20.0, art_r.bottom() - 28.0, &fit(&artist, max_chars + 4), 15.0, Weight::Medium, Color::white(0.8));
+
+    // Progress: slim bar, drag anywhere on it to seek.
+    let dur = a.duration_ms.max(track.duration_ms);
+    let bar_y = art_r.bottom() + 30.0;
+    let bar = rect(pad, bar_y, w, 5.0);
+    let hit = rect(pad - 8.0, bar_y - 16.0, w + 16.0, 37.0);
+    let resp = ui.interact(ui.make_id("pl-seek"), hit, Sense::Click);
+    if resp.held {
+        if let Some(p) = resp.pointer {
+            m.seek_frac = Some(((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0));
+        }
+    }
+    if !ui.ctx.input.down {
+        if let Some(frac) = m.seek_frac.take() {
+            if dur > 0 {
+                d.seek_active((frac as f64 * dur as f64) as u64);
+            }
+        }
+    }
+    let pos = if let Some(frac) = m.seek_frac {
+        (frac as f64 * dur as f64) as u64
+    } else {
+        let now = current_ms(m, &a, time);
+        if dur > 0 { now.min(dur) } else { now }
+    };
+    let frac = if dur > 0 { (pos as f32 / dur as f32).clamp(0.0, 1.0) } else { 0.0 };
+    fill(ui, bar, Corner::Capsule, Color::white(0.22));
+    if frac > 0.0 {
+        let fr = rect(bar.left(), bar.top(), (bar.width() * frac).max(5.0), bar.height());
+        grad(ui, fr, Corner::Capsule, Color::WHITE, Color::white(0.8), vec2(1.0, 0.0));
+        let knob = vec2(fr.right(), bar.center().y);
+        ui.painter().shadow(Rect::from_center_size(knob, vec2(14.0, 14.0)), Corner::Capsule, 8.0, Color::white(0.55));
+        fill(ui, Rect::from_center_size(knob, vec2(11.0, 11.0)), Corner::Capsule, Color::WHITE);
+    }
+    let ty = bar_y + 22.0;
+    text_l(ui, bar.left(), ty, &mmss(pos), 12.5, Weight::Medium, Color::white(0.70));
+    text_r(ui, bar.right(), ty, &mmss(dur.saturating_sub(pos)), 12.5, Weight::Medium, Color::white(0.70));
+
+    // Transport: flat white controls.
+    let ctl_y = ty + 54.0;
+    let playing = a.is_playing();
+    let shuffle_on = a.shuffle;
+    if icon_button(ui, ui.make_id("pl-shuffle"), rect(pad, ctl_y - 22.0, 46.0, 46.0), Icon::Shuffle, 21.0, shuffle_on, Some(song), look) {
+        d.set_shuffle_active(!shuffle_on);
+    }
+    let repeat_icon = if a.repeat == RepeatMode::Track { Icon::RepeatOne } else { Icon::Repeat };
+    if icon_button(ui, ui.make_id("pl-repeat"), rect(screen.right() - pad - 46.0, ctl_y - 22.0, 46.0, 46.0), repeat_icon, 21.0, a.repeat != RepeatMode::Off, Some(song), look) {
+        d.cycle_repeat_active();
+    }
+    let back_r = rect(cx - 118.0, ctl_y - 26.0, 52.0, 52.0);
+    let next_r = rect(cx + 66.0, ctl_y - 26.0, 52.0, 52.0);
+    let back = ui.interact(ui.make_id("pl-prev"), back_r, Sense::Click);
+    ui.painter().icon(back_r.center(), 32.0, Icon::SkipBack, if back.held { Color::white(0.6) } else { Color::WHITE });
+    if back.clicked() {
+        d.player.send(PlayerCommand::Previous);
+    }
+    let next = ui.interact(ui.make_id("pl-next"), next_r, Sense::Click);
+    ui.painter().icon(next_r.center(), 32.0, Icon::SkipForward, if next.held { Color::white(0.6) } else { Color::WHITE });
+    if next.clicked() {
+        d.player.send(PlayerCommand::Next);
+    }
+    // The big white play disc with a song coloured glow behind it.
+    let play_r = Rect::from_center_size(vec2(cx, ctl_y), vec2(72.0, 72.0));
+    let play = ui.interact(ui.make_id("pl-play"), play_r, Sense::Click);
+    glow(ui, play_r.shrink(2.0), Corner::Capsule, 18.0, Color::hex(song).alpha(0.6));
+    grad(
+        ui,
+        play_r,
+        Corner::Capsule,
+        if play.held { Color::white(0.84) } else { Color::WHITE },
+        Color::white(0.88),
+        vec2(0.0, 1.0),
+    );
+    stroke(ui, play_r.shrink(1.0), Corner::Capsule, 2.0, Color::white(0.95));
+    ui.painter().icon(play_r.center(), 32.0, if playing { Icon::Pause } else { Icon::Play }, Color::black(0.92));
+    if play.clicked() {
+        d.toggle();
+    }
+
+    // Volume slider.
+    let vol_y = ctl_y + 58.0;
+    let vol = d.audio.volume.clamp(0.0, 1.0);
+    ui.painter().icon(vec2(pad + 10.0, vol_y), 19.0, if vol <= 0.001 { Icon::VolumeX } else { Icon::Volume }, Color::white(0.72));
+    let vbar = rect(pad + 30.0, vol_y - 2.5, w - 34.0, 5.0);
+    let vhit = rect(vbar.left() - 8.0, vol_y - 18.0, vbar.width() + 16.0, 36.0);
+    let vresp = ui.interact(ui.make_id("pl-vol"), vhit, Sense::Click);
+    let mut shown = vol;
+    if vresp.held {
+        if let Some(p) = vresp.pointer {
+            let v = ((p.x - vbar.left()) / vbar.width()).clamp(0.0, 1.0);
+            shown = v;
+            if (v - m.vol_last).abs() >= 0.03 {
+                m.vol_last = v;
+                action = Some(PlayerAction::Volume(v));
+            }
+        }
+    }
+    if vresp.released && (shown - m.vol_last).abs() >= 0.005 {
+        m.vol_last = shown;
+        action = Some(PlayerAction::Volume(shown));
+    }
+    fill(ui, vbar, Corner::Capsule, Color::white(0.2));
+    if shown > 0.0 {
+        let vr = rect(vbar.left(), vbar.top(), (vbar.width() * shown).max(5.0), vbar.height());
+        fill(ui, vr, Corner::Capsule, Color::WHITE);
+        fill(ui, Rect::from_center_size(vec2(vr.right(), vbar.center().y), vec2(11.0, 11.0)), Corner::Capsule, Color::WHITE);
+    }
+
+    // Lyrics, device and queue pills along the bottom.
+    let row_y = (bottom - 48.0).max(vol_y + 40.0);
+    let row_h = 48.0;
+    let dev_w = (w - 92.0 - 92.0 - 16.0).max(100.0);
+    let lyr_r = rect(pad, row_y, 92.0, row_h);
+    let dev_r = rect(pad + 92.0 + 8.0, row_y, dev_w, row_h);
+    let q_r = rect(screen.right() - pad - 92.0, row_y, 92.0, row_h);
+    if pill_button(ui, ui.make_id("pl-lyrics"), lyr_r, "Lyrics", Some(Icon::Lyrics), PillKind::Glass, Some(song), look) {
+        action = Some(PlayerAction::Sheet(SheetTab::Lyrics));
+    }
+    if pill_button(ui, ui.make_id("pl-queue"), q_r, "Queue", Some(Icon::MusicQueue), PillKind::Glass, Some(song), look) {
+        action = Some(PlayerAction::Sheet(SheetTab::Queue));
+    }
+    let dev = device_label();
+    if pill_button(ui, ui.make_id("pl-device"), dev_r, &fit(&dev, ((dev_w - 40.0) / 7.6).max(6.0) as usize), Some(Icon::Devices), PillKind::Quiet, Some(song), look) {
+        action = Some(PlayerAction::Device);
+    }
+    action
+}
+
+// ----- sheet: lyrics, queue, timer -----
+
+#[allow(clippy::too_many_arguments)]
+fn draw_sheet(
+    ui: &mut Ui,
+    m: &mut Mobile,
+    d: &mut Desk,
+    look: Look,
+    r: Rect,
+    tab: SheetTab,
+    a: &PlayerState,
+    song: u32,
+    time: f64,
+    ins: Insets,
+) -> Option<PlayerAction> {
+    let action: Option<PlayerAction> = None;
+    let mat = glass_mat(look, Material::THICK, Some(Color::hex(song).alpha(0.28)), 0.95);
+    glass_at(ui, ui.make_id("sheet-glass"), r, Corner::Radius(32.0), mat, 0.95);
+    stroke(ui, r.shrink(0.75), Corner::Radius(31.5), 1.3, Color::white(0.3));
+
+    // Tabs inside the sheet.
+    let tabs_r = rect(r.left() + 16.0, r.top() + 14.0, r.width() - 32.0, 44.0);
+    let tw = tabs_r.width() / 3.0;
+    let mut switch_to: Option<SheetTab> = None;
+    for (i, t) in SheetTab::ALL.iter().enumerate() {
+        let tr = rect(tabs_r.left() + tw * i as f32 + 4.0, tabs_r.top(), tw - 8.0, tabs_r.height());
+        let active = *t == tab;
+        let resp = ui.interact(ui.make_id(("sheet-tab", i)), tr, Sense::Click);
+        if active {
+            grad(ui, tr, Corner::Capsule, Color::white(0.30), Color::hex(song).alpha(0.42), vec2(0.0, 1.0));
+            stroke(ui, tr.shrink(0.6), Corner::Capsule, 1.3, Color::white(0.6));
+        }
+        text_c(ui, tr, t.label(), 14.5, if active { Weight::Bold } else { Weight::Medium }, if active { Color::WHITE } else { Color::white(0.62) });
+        if resp.clicked() && !active {
+            switch_to = Some(*t);
+        }
+    }
+    if let Some(t) = switch_to {
+        m.sheet = Some(t);
+    }
+
+    let body = rect(
+        r.left() + 16.0,
+        tabs_r.bottom() + 8.0,
+        r.width() - 32.0,
+        (r.bottom() - tabs_r.bottom() - 8.0 - ins.bottom.min(24.0) - 8.0).max(80.0),
+    );
+    match tab {
+        SheetTab::Lyrics => {
+            let uri = a.now_playing.as_ref().map(|t| t.uri.clone()).unwrap_or_default();
+            let lr = Route::Lyrics(uri);
+            d.ensure(&lr);
+            let page = d.pages.get(&lr).cloned();
+            let err = d.errors.get(&lr).copied();
+            let pos = current_ms(m, a, time);
+            ui.in_rect("sheet-lyrics", body, |ui| match page.as_deref() {
+                Some(Page::Lyrics(l)) => {
+                    if l.lines.is_empty() {
+                        text_cx(ui, body.center().x, body.top() + 40.0, "No lyrics for this song.", 15.0, Weight::Medium, Color::white(0.62));
+                    } else {
+                        let active = playback::active_line(l, pos);
+                        ScrollArea::new().id("lyrics-scroll").show(ui, |ui| {
+                            ui.space(6.0);
+                            for (i, line) in l.lines.iter().enumerate() {
+                                let is_on = active == Some(i);
+                                let resp = ui.allocate_response(vec2(ui.available_width(), 46.0), Sense::Click);
+                                let lr = resp.rect;
+                                let s = if line.words.trim().is_empty() { "♪" } else { line.words.trim() };
+                                if is_on {
+                                    let l = ui.layout_text(&fit(s, 40), &TextStyle::new(21.0).weight(Weight::Bold));
+                                    let x = (lr.left() + 6.0).round();
+                                    let y = (lr.center().y - l.size.y * 0.5).round();
+                                    ui.painter().text(vec2(x, y), &l, Color::WHITE);
+                                } else {
+                                    let dim = if active.is_some_and(|a| a > i) { 0.36 } else { 0.58 };
+                                    text_l(ui, lr.left() + 6.0, lr.center().y, &fit(s, 46), 16.5, Weight::Medium, Color::white(dim));
+                                }
+                                if resp.clicked() && l.sync_type != "UNSYNCED" {
+                                    d.seek_active(line.start_ms);
+                                }
+                            }
+                            ui.space(30.0);
+                        });
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    if let Some(e) = err {
+                        text_cx(ui, body.center().x, body.top() + 40.0, friendly(e), 14.0, Weight::Medium, Color::white(0.66));
+                    } else {
+                        text_cx(ui, body.center().x, body.top() + 40.0, "Loading lyrics…", 14.5, Weight::Medium, Color::white(0.66));
+                    }
+                }
+            });
+        }
+        SheetTab::Queue => {
+            // Pills: Shuffle, Repeat, Timer.
+            let pills_y = body.top();
+            let pw = (body.width() - 16.0) / 3.0;
+            let shuffle_on = a.shuffle;
+            let rep_label = match a.repeat {
+                RepeatMode::Off => "Repeat: Off",
+                RepeatMode::Context => "Repeat: All",
+                RepeatMode::Track => "Repeat: One",
+            };
+            if pill_button(ui, ui.make_id("q-shuffle"), rect(body.left(), pills_y, pw, 42.0), "Shuffle", Some(Icon::Shuffle), if shuffle_on { PillKind::Accent } else { PillKind::Glass }, Some(song), look) {
+                d.set_shuffle_active(!shuffle_on);
+            }
+            if pill_button(ui, ui.make_id("q-repeat"), rect(body.left() + pw + 8.0, pills_y, pw, 42.0), rep_label, Some(Icon::Repeat), if a.repeat != RepeatMode::Off { PillKind::Accent } else { PillKind::Glass }, Some(song), look) {
+                d.cycle_repeat_active();
+            }
+            if pill_button(ui, ui.make_id("q-timer"), rect(body.left() + (pw + 8.0) * 2.0, pills_y, pw, 42.0), "Timer", Some(Icon::Clock), PillKind::Glass, Some(song), look) {
+                m.sheet = Some(SheetTab::Timer);
+            }
+            let list_r = rect(body.left(), pills_y + 50.0, body.width(), (body.bottom() - pills_y - 50.0).max(60.0));
+            let upcoming = d.queue_shown(ui.ctx);
+            let autoplay = a.autoplay;
+            let mut play_index: Option<usize> = None;
+            ui.in_rect("q-list", list_r, |ui| {
+                ScrollArea::new().id("queue-scroll").show(ui, |ui| {
+                    text_l(ui, 2.0, 16.0, "Next up", 17.0, Weight::Bold, Color::WHITE);
+                    ui.space(26.0);
+                    if upcoming.is_empty() {
+                        text_l(ui, 2.0, 24.0, "Nothing is next.", 14.0, Weight::Medium, Color::white(0.62));
+                        text_l(ui, 2.0, 46.0, if autoplay { "Autoplay will pick similar songs." } else { "Turn on autoplay in Audio settings." }, 13.0, Weight::Regular, Color::white(0.5));
+                        ui.space(50.0);
+                    }
+                    for (i, item) in upcoming.iter().enumerate() {
+                        let t = &item.track;
+                        let art = t.art.clone();
+                        let title = if t.title.is_empty() { "Unknown".to_owned() } else { t.title.clone() };
+                        let artist = if !t.artist_names.is_empty() {
+                            t.artist_names.clone()
+                        } else {
+                            t.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
+                        };
+                        let dur = t.duration_ms;
+                        let resp = ui.allocate_response(vec2(ui.available_width(), 56.0), Sense::Click);
+                        let rr = resp.rect;
+                        if resp.held {
+                            fill(ui, rr, Corner::Radius(14.0), Color::white(0.08));
+                        }
+                        let ar = rect(rr.left() + 2.0, rr.center().y - 21.0, 42.0, 42.0);
+                        d.cover(ui, ar, &art, true, Icon::Music);
+                        let max_chars = (((rr.width() - 110.0) / 8.0) as usize).max(6);
+                        text_l(ui, ar.right() + 10.0, rr.center().y - 9.0, &fit(&title, max_chars), 14.5, Weight::Semibold, Color::WHITE);
+                        text_l(ui, ar.right() + 10.0, rr.center().y + 9.0, &fit(&artist, max_chars + 3), 12.0, Weight::Regular, Color::white(0.62));
+                        text_r(ui, rr.right() - 4.0, rr.center().y, &mmss(dur), 12.0, Weight::Regular, Color::white(0.55));
+                        if resp.clicked() {
+                            play_index = Some(i);
+                        }
+                    }
+                    ui.space(20.0);
+                });
+            });
+            if let Some(i) = play_index {
+                d.play_next_up(ui.ctx, i);
+            }
+        }
+        SheetTab::Timer => {
+            ui.in_rect("sheet-timer", body, |ui| {
+                ScrollArea::new().id("timer-scroll").show(ui, |ui| {
+                    let playing = a.is_playing();
+                    let status = d.sleep_status();
+                    text_l(ui, 4.0, 16.0, "Sleep timer", 19.0, Weight::Bold, Color::WHITE);
+                    ui.space(24.0);
+                    if let Some(s) = &status {
+                        text_l(ui, 4.0, 18.0, &format!("Stops in {s}"), 15.0, Weight::Semibold, Color::hex(GREEN));
+                        ui.space(28.0);
+                    } else {
+                        text_l(ui, 4.0, 16.0, "Stops playback after the chosen time.", 13.5, Weight::Regular, Color::white(0.62));
+                        ui.space(26.0);
+                    }
+                    if !playing {
+                        text_l(ui, 4.0, 14.0, "Start a song first. The timer is never armed while paused.", 13.0, Weight::Medium, Color::white(0.64));
+                        ui.space(28.0);
+                    }
+                    let full_w = ui.available_width();
+                    ui.add_enabled(playing && status.is_none(), |ui| {
+                        let mins = [5u64, 10, 15, 20, 30, 45, 60, 90];
+                        let gap = 8.0;
+                        let bw = (full_w - gap * 3.0) / 4.0;
+                        for row in mins.chunks(4) {
+                            ui.horizontal(|ui| {
+                                for &min in row {
+                                    let resp = ui.allocate_response(vec2(bw, 46.0), Sense::Click);
+                                    let rr = resp.rect;
+                                    let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.2)), 0.85);
+                                    glass_at(ui, ui.make_id(("timer-min", min)), rr, Corner::Capsule, mat, 1.0);
+                                    stroke(ui, rr.shrink(0.7), Corner::Capsule, 1.2, Color::white(0.36));
+                                    text_c(ui, rr, &format!("{min} min"), 13.5, Weight::Semibold, Color::WHITE);
+                                    if resp.clicked() {
+                                        d.set_sleep_minutes(ui.ctx, min);
+                                    }
+                                }
+                            });
+                            ui.space(gap);
+                        }
+                        let slot = ui.allocate_response(vec2(full_w, 48.0), Sense::Hover).rect;
+                        if pill_button(ui, ui.make_id("timer-track"), slot, "End of this track", Some(Icon::Music), PillKind::Glass, Some(song), look) {
+                            d.set_sleep_end_of_track(ui.ctx);
+                        }
+                        ui.space(8.0);
+                    });
+                    if status.is_some() && d.sleep_status().is_some() {
+                        let slot = ui.allocate_response(vec2(full_w, 48.0), Sense::Hover).rect;
+                        if pill_button(ui, ui.make_id("timer-off"), slot, "Turn timer off", Some(Icon::Close), PillKind::Quiet, Some(song), look) {
+                            d.clear_sleep(Some(ui.ctx));
+                        }
+                        ui.space(8.0);
+                    }
+                    ui.space(24.0);
+                });
+            });
+        }
+    }
+    action
+}
+
+// ----- sign-in screen -----
+
+fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -> LoginAction {
+    let screen = ctx.screen;
+    let ins = ctx.insets;
+    let mut action = LoginAction::None;
+    let w = (screen.width() - 56.0).min(400.0);
+    let x = (screen.width() - w) * 0.5;
+    let cx = screen.center().x;
+    let ex = Extras::default();
+    let look = Look::of(&ex);
+
+    region(ctx, "login", screen, |ui| {
+        grad(ui, screen, Corner::Radius(0.0), Color::hex(0x1b1338), Color::hex(0x05040b), vec2(0.0, 1.0));
+        glow(ui, rect(cx - 180.0, ins.top + 30.0, 360.0, 300.0), Corner::Capsule, 110.0, Color::hex(GREEN).alpha(0.16));
+        // Mark: green disc with three black waves.
+        let cy0 = ins.top + 150.0;
+        let disc = Rect::from_center_size(vec2(cx, cy0), vec2(96.0, 96.0));
+        glow(ui, disc, Corner::Capsule, 30.0, Color::hex(GREEN).alpha(0.5));
+        fill(ui, disc, Corner::Capsule, Color::hex(GREEN));
+        for (i, k) in [0.64f32, 0.52, 0.40].iter().enumerate() {
+            let yy = cy0 - 15.0 + i as f32 * 15.0;
+            let hw = 48.0 * k;
+            stroke(ui, rect(cx - hw, yy, hw * 2.0, 11.5), Corner::Capsule, 6.0, Color::hex(0x050505));
+        }
+        text_cx(ui, cx, cy0 + 78.0, "Rustify", 42.0, Weight::Bold, Color::WHITE);
+        text_cx(ui, cx, cy0 + 110.0, "Spotify in liquid glass", 14.0, Weight::Medium, Color::white(0.62));
+        let y = cy0 + 160.0;
+
+        if proxy.is_none() {
+            match auth {
+                Auth::Checking => {
+                    text_cx(ui, cx, y, "Connecting to Spotify…", 17.0, Weight::Semibold, Color::white(0.9));
+                    let dots = 1 + ((ui.ctx.time * 2.0) as usize % 3);
+                    text_cx(ui, cx, y + 30.0, &".".repeat(dots), 22.0, Weight::Bold, Color::hex(GREEN));
+                }
+                Auth::Waiting { code, url, base, end } => {
+                    text_cx(ui, cx, y, "Connect Spotify", 24.0, Weight::Bold, Color::WHITE);
+                    text_cx(ui, cx, y + 30.0, "Enter this code on the pairing page.", 13.5, Weight::Regular, Color::white(0.66));
+                    let box_r = rect(x, y + 52.0, w, 86.0);
+                    let mat = glass_mat(look, Material::REGULAR, Some(Color::hex(GREEN).alpha(0.22)), 0.9);
+                    glass_at(ui, ui.make_id("login-code"), box_r, Corner::Radius(26.0), mat, 1.0);
+                    stroke(ui, box_r.shrink(0.8), Corner::Radius(25.5), 1.2, Color::white(0.34));
+                    text_cx(ui, cx, box_r.center().y, code, 38.0, Weight::Bold, Color::hex(GREEN));
+                    text_cx(ui, cx, box_r.bottom() + 22.0, base, 12.5, Weight::Medium, Color::white(0.58));
+                    let open_r = rect(x, box_r.bottom() + 46.0, w, 54.0);
+                    if pill_button(ui, ui.make_id("login-open"), open_r, "Open in browser", Some(Icon::Link), PillKind::Accent, None, look) {
+                        if url.starts_with("https://") {
+                            ui.ctx.host_commands.push(HostCommand::OpenUrl(url.clone()));
+                        }
+                    }
+                    let secs = end.saturating_duration_since(Instant::now()).as_secs();
+                    text_cx(
+                        ui,
+                        cx,
+                        open_r.bottom() + 30.0,
+                        &format!("Waiting for approval · {}:{:02}", secs / 60, secs % 60),
+                        13.5,
+                        Weight::Medium,
+                        Color::white(0.62),
+                    );
+                    let cancel_r = rect(x, open_r.bottom() + 56.0, w, 48.0);
+                    if pill_button(ui, ui.make_id("login-cancel"), cancel_r, "Cancel", None, PillKind::Quiet, None, look) {
+                        action = LoginAction::Cancel;
+                    }
+                }
+                other => {
+                    let msg = match other {
+                        Auth::Start(s) => *s,
+                        _ => "Connect your Spotify account to get started.",
+                    };
+                    text_cx(ui, cx, y, "Welcome", 26.0, Weight::Bold, Color::WHITE);
+                    let l = ui.layout_text(msg, &TextStyle::new(14.0).wrap(w));
+                    let py = y + 28.0;
+                    ui.painter().text(vec2((cx - l.size.x * 0.5).round(), py), &l, Color::white(0.7));
+                    let sign_r = rect(x, py + l.size.y + 22.0, w, 56.0);
+                    if pill_button(ui, ui.make_id("login-signin"), sign_r, "Sign in with Spotify", Some(Icon::Play), PillKind::Accent, None, look) {
+                        action = LoginAction::SignIn;
+                    }
+                    let mut next_y = sign_r.bottom() + 12.0;
+                    if !signed_out().exists() {
+                        let retry_r = rect(x, next_y, w, 46.0);
+                        if pill_button(ui, ui.make_id("login-retry"), retry_r, "Retry saved login", None, PillKind::Glass, None, look) {
+                            action = LoginAction::Retry;
+                        }
+                        next_y = retry_r.bottom() + 10.0;
+                    }
+                    let proxy_r = rect(x, next_y, w, 44.0);
+                    if pill_button(ui, ui.make_id("login-proxy"), proxy_r, "Proxy settings", Some(Icon::Sliders), PillKind::Quiet, None, look) {
+                        *proxy = Some(proxy::Form::default());
+                    }
+                }
+            }
+        }
+        if let Some(form) = proxy.as_mut() {
+            fill(ui, screen, Corner::Radius(0.0), Color::black(0.72));
+            let panel = rect(x, ins.top + 240.0, w, 366.0);
+            let mat = glass_mat(look, Material::THICK, None, 0.96);
+            glass_at(ui, ui.make_id("proxy-panel"), panel, Corner::Radius(28.0), mat, 1.0);
+            stroke(ui, panel.shrink(0.8), Corner::Radius(27.5), 1.2, Color::white(0.34));
+            text_l(ui, panel.left() + 18.0, panel.top() + 28.0, "Proxy settings", 20.0, Weight::Bold, Color::WHITE);
+            form.mode(ui, rect(panel.left() + 18.0, panel.top() + 52.0, panel.width() - 36.0, 38.0));
+            let typing = form.typing;
+            ui.in_rect(
+                "proxy-fields",
+                rect(panel.left() + 18.0, panel.top() + 102.0, panel.width() - 36.0, 140.0),
+                |ui| form.fields(ui),
+            );
+            let apply_r = rect(panel.left() + 18.0, panel.top() + 256.0, panel.width() - 36.0, 48.0);
+            let ready = form.ready();
+            let applied = ui.add_enabled(ready, |ui| {
+                pill_button(ui, ui.make_id("proxy-apply"), apply_r, "Apply and reconnect", None, PillKind::Accent, None, look)
+            }) && form.apply(ui.ctx);
+            let cancel_r = rect(panel.left() + 18.0, panel.top() + 310.0, panel.width() - 36.0, 42.0);
+            if applied || pill_button(ui, ui.make_id("proxy-cancel"), cancel_r, "Cancel", None, PillKind::Quiet, None, look) || (!typing && ui.ctx.input.take_key(Key::Escape)) {
+                *proxy = None;
+            }
+            if applied {
+                action = LoginAction::ApplyProxy;
+            }
+        }
+        text_cx(ui, cx, screen.bottom() - ins.bottom - 18.0, "Version 0.2.6 · English", 11.5, Weight::Medium, Color::white(0.35));
+    });
+    action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobile_extras_defaults_are_ready_for_the_phone() {
+        let e = Extras::default();
+        assert_eq!(e.bar_opacity, 88);
+        assert!((e.bar_alpha() - 0.88).abs() < 0.001);
+        assert!(e.pulse_on && e.pulse_auto);
+        assert_eq!(e.pulse_color, GREEN);
+        assert_eq!(e.pulse_speed, 100);
+        assert_eq!(e.pulse_bright, 100);
+        assert!(e.gpu_splash);
+        assert!(e.tab_labels);
+        assert!(!e.amoled_idle && !e.reduce_blur && !e.no_blend && e.freeze_paused);
+        let mut low = e.clone();
+        low.bar_opacity = 10;
+        assert!((low.bar_alpha() - 0.45).abs() < 0.001);
+        let mut high = e.clone();
+        high.bar_opacity = 255;
+        assert!((high.bar_alpha() - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn pulse_colour_follows_the_song_or_stays_fixed() {
+        let mut e = Extras::default();
+        e.pulse_auto = true;
+        assert_eq!(e.pulse_rgb(Some(0x112233)), 0x112233);
+        assert_eq!(e.pulse_rgb(None), GREEN);
+        e.pulse_auto = false;
+        e.pulse_color = 0xFF00AA;
+        assert_eq!(e.pulse_rgb(Some(0x112233)), 0xFF00AA);
+    }
+
+    #[test]
+    fn labels_are_cut_with_an_ellipsis() {
+        assert_eq!(fit("abcdef", 4), "abc…");
+        assert_eq!(fit("abc", 4), "abc");
+        assert_eq!(fit("", 4), "");
+    }
+
+    #[test]
+    fn times_are_readable() {
+        assert_eq!(mmss(0), "0:00");
+        assert_eq!(mmss(65_000), "1:05");
+        assert_eq!(long_time(120_000), "2 min");
+        assert_eq!(long_time(3_600_000), "1 hr 0 min");
+        assert_eq!(long_time(5_400_000), "1 hr 30 min");
+    }
+
+    #[test]
+    fn shared_links_open_pages_and_plain_words_do_not() {
+        assert!(link_route("https://open.spotify.com/track/abc").is_some());
+        assert!(link_route("spotify:album:xyz").is_some());
+        assert!(link_route("  look at https://open.spotify.com/playlist/123  ").is_some());
+        assert!(link_route("hello world").is_none());
+        assert!(link_route("").is_none());
+    }
+
+    #[test]
+    fn glass_switches_change_the_material() {
+        let mut e = Extras::default();
+        let normal = glass_mat(Look::of(&e), Material::REGULAR, None, 1.0);
+        assert!(normal.refraction > 0.0);
+        e.reduce_blur = true;
+        let calm = glass_mat(Look::of(&e), Material::REGULAR, None, 1.0);
+        assert!(calm.blur <= 3.0);
+        e.no_blend = true;
+        let flat = glass_mat(Look::of(&e), Material::REGULAR, None, 1.0);
+        assert_eq!(flat.refraction, 0.0);
+        assert_eq!(flat.outer_refraction, 0.0);
+        assert_eq!(flat.dispersion, 0.0);
+        assert_eq!(flat.light_spill, 0.0);
+    }
+
+    #[test]
+    fn detail_bands_match_the_six_stored_gains() {
+        assert_eq!(Desk::mobile_eq_detail_labels().len(), Extras::default().eq_detail.len());
+        assert_eq!(Desk::mobile_eq_labels().len(), Extras::default().eq_gains.len());
+        assert_eq!(Desk::mobile_eq_detail_labels(), ["30", "95", "250", "630", "4.8k", "8k"]);
+    }
+}

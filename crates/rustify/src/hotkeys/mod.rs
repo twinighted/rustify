@@ -18,6 +18,32 @@ use macos as imp;
 #[cfg(windows)]
 use windows as imp;
 
+/// Android has no global shortcuts outside the app.
+#[cfg(target_os = "android")]
+mod android {
+    use super::Report;
+    use crate::shortcuts::{Action, Shortcut};
+
+    pub struct Listener;
+
+    impl Listener {
+        pub fn configure(&self) -> bool {
+            false
+        }
+    }
+
+    pub fn start(_keys: Vec<(Action, Shortcut)>, _report: Report) -> Option<Listener> {
+        None
+    }
+
+    pub fn kept_by_desktop() -> bool {
+        false
+    }
+}
+
+#[cfg(target_os = "android")]
+use android as imp;
+
 /// Actions with the keys they shall have.
 pub type Keys = Vec<(Action, Shortcut)>;
 
@@ -72,6 +98,7 @@ impl Hotkeys {
     }
 
     /// Opens the window of the desktop where the keys are changed, when it has one.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn configure(&self) -> bool {
         self.listener.as_ref().is_some_and(imp::Listener::configure)
     }

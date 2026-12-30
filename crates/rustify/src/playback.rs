@@ -1378,7 +1378,7 @@ impl Desk {
         })
     }
     /// What comes next, with songs already where they were just dragged to.
-    fn queue_shown(&mut self, ctx: &mut Context) -> Arc<Vec<UpcomingItem>> {
+    pub(crate) fn queue_shown(&mut self, ctx: &mut Context) -> Arc<Vec<UpcomingItem>> {
         let real = self.audio.upcoming.clone();
         if let Some((moved, until)) = &self.v.queue_moved {
             let order = |list: &[UpcomingItem]| list.iter().map(|i| i.track.uri.clone()).collect::<Vec<_>>();

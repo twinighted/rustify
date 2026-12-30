@@ -35,6 +35,8 @@
 
 #![warn(missing_docs)]
 
+#[cfg(target_os = "android")]
+mod android;
 pub mod accessibility;
 pub mod animation;
 pub mod app;
@@ -43,12 +45,12 @@ pub mod color;
 pub mod context;
 pub mod geometry;
 pub(crate) mod gpu;
-mod raster;
 pub mod headless;
 pub mod icon;
 pub mod input;
 pub mod material;
 pub mod paint;
+mod raster;
 pub mod text;
 pub mod theme;
 pub mod ui;
@@ -59,10 +61,15 @@ pub mod widgets;
 #[doc = include_str!("../GUIDE.md")]
 pub mod guide {}
 
-pub use app::{App, FrameInfo, FrameStats, FrameTimes, GraphicsNote, Options, Quality, WindowIcon, run};
+pub use app::{App, FrameInfo, FrameStats, FrameTimes, GraphicsNote, Options, Quality, WindowIcon};
+#[cfg(not(target_os = "android"))]
+pub use app::run;
+#[cfg(target_os = "android")]
+pub use app::run_android;
 pub use color::Color;
-pub use context::{Context, Id, Order, Response, Sense, Waker};
+pub use context::{Context, Id, Insets, Order, Response, Sense, Waker};
 pub use geometry::{Rect, Vec2, rect, vec2};
+pub use gpu::SplashScene;
 pub use icon::Icon;
 pub use material::{Corner, Glass, GlassShape, Material};
 pub use paint::{ImageId, Painter};
@@ -70,6 +77,94 @@ pub use theme::{Surface, Theme};
 pub use ui::{Ui, Widget};
 /// The windowing library rust-glass runs on, for [`App::window_created`].
 pub use winit;
+
+/// Sets the wave mask of the splash logo: coverage values, one byte per pixel,
+/// row by row. Call it before the first window is created. Kept static because
+/// the shader uploads it once with the renderer.
+pub fn set_splash_mask(bytes: &'static [u8], width: u32, height: u32) {
+    gpu::set_splash_mask(bytes, width, height);
+}
+
+/// True while the app is in front of the user. Always true off Android.
+/// On Android it follows `onResume`/`onPause` of the activity, so animations,
+/// repaints and game-like effects stop when the app is hidden or the screen is off.
+pub fn is_foreground() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::android_foreground()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
+
+/// Sends the activity to the background. No-op off Android. The mobile shell
+/// calls it when Back is pressed on the home screen.
+pub fn move_to_back() {
+    #[cfg(target_os = "android")]
+    android::android_move_to_back();
+}
+
+/// Takes the link or text another app asked Rustify to open, if any.
+/// `spotify:...`, `https://open.spotify.com/...` and plain text are handed
+/// over as received.
+pub fn take_uri() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        android::android_take_uri()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// Tells the Android bridge where the app's private files live and where to
+/// write its startup crumbs. Called once from `android_main`.
+#[cfg(target_os = "android")]
+pub fn set_android_data_dir(dir: std::path::PathBuf) {
+    android::android_set_data_dir(dir);
+}
+
+/// Starts the millisecond clock used in Android crumbs. Called once from
+/// `android_main` before the first crumb.
+#[cfg(target_os = "android")]
+pub fn mark_android_start() {
+    android::android_mark_start();
+}
+
+/// Wakes the Android host loop from another thread, for example when a media
+/// button on the notification was pressed.
+#[cfg(target_os = "android")]
+pub fn wake_android_host() {
+    android::wake_host_from_java();
+}
+
+/// Appends a startup crumb to `files/last-crash.txt` on Android, so a crash
+/// or a hang shows how far the app got. No-op elsewhere.
+pub fn crumb(text: &str) {
+    #[cfg(target_os = "android")]
+    android::android_crumb(text);
+    #[cfg(not(target_os = "android"))]
+    let _ = text;
+}
+
+/// Shows the English error screen with a Share report button on Android.
+/// Elsewhere the message goes to the log.
+pub fn show_error(message: &str) {
+    log::error!("{message}");
+    #[cfg(target_os = "android")]
+    android::android_show_error(message);
+}
+
+/// Shows a short system toast on Android. Elsewhere it is logged.
+pub fn toast(message: &str) {
+    #[cfg(target_os = "android")]
+    android::android_toast(message);
+    #[cfg(not(target_os = "android"))]
+    log::debug!("{message}");
+}
 
 /// Everything an app usually needs: `use rust_glass::prelude::*;`
 pub mod prelude {
@@ -96,6 +191,6 @@ pub mod prelude {
     pub use crate::widgets::window::Window;
     pub use crate::{
         App, Color, Context, Corner, FrameInfo, Glass, GlassShape, Icon, Id, ImageId, Material, Options,
-        Order, Quality, Rect, Response, Sense, Surface, Theme, Ui, Vec2, Widget, rect, run, vec2,
+        Order, Quality, Rect, Response, Sense, Surface, Theme, Ui, Vec2, Widget, rect, vec2,
     };
 }

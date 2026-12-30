@@ -736,7 +736,7 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
     });
     order
 }
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Extras {
     /// Version of the interface. `None` until the listener has chosen one.
@@ -927,6 +927,60 @@ pub struct Extras {
     /// Folder track downloads are saved to. `None` means the system Downloads folder.
     #[serde(default)]
     pub download_dir: Option<String>,
+    /// Mobile: opacity of the liquid glass tab bar, in percent.
+    #[serde(default = "mobile_bar")]
+    pub bar_opacity: u8,
+    /// Mobile: the song colour outline pulse around the glass bar.
+    #[serde(default = "mobile_yes")]
+    pub pulse_on: bool,
+    /// Mobile: the pulse takes the colour of the song (true) or `pulse_color`.
+    #[serde(default = "mobile_yes")]
+    pub pulse_auto: bool,
+    /// Mobile: fixed pulse colour as 0xRRGGBB.
+    #[serde(default = "mobile_green")]
+    pub pulse_color: u32,
+    /// Mobile: pulse speed in percent.
+    #[serde(default = "mobile_full")]
+    pub pulse_speed: u8,
+    /// Mobile: pulse brightness in percent.
+    #[serde(default = "mobile_full")]
+    pub pulse_bright: u8,
+    /// Mobile: pure black background while nothing plays.
+    #[serde(default)]
+    pub amoled_idle: bool,
+    /// Mobile: use less dynamic blur in the glass.
+    #[serde(default)]
+    pub reduce_blur: bool,
+    /// Mobile: turn off blend (refraction) effects in the glass.
+    #[serde(default)]
+    pub no_blend: bool,
+    /// Mobile: freeze the outline pulse while paused.
+    #[serde(default = "mobile_yes")]
+    pub freeze_paused: bool,
+    /// Mobile: play the GPU shader intro on a cold start.
+    #[serde(default = "mobile_yes")]
+    pub gpu_splash: bool,
+    /// Mobile: the playlist pinned on the Home screen.
+    #[serde(default)]
+    pub pinned_playlist: Option<String>,
+    /// Mobile: show labels under the tab bar icons.
+    #[serde(default = "mobile_yes")]
+    pub tab_labels: bool,
+    /// Crossfade switch kept from the earlier port. Stored only; the player has no crossfade.
+    #[serde(default)]
+    pub crossfade: bool,
+}
+fn mobile_yes() -> bool {
+    true
+}
+fn mobile_bar() -> u8 {
+    88
+}
+fn mobile_green() -> u32 {
+    0x1ED760
+}
+fn mobile_full() -> u8 {
+    100
 }
 fn normal_size() -> usize {
     1
@@ -959,10 +1013,139 @@ pub const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
     ("Treble Reducer", [0.0, 0.0, 0.0, -2.0, -3.0, -3.0]),
     ("Vocal Booster", [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0]),
 ];
+impl Default for Extras {
+    fn default() -> Self {
+        Self {
+            skin: Default::default(),
+            appearance: Default::default(),
+            icon: Default::default(),
+            last_volume: Default::default(),
+            history: Default::default(),
+            played: Default::default(),
+            discord: Default::default(),
+            discord_migrated: Default::default(),
+            discord_source: Default::default(),
+            canvas: Default::default(),
+            canvas_migrated: Default::default(),
+            reduce: Default::default(),
+            compact: Default::default(),
+            library_view: Default::default(),
+            library_sort: Default::default(),
+            album_order: Default::default(),
+            playlist_order: Default::default(),
+            record_order: Default::default(),
+            record_grid: Default::default(),
+            folded: Default::default(),
+            side_order: Default::default(),
+            side_hidden: Default::default(),
+            song_columns: Default::default(),
+            song_hidden: Default::default(),
+            artists_width: Default::default(),
+            library_width: Default::default(),
+            window_size: Default::default(),
+            window_pos: Default::default(),
+            spotify_panel: Default::default(),
+            side_open: Default::default(),
+            side_width: Default::default(),
+            zoom: Default::default(),
+            eco: Default::default(),
+            fps_limit: Default::default(),
+            device_names: Default::default(),
+            no_tune: Default::default(),
+            close_behavior: Default::default(),
+            plain: Default::default(),
+            output: Default::default(),
+            audio_quality: Default::default(),
+            download_quality: Default::default(),
+            quality_split: Default::default(),
+            artwork: Default::default(),
+            language: Default::default(),
+            no_keys: Default::default(),
+            shortcuts: Default::default(),
+            hotkeys: Default::default(),
+            no_connect: Default::default(),
+            no_smart_shuffle: Default::default(),
+            custom_css: Default::default(),
+            custom: Default::default(),
+            shapes: Default::default(),
+            theme_colors: Default::default(),
+            theme: Default::default(),
+            theme_background: Default::default(),
+            theme_settings: Default::default(),
+            palettes: Default::default(),
+            colors: Default::default(),
+            glass: Default::default(),
+            glasses: Default::default(),
+            skip_dj_speech: Default::default(),
+            pace: Default::default(),
+            heard: Default::default(),
+            dj_access: Default::default(),
+            connect_id: Default::default(),
+            lyric_size: Default::default(),
+            offset: Default::default(),
+            lyric_mode: Default::default(),
+            no_furigana: Default::default(),
+            lyric_latin: Default::default(),
+            no_sweep: Default::default(),
+            local_recent: Default::default(),
+            search_history_v2: Default::default(),
+            hidden_recent: Default::default(),
+            blocked_artists: Default::default(),
+            eq_enabled: Default::default(),
+            eq_gains: Default::default(),
+            eq_preset: Default::default(),
+            eq_pro: Default::default(),
+            eq_detail: Default::default(),
+            eq_preamp: Default::default(),
+            eq_no_spectrum: Default::default(),
+            eq_effect: Default::default(),
+            eq_saved: Default::default(),
+            eq_devices: Default::default(),
+            eq_name: Default::default(),
+            playlist_sort: Default::default(),
+            show_sort: Default::default(),
+            mixes: Default::default(),
+            global_mix: Default::default(),
+            transpose: Default::default(),
+            paces: Default::default(),
+            no_normalize: Default::default(),
+            volume_level: Default::default(),
+            mix_effects: Default::default(),
+            playlist_covers: Default::default(),
+            download_dir: Default::default(),
+            bar_opacity: 88,
+            pulse_on: true,
+            pulse_auto: true,
+            pulse_color: 0x1ED760,
+            pulse_speed: 100,
+            pulse_bright: 100,
+            amoled_idle: Default::default(),
+            reduce_blur: Default::default(),
+            no_blend: Default::default(),
+            freeze_paused: true,
+            gpu_splash: true,
+            pinned_playlist: Default::default(),
+            tab_labels: true,
+            crossfade: Default::default(),
+        }
+    }
+}
 impl Extras {
     /// Rich Presence is on by default now that Rustify ships a built-in Discord
     /// application. Existing configs predate the marker and migrate once;
     /// turning the toggle off afterwards is preserved.
+    /// Mobile: opacity of the glass tab bar, from 0.45 to 1.
+    pub fn bar_alpha(&self) -> f32 {
+        (self.bar_opacity as f32 / 100.).clamp(0.45, 1.)
+    }
+    /// Mobile: the colour of the outline pulse for a song colour.
+    pub fn pulse_rgb(&self, song: Option<u32>) -> u32 {
+        if self.pulse_auto {
+            song.unwrap_or(0x1ED760) & 0xFFFFFF
+        } else {
+            self.pulse_color & 0xFFFFFF
+        }
+    }
     /// Whether Rustify sends its own activity to Discord.
     pub fn own_presence(&self) -> bool {
         self.discord && self.discord_source == DiscordSource::Rustify

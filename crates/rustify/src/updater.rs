@@ -519,11 +519,12 @@ fn stage_update(
     _progress: &DownloadProgress,
 ) -> Result<StagedUpdate, String> {
     let (stage, target, desktop) = finalize_update(r, part)?;
+    let spawn = target.clone();
     Ok(StagedUpdate {
         install: StagedInstall::ReplaceExe {
             stage,
             target,
-            spawn: target.clone(),
+            spawn,
             user_desktop: desktop,
         },
         cleanup: true,

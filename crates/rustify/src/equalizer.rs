@@ -356,6 +356,67 @@ fn preamp_line(w: f32, label: f32) -> (f32, f32, bool) {
 }
 
 impl Desk {
+    /// Mobile equalizer: pushes the current curve to the player and saves it.
+    pub(crate) fn mobile_eq_push(&mut self) {
+        self.extra.validate_eq();
+        self.player.equalizer().configure(self.extra.eq_config());
+        self.save();
+    }
+    /// Mobile equalizer: picks a preset from [`EQ_PRESETS`].
+    pub(crate) fn mobile_eq_preset(&mut self, index: usize) {
+        self.extra.preset(index);
+        self.mobile_eq_push();
+    }
+    /// Mobile equalizer: sets one of the six basic bands.
+    pub(crate) fn mobile_eq_gain(&mut self, band: usize, db: f32) {
+        if let Some(g) = self.extra.eq_gains.get_mut(band) {
+            *g = if db.is_finite() { db.clamp(-EQ_MAX_DB, EQ_MAX_DB) } else { 0. };
+            self.extra.edited();
+            self.mobile_eq_push();
+        }
+    }
+    /// Mobile equalizer: sets one of the twelve detailed bands.
+    pub(crate) fn mobile_eq_detail(&mut self, band: usize, db: f32) {
+        if let Some(g) = self.extra.eq_detail.get_mut(band) {
+            *g = if db.is_finite() { db.clamp(-EQ_MAX_DB, EQ_MAX_DB) } else { 0. };
+            self.extra.edited();
+            self.mobile_eq_push();
+        }
+    }
+    /// Mobile equalizer: turns the detailed bands on or off.
+    pub(crate) fn mobile_eq_pro(&mut self, on: bool) {
+        self.extra.eq_pro = on;
+        self.mobile_eq_push();
+    }
+    /// Mobile equalizer: turns the whole equalizer on or off.
+    pub(crate) fn mobile_eq_enabled(&mut self, on: bool) {
+        self.extra.eq_enabled = on;
+        self.mobile_eq_push();
+    }
+    /// Mobile equalizer: picks a sound effect.
+    pub(crate) fn mobile_eq_effect(&mut self, index: u8) {
+        self.extra.eq_effect = index;
+        self.mobile_eq_push();
+    }
+    /// Names of the six basic bands, in Hz.
+    pub(crate) fn mobile_eq_labels() -> [&'static str; 6] {
+        ["60", "150", "400", "1k", "2.4k", "15k"]
+    }
+    /// Labels of the twelve detailed bands.
+    pub(crate) fn mobile_eq_detail_labels() -> [&'static str; 6] {
+        let mut out = [""; 6];
+        for (n, i) in DETAIL.iter().enumerate() {
+            out[n] = LABELS[*i];
+        }
+        out
+    }
+    /// Names of the effects.
+    pub(crate) fn mobile_eq_effects() -> Vec<&'static str> {
+        EqEffect::ALL.iter().map(|e| e.label()).collect()
+    }
+    pub(crate) fn mobile_eq_effect_index(&self) -> usize {
+        EqEffect::from_index(self.extra.eq_effect as usize).index()
+    }
     pub fn equalizer(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         let w = width - 32.;
