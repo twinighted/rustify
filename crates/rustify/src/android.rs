@@ -1,4 +1,4 @@
-//! Android entry point and the bridge to the Java shell.
+//! Android entry point and the bridge to the Kotlin shell.
 //!
 //! `android_main` is called by the android-activity glue on a thread of its
 //! own. Everything that can fail before the event loop (paths, logging, the
@@ -144,6 +144,7 @@ pub(crate) fn device_name() -> String {
 }
 
 /// Hands the current track to the media notification and foreground service.
+/// Returns false when the service could not be started, so the next pass retries.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn media_update(
     playing: bool,
@@ -152,28 +153,34 @@ pub(crate) fn media_update(
     art_url: &str,
     duration_ms: u64,
     position_ms: u64,
-) {
+) -> bool {
     let r = with_shell(|env, class| {
         let title = env.new_string(title)?;
         let artist = env.new_string(artist)?;
         let art = env.new_string(art_url)?;
-        env.call_static_method(
-            class,
-            jni_str!("mediaUpdate"),
-            jni_sig!("(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;JJ)V"),
-            &[
-                JValue::Bool(playing),
-                JValue::Object(&title),
-                JValue::Object(&artist),
-                JValue::Object(&art),
-                JValue::Long(duration_ms as i64),
-                JValue::Long(position_ms as i64),
-            ],
-        )?;
-        Ok(())
+        let ok = env
+            .call_static_method(
+                class,
+                jni_str!("mediaUpdate"),
+                jni_sig!("(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;JJ)Z"),
+                &[
+                    JValue::Bool(playing),
+                    JValue::Object(&title),
+                    JValue::Object(&artist),
+                    JValue::Object(&art),
+                    JValue::Long(duration_ms as i64),
+                    JValue::Long(position_ms as i64),
+                ],
+            )?
+            .z()?;
+        Ok(ok)
     });
-    if let Err(e) = r {
-        log::warn!("mediaUpdate failed: {e}");
+    match r {
+        Ok(ok) => ok,
+        Err(e) => {
+            log::warn!("mediaUpdate failed: {e}");
+            false
+        }
     }
 }
 
@@ -184,7 +191,7 @@ pub(crate) fn media_stop() {
     }
 }
 
-/// Copies a value from Java's boolean into the action queue and wakes the host.
+/// Puts a media button press into the action queue and wakes the host.
 fn push_action(action: MediaAction) {
     if let Ok(mut q) = ACTIONS.lock() {
         q.push_back(action);
@@ -274,11 +281,16 @@ pub extern "C" fn android_main(app: AndroidApp) {
     };
     if let Some(reason) = error {
         let report = format!(
-            "Rustify could not start.\n\n{reason}\n\nVersion {}\nA startup log is saved in files/last-crash.txt.",
+            "{reason}\n\nVersion {}\nA startup log is saved in files/last-crash.txt.",
             env!("CARGO_PKG_VERSION")
         );
         crash_note(&format!("startup failed: {reason}"));
         rust_glass::show_error(&report);
+        // Keep this thread (and the activity's dialog) alive until the user
+        // presses Close or the activity is destroyed. 10 minutes is only a
+        // safety net for the case where the dialog could not be shown.
+        rust_glass::wait_for_android_exit(std::time::Duration::from_secs(600));
+        rust_glass::crumb("error screen closed; android_main returning");
     }
 }
 

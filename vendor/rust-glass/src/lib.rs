@@ -141,6 +141,13 @@ pub fn wake_android_host() {
     android::wake_host_from_java();
 }
 
+/// Blocks after a fatal Android error until the user closes the error screen or
+/// the activity is destroyed (or `timeout` runs out).
+#[cfg(target_os = "android")]
+pub fn wait_for_android_exit(timeout: std::time::Duration) {
+    android::wait_for_exit(timeout);
+}
+
 /// Appends a startup crumb to `files/last-crash.txt` on Android, so a crash
 /// or a hang shows how far the app got. No-op elsewhere.
 pub fn crumb(text: &str) {

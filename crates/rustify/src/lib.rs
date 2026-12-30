@@ -728,6 +728,10 @@ impl App for Rustify {
         if let Some(d) = &self.desk {
             d.connect.close()
         }
+        // Android ends the loop when the activity is destroyed: stop the
+        // playback service and save state before the thread returns.
+        #[cfg(target_os = "android")]
+        self.mobile_shutdown();
     }
 
     fn setup(&mut self, ctx: &mut Context) {

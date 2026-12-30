@@ -47,7 +47,25 @@ pub(crate) struct SplashPass {
 }
 
 impl SplashPass {
-    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+    /// Builds the splash pass inside a validation error scope. Any shader or
+    /// pipeline error is caught and logged; the caller then runs without a
+    /// splash instead of panicking on the error handler.
+    pub(crate) fn try_new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Option<Self> {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pass = Self::new(device, queue, format);
+        let error = pollster::block_on(scope.pop());
+        if let Some(e) = error {
+            log::warn!("GPU splash disabled: {e}");
+            return None;
+        }
+        Some(pass)
+    }
+
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("splash"),
             source: wgpu::ShaderSource::Wgsl(include_str!("splash.wgsl").into()),
@@ -175,8 +193,9 @@ impl Renderer {
     /// Draws the splash over the frame just rendered into `target`. The target
     /// is loaded, not cleared, so the UI stays underneath while the splash fades.
     pub fn render_splash(&mut self, target: &wgpu::TextureView, scene: &SplashScene, w: u32, h: u32) {
+        let Some(splash) = &self.splash else { return };
         let u = Uniform { res: [w as f32, h as f32], time: scene.time, fade: scene.fade.clamp(0.0, 1.0) };
-        self.queue.write_buffer(&self.splash.uniform, 0, bytemuck::bytes_of(&u));
+        self.queue.write_buffer(&splash.uniform, 0, bytemuck::bytes_of(&u));
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("splash") });
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -189,8 +208,8 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            rp.set_pipeline(&self.splash.pipeline);
-            rp.set_bind_group(0, &self.splash.bind, &[]);
+            rp.set_pipeline(&splash.pipeline);
+            rp.set_bind_group(0, &splash.bind, &[]);
             rp.draw(0..3, 0..1);
         }
         self.queue.submit(Some(enc.finish()));

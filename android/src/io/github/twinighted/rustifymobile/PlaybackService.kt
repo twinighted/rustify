@@ -53,7 +53,7 @@ class PlaybackService : Service() {
         @Volatile
         private var running = false
 
-        /** Called from Rust through the shell. Never throws. */
+        /** Called from Rust through the shell. Returns false when Android refused the start. */
         fun update(
             context: Context,
             playing: Boolean,
@@ -62,12 +62,12 @@ class PlaybackService : Service() {
             artUrl: String,
             durationMs: Long,
             positionMs: Long
-        ) {
+        ): Boolean {
             if (!playing && !running) {
                 // Nothing is active: make sure no stale notification is left.
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 nm?.cancel(NOTIF_ID)
-                return
+                return true
             }
             val i = Intent(context, PlaybackService::class.java).setAction(ACTION_UPDATE)
             i.putExtra("playing", playing)
@@ -76,10 +76,16 @@ class PlaybackService : Service() {
             i.putExtra("artUrl", artUrl)
             i.putExtra("durationMs", durationMs)
             i.putExtra("positionMs", positionMs)
-            if (running) {
-                context.startService(i)
-            } else {
-                context.startForegroundService(i)
+            return try {
+                if (running) {
+                    context.startService(i)
+                } else {
+                    context.startForegroundService(i)
+                }
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "playback service start", t)
+                false
             }
         }
 
@@ -131,27 +137,27 @@ class PlaybackService : Service() {
         val s = MediaSession(this, "Rustify")
         s.setCallback(object : MediaSession.Callback() {
             override fun onPlay() {
-                Native.mediaAction("play")
+                sendAction("play")
             }
 
             override fun onPause() {
-                Native.mediaAction("pause")
+                sendAction("pause")
             }
 
             override fun onSkipToNext() {
-                Native.mediaAction("next")
+                sendAction("next")
             }
 
             override fun onSkipToPrevious() {
-                Native.mediaAction("prev")
+                sendAction("prev")
             }
 
             override fun onStop() {
-                Native.mediaAction("stop")
+                sendAction("stop")
             }
 
             override fun onSeekTo(pos: Long) {
-                Native.mediaSeek(pos)
+                seekTo(pos)
             }
         })
         s.isActive = true
@@ -160,7 +166,7 @@ class PlaybackService : Service() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (AudioManager.ACTION_AUDIO_BECOMING_NOISY == intent.action && playing) {
-                    Native.mediaAction("pause")
+                    sendAction("pause")
                 }
             }
         }
@@ -170,6 +176,24 @@ class PlaybackService : Service() {
             registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(receiver, filter)
+        }
+    }
+
+    /** Sends one media button press to Rust. Never throws. */
+    private fun sendAction(cmd: String) {
+        try {
+            Native.mediaAction(cmd)
+        } catch (t: Throwable) {
+            Log.w(TAG, "media action", t)
+        }
+    }
+
+    /** Sends a seek request to Rust. Never throws. */
+    private fun seekTo(positionMs: Long) {
+        try {
+            Native.mediaSeek(positionMs)
+        } catch (t: Throwable) {
+            Log.w(TAG, "media seek", t)
         }
     }
 
@@ -191,13 +215,7 @@ class PlaybackService : Service() {
         val action = intent.action
         if (ACTION_CONTROL == action) {
             val cmd = intent.getStringExtra("cmd")
-            if (cmd != null) {
-                try {
-                    Native.mediaAction(cmd)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "media action", t)
-                }
-            }
+            if (cmd != null) sendAction(cmd)
             return START_NOT_STICKY
         }
         if (ACTION_UPDATE != action) return START_NOT_STICKY
@@ -378,18 +396,18 @@ class PlaybackService : Service() {
     private fun onFocusChange(change: Int) {
         if (change == AudioManager.AUDIOFOCUS_LOSS) {
             pausedByFocus = false
-            if (playing) Native.mediaAction("pause")
+            if (playing) sendAction("pause")
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
             change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
         ) {
             if (playing) {
                 pausedByFocus = true
-                Native.mediaAction("pause")
+                sendAction("pause")
             }
         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
             if (pausedByFocus && !playing) {
                 pausedByFocus = false
-                Native.mediaAction("play")
+                sendAction("play")
             }
         }
     }
@@ -471,6 +489,15 @@ class PlaybackService : Service() {
         }
         artBitmap?.let { builder.setLargeIcon(it) }
         return builder.build()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // The task is gone; never leave a stale playback notification behind.
+        try {
+            stopSelf()
+        } catch (_: Throwable) {
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

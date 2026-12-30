@@ -338,6 +338,9 @@ pub(crate) enum HostEvent {
     #[cfg(not(target_os = "android"))]
     Access(accesskit_winit::Event),
     Wake,
+    /// The activity is being destroyed for good.
+    #[cfg(target_os = "android")]
+    Exit,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -670,6 +673,9 @@ struct Host<A: App> {
     /// Android took the native window away while the activity is in the background.
     #[cfg(target_os = "android")]
     android_suspended: bool,
+    /// The first frame waits briefly for the activity's window insets.
+    #[cfg(target_os = "android")]
+    insets_wait: Option<Instant>,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -695,6 +701,7 @@ pub fn run_android(
     android_app: winit::platform::android::activity::AndroidApp,
 ) -> Result<(), String> {
     android::set_app(android_app.clone());
+    android::reset_for_run();
     android::android_crumb("event loop: attached to activity");
     let result = run_host(options, app, android_app);
     match &result {
@@ -748,6 +755,8 @@ fn run_host(
         splash: SplashState::Off,
         #[cfg(target_os = "android")]
         android_suspended: false,
+        #[cfg(target_os = "android")]
+        insets_wait: None,
     };
     #[cfg(target_os = "android")]
     android::set_proxy(host.proxy.clone());
@@ -1219,8 +1228,14 @@ impl<A: App> Host<A> {
         let smooth = |old: f32, new: f32| if old == 0.0 { new } else { old * 0.9 + new * 0.1 };
         let ui_ms = (ui_done - now).as_secs_f32() * 1000.0;
         self.info.ui_ms = smooth(self.info.ui_ms, ui_ms);
-        // The splash overlays the frame just built by the app.
-        let splash = splash_frame(&mut self.splash, &mut self.ctx, &mut self.app, now);
+        // The splash overlays the frame just built by the app. A renderer
+        // that could not build the splash pass skips it instead of failing.
+        let has_splash = live.renderer.as_ref().is_some_and(|r| r.has_splash());
+        let splash = if has_splash {
+            splash_frame(&mut self.splash, &mut self.ctx, &mut self.app, now)
+        } else {
+            None
+        };
 
         if let Some(renderer) = &mut live.renderer {
             send_images(renderer, &mut self.ctx);
@@ -1778,6 +1793,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.app.woken(&mut self.ctx);
                 self.run_commands(el);
             }
+            #[cfg(target_os = "android")]
+            HostEvent::Exit => {
+                self.android_park_surface();
+                el.exit();
+            }
         }
     }
 
@@ -1803,9 +1823,24 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.app.host_window(l.window.clone());
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
-                if self.app.splash() && matches!(self.splash, SplashState::Off) {
+                let has_splash = self
+                    .live
+                    .as_ref()
+                    .and_then(|l| l.renderer.as_ref())
+                    .is_some_and(|r| r.has_splash());
+                if self.app.splash() && matches!(self.splash, SplashState::Off) && has_splash {
                     self.splash = SplashState::Playing { started: Instant::now() };
                 }
+                // Android: hold the first frame until the activity reports its
+                // window insets (usually a few milliseconds), so nothing is
+                // laid out at zero insets and then jumps.
+                #[cfg(target_os = "android")]
+                if !android::insets_ready() {
+                    self.insets_wait = Some(Instant::now());
+                } else {
+                    self.frame();
+                }
+                #[cfg(not(target_os = "android"))]
                 self.frame();
                 if let Some(l) = &self.live
                     && self.options.visible
@@ -1989,6 +2024,20 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         #[cfg(target_os = "android")]
         {
             android::beat();
+            // Waiting for the first insets: check again very soon. Bounded so a
+            // missing insets callback can never block the UI.
+            if let Some(since) = self.insets_wait {
+                if android::insets_ready() || since.elapsed() >= Duration::from_millis(1500) {
+                    self.insets_wait = None;
+                    self.redraw = true;
+                } else {
+                    self.wake_at = None;
+                    el.set_control_flow(ControlFlow::WaitUntil(
+                        Instant::now() + Duration::from_millis(25),
+                    ));
+                    return;
+                }
+            }
             if self.android_suspended || !android::android_foreground() {
                 self.wake_at = None;
                 self.redraw = false;
@@ -2005,6 +2054,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     el.set_control_flow(ControlFlow::WaitUntil(self.last + dt));
                 } else {
                     el.set_control_flow(ControlFlow::Wait);
+                    android::set_idle();
                 }
                 return;
             }
@@ -2065,7 +2115,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.unseen = true;
                 self.rest();
             }
-            el.set_control_flow(if self.unseen { ControlFlow::Wait } else { ControlFlow::WaitUntil(rest_at) });
+            let flow = if self.unseen { ControlFlow::Wait } else { ControlFlow::WaitUntil(rest_at) };
+            el.set_control_flow(flow);
+            #[cfg(target_os = "android")]
+            if matches!(flow, ControlFlow::Wait) {
+                android::set_idle();
+            }
             return;
         }
         // Nothing to draw, but measurements may still be on their way.
@@ -2079,10 +2134,15 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             let soon = now + Duration::from_millis(8);
             until = Some(until.map_or(soon, |at| at.min(soon)));
         }
-        el.set_control_flow(match until {
+        let flow = match until {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
-        });
+        };
+        el.set_control_flow(flow);
+        #[cfg(target_os = "android")]
+        if matches!(flow, ControlFlow::Wait) {
+            android::set_idle();
+        }
     }
 }
 

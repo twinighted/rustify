@@ -1109,7 +1109,9 @@ pub struct Renderer {
     /// transparent.
     pub corner: f32,
     /// The splash overlay, built with the renderer so its shader is pre-warmed.
-    splash: SplashPass,
+    /// `None` when the shader or pipeline did not validate on this device;
+    /// the app then runs without a splash instead of failing to start.
+    splash: Option<SplashPass>,
 }
 
 pub(crate) fn trace(line: &str) {
@@ -1227,6 +1229,11 @@ fn scene_pipes(
 }
 
 impl Renderer {
+    /// True when the GPU splash pass was built and can draw.
+    pub fn has_splash(&self) -> bool {
+        self.splash.is_some()
+    }
+
     /// With `see_through` the clear color keeps its opacity, down to the window.
     pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, see_through: bool) -> Self {
         let scene_format = if see_through { CLEAR_FORMAT } else { SCENE_FORMAT };
@@ -1409,7 +1416,7 @@ impl Renderer {
             large: false,
         });
 
-        let splash = SplashPass::new(&device, &queue, output);
+        let splash = SplashPass::try_new(&device, &queue, output);
         let mut r = Self {
             device,
             queue,

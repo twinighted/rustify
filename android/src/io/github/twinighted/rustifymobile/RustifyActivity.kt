@@ -44,6 +44,7 @@ class RustifyActivity : NativeActivity() {
     @Volatile
     private var hangShown = false
     private var watchdog: Thread? = null
+    private val watchdogLock = java.lang.Object()
     private var backCallback: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -234,6 +235,7 @@ class RustifyActivity : NativeActivity() {
         preferHighRefresh()
         window.decorView.requestApplyInsets()
         startWatchdog()
+        synchronized(watchdogLock) { watchdogLock.notifyAll() }
         Shell.crumb("activity resumed")
     }
 
@@ -251,6 +253,14 @@ class RustifyActivity : NativeActivity() {
 
     override fun onDestroy() {
         resumed = false
+        val thread = watchdog
+        watchdog = null
+        if (thread != null) {
+            try {
+                thread.interrupt()
+            } catch (_: Throwable) {
+            }
+        }
         val cb = backCallback
         if (Build.VERSION.SDK_INT >= 33 && cb != null) {
             try {
@@ -259,8 +269,24 @@ class RustifyActivity : NativeActivity() {
             }
             backCallback = null
         }
-        Shell.detach(this)
-        super.onDestroy()
+        // Tell the native loop to stop before the system waits for it. The
+        // shell stays attached until the loop has saved its state and stopped
+        // the playback service.
+        try {
+            Native.destroyed()
+        } catch (t: Throwable) {
+            Log.w(TAG, "destroyed", t)
+        }
+        try {
+            super.onDestroy()
+        } finally {
+            Shell.detach(this)
+        }
+    }
+
+    /** Called by the shell when the hang dialog is dismissed. */
+    internal fun clearHang() {
+        hangShown = false
     }
 
     @Deprecated("Used on Android 12 and older; Android 13+ uses the back callback.")
@@ -273,12 +299,23 @@ class RustifyActivity : NativeActivity() {
         }
     }
 
+    /**
+     * Watches the native loop while the activity is in front. A negative age
+     * of -2 means the loop is idle (nothing to draw, waiting for input), which
+     * is healthy; -1 means it has not answered yet since the resume.
+     */
     private fun startWatchdog() {
         if (watchdog != null) return
         val thread = Thread({
-            while (true) {
+            while (!Thread.currentThread().isInterrupted) {
                 try {
-                    Thread.sleep(1000)
+                    synchronized(watchdogLock) {
+                        if (!resumed) {
+                            watchdogLock.wait(30000)
+                        } else {
+                            watchdogLock.wait(1000)
+                        }
+                    }
                 } catch (_: InterruptedException) {
                     return@Thread
                 }
@@ -289,7 +326,11 @@ class RustifyActivity : NativeActivity() {
                     continue
                 }
                 val now = SystemClock.uptimeMillis()
-                val hung = if (age >= 0) age > HANG_AGE_MS else now - resumedAt > START_GRACE_MS
+                val hung = when {
+                    age == -2L -> false
+                    age >= 0 -> age > HANG_AGE_MS
+                    else -> now - resumedAt > START_GRACE_MS
+                }
                 if (hung) {
                     hangShown = true
                     val why = if (age < 0) {
@@ -299,8 +340,8 @@ class RustifyActivity : NativeActivity() {
                     }
                     Shell.crumb("watchdog: host unresponsive, age=$age ms")
                     Shell.showHang(
-                        "Rustify stopped responding.\n\n$why\n\nClose the app and open it again. " +
-                            "The startup log below helps fix it."
+                        "Rustify stopped responding.\n\n$why\n\nTap Wait to give it more time, " +
+                            "or share the report so the cause can be fixed."
                     )
                 }
             }

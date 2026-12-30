@@ -49,6 +49,12 @@ export CARGO_TARGET_DIR="$TARGET"
 rm -rf "$OUT"
 mkdir -p "$OUT/res" "$OUT/gen" "$OUT/rclasses" "$OUT/dex" "$OUT/apk/lib/arm64-v8a" "$OUT/dist"
 
+log "0/7 Checking bundled assets"
+MASK="$ROOT/assets/android/splash_waves.r8"
+[ -f "$MASK" ] || die "missing splash mask asset: assets/android/splash_waves.r8"
+[ "$(wc -c < "$MASK" | tr -d ' ')" = "262144" ] || die "splash mask must be 512 x 512 bytes (262144)"
+[ -f "$ROOT/assets/fonts/FredokaOne-Regular.ttf" ] || die "missing Fredoka One font asset"
+
 log "1/7 Rust engine (aarch64-linux-android, release)"
 cd "$ROOT"
 cargo rustc --release --lib -p rustify --target aarch64-linux-android -- --emit=link
@@ -63,6 +69,7 @@ for sym in \
   Java_io_github_twinighted_rustifymobile_Native_back \
   Java_io_github_twinighted_rustifymobile_Native_uri \
   Java_io_github_twinighted_rustifymobile_Native_hostAgeMs \
+  Java_io_github_twinighted_rustifymobile_Native_destroyed \
   Java_io_github_twinighted_rustifymobile_Native_mediaAction \
   Java_io_github_twinighted_rustifymobile_Native_mediaSeek; do
   "$TOOLCHAIN/llvm-nm" -D --defined-only "$SO" | grep -q " $sym\$" || die "missing native export: $sym"

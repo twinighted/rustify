@@ -52,6 +52,7 @@ x11rb = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+naga = { version = "30", features = ["wgsl-in"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "0.13", default-features = false, features = ["xtest"] }

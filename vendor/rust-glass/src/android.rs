@@ -1,8 +1,8 @@
 //! Bridge to the Android activity.
 //!
-//! The Java shell (`io.github.twinighted.rustifymobile.Shell`) calls the static
-//! native methods in `Native` to hand insets, lifecycle changes, the Back
-//! gesture and shared links to this library. In the other direction this
+//! The Kotlin shell (`io.github.twinighted.rustifymobile.Shell`) calls the
+//! static native methods in `Native` to hand insets, lifecycle changes, the
+//! Back gesture and shared links to this library. In the other direction this
 //! module calls back into `Shell` for messages the system owns: the error
 //! screen, toasts, clipboard and opening links.
 //!
@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{JavaVM, jni_sig, jni_str};
@@ -34,8 +34,16 @@ static FOREGROUND: AtomicBool = AtomicBool::new(true);
 static BACK: AtomicBool = AtomicBool::new(false);
 static PENDING_URI: Mutex<Option<String>> = Mutex::new(None);
 /// Milliseconds since `START` at the last pass through the event loop, or
-/// `u64::MAX` before the loop runs.
+/// `u64::MAX` before the loop runs / after a resume.
 static LAST_BEAT: AtomicU64 = AtomicU64::new(u64::MAX);
+/// The loop answered and then went to sleep waiting for input: healthy idle.
+static IDLE: AtomicBool = AtomicBool::new(false);
+/// The activity is being destroyed for good.
+static EXIT: AtomicBool = AtomicBool::new(false);
+/// The first window insets have arrived.
+static INSETS_READY: AtomicBool = AtomicBool::new(false);
+/// The crash log never grows past this; a fresh one starts each launch.
+const CRUMB_CAP: u64 = 512 * 1024;
 
 /// Marks the start of this process's native work. Safe to call more than once.
 pub fn android_mark_start() {
@@ -52,12 +60,16 @@ pub fn android_ms() -> u128 {
     START.get().map_or(0, |t| t.elapsed().as_millis())
 }
 
-/// Appends one line to `files/last-crash.txt`. The Java side writes its own
+/// Appends one line to `files/last-crash.txt`. The Kotlin side writes its own
 /// lines to the same file; together they record how far startup got.
 pub fn android_crumb(text: &str) {
     let Some(dir) = DATA_DIR.get() else { return };
+    let path = dir.join("last-crash.txt");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > CRUMB_CAP) {
+        return;
+    }
     let line = format!("+{}ms [R] {text}\n", android_ms());
-    match std::fs::OpenOptions::new().create(true).append(true).open(dir.join("last-crash.txt")) {
+    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         Ok(mut f) => {
             use std::io::Write as _;
             let _ = f.write_all(line.as_bytes());
@@ -88,11 +100,49 @@ fn wake_host() {
     }
 }
 
-/// Records the last time the native loop was responsive and wakes Java's
-/// watchdog only when asked to.
+/// Asks the event loop to end and waits nothing; the caller decides when.
+fn signal_exit() {
+    EXIT.store(true, Ordering::Relaxed);
+    if let Ok(slot) = PROXY.lock()
+        && let Some(proxy) = slot.as_ref()
+    {
+        let _ = proxy.send_event(HostEvent::Exit);
+    }
+}
+
+/// Blocks after a fatal error until the user closes the error screen (or the
+/// activity is destroyed, or the fallback time runs out). The thread uses no
+/// CPU while it waits.
+pub(crate) fn wait_for_exit(timeout: Duration) {
+    let started = Instant::now();
+    while !EXIT.load(Ordering::Relaxed) && started.elapsed() < timeout {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Records the last time the native loop was responsive and wakes the
+/// Kotlin watchdog only when asked to.
 pub(crate) fn beat() {
     let ms = android_ms().min(u64::MAX as u128 - 1) as u64;
     LAST_BEAT.store(ms, Ordering::Relaxed);
+    IDLE.store(false, Ordering::Relaxed);
+}
+
+/// The loop is healthy and asleep until an event wakes it.
+pub(crate) fn set_idle() {
+    IDLE.store(true, Ordering::Relaxed);
+}
+
+/// True once the first window insets arrived from the activity.
+pub(crate) fn insets_ready() -> bool {
+    INSETS_READY.load(Ordering::Relaxed)
+}
+
+/// Clears the exit flag before a new native loop starts in this process.
+pub(crate) fn reset_for_run() {
+    EXIT.store(false, Ordering::Relaxed);
+    IDLE.store(false, Ordering::Relaxed);
+    LAST_BEAT.store(u64::MAX, Ordering::Relaxed);
 }
 
 /// True when the activity is resumed and visible to the user.
@@ -229,6 +279,7 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_insets<'ca
     bottom: jni::sys::jint,
 ) {
     let _ = unowned_env.with_env(|_env| -> jni::errors::Result<()> {
+        INSETS_READY.store(true, Ordering::Relaxed);
         set_insets_inner(left, top, right, bottom);
         Ok(())
     });
@@ -242,7 +293,24 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_foreground
 ) {
     let _ = unowned_env.with_env(|_env| -> jni::errors::Result<()> {
         FOREGROUND.store(resumed, Ordering::Relaxed);
+        if resumed {
+            // A new resume starts a new liveness check: no stale heartbeat
+            // from before the app went to the background.
+            LAST_BEAT.store(u64::MAX, Ordering::Relaxed);
+            IDLE.store(false, Ordering::Relaxed);
+        }
         wake_host();
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_destroyed<'caller>(
+    mut unowned_env: jni::EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    let _ = unowned_env.with_env(|_env| -> jni::errors::Result<()> {
+        signal_exit();
         Ok(())
     });
 }
@@ -286,6 +354,10 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_hostAgeMs<
 ) -> jni::sys::jlong {
     unowned_env
         .with_env(|_env| -> jni::errors::Result<jni::sys::jlong> {
+            // -2: healthy idle (waiting for input); -1: not answered yet.
+            if IDLE.load(Ordering::Relaxed) && !EXIT.load(Ordering::Relaxed) {
+                return Ok(-2);
+            }
             let beat = LAST_BEAT.load(Ordering::Relaxed);
             if beat == u64::MAX {
                 return Ok(-1);
@@ -296,7 +368,7 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_hostAgeMs<
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
-/// Wakes the host loop when Java asks for it (media buttons, for example).
+/// Wakes the host loop when Kotlin asks for it (media buttons, for example).
 pub(crate) fn wake_host_from_java() {
     wake_host();
 }

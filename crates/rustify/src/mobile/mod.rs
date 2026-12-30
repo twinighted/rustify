@@ -235,11 +235,13 @@ impl Default for Mobile {
 // ----- platform hooks -----
 
 #[cfg(target_os = "android")]
-fn platform_media_update(playing: bool, title: &str, artist: &str, art: &str, dur: u64, pos: u64) {
-    crate::android::media_update(playing, title, artist, art, dur, pos);
+fn platform_media_update(playing: bool, title: &str, artist: &str, art: &str, dur: u64, pos: u64) -> bool {
+    crate::android::media_update(playing, title, artist, art, dur, pos)
 }
 #[cfg(not(target_os = "android"))]
-fn platform_media_update(_playing: bool, _title: &str, _artist: &str, _art: &str, _dur: u64, _pos: u64) {}
+fn platform_media_update(_playing: bool, _title: &str, _artist: &str, _art: &str, _dur: u64, _pos: u64) -> bool {
+    true
+}
 
 #[cfg(target_os = "android")]
 fn platform_media_stop() {
@@ -277,7 +279,9 @@ impl Rustify {
         self.mobile.frames = self.mobile.frames.saturating_add(1);
         self.mobile.splash_age = (ctx.time - self.mobile.splash_t0).max(0.0) as f32;
         #[cfg(target_os = "android")]
-        self.mobile_media_actions();
+        if self.desk.is_some() {
+            self.mobile_media_actions();
+        }
         self.poll_auth();
         if let Some(uri) = rust_glass::take_uri() {
             self.mobile.pending_uri = Some(uri);
@@ -352,7 +356,8 @@ impl Rustify {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok());
         if let Some(e) = stored {
-            self.mobile.splash_enabled = e.gpu_splash;
+            // Reduce animation skips the 3 second intro and shows the logo at once.
+            self.mobile.splash_enabled = e.gpu_splash && !e.reduce;
         }
         self.login_since = None;
         if !signed_out().exists() {
@@ -362,7 +367,9 @@ impl Rustify {
 
     pub(crate) fn mobile_woken(&mut self, _ctx: &mut Context) {
         #[cfg(target_os = "android")]
-        self.mobile_media_actions();
+        if self.desk.is_some() {
+            self.mobile_media_actions();
+        }
         if let Some(d) = self.desk.as_mut() {
             let a = d.player.snapshot();
             d.local = a.clone();
@@ -375,7 +382,9 @@ impl Rustify {
     /// no animation: only the queue, the sleep timer and the notification.
     pub(crate) fn mobile_minimized(&mut self) {
         #[cfg(target_os = "android")]
-        self.mobile_media_actions();
+        if self.desk.is_some() {
+            self.mobile_media_actions();
+        }
         self.poll_auth();
         let Rustify { desk, mobile, .. } = self;
         if let Some(d) = desk.as_mut() {
@@ -395,6 +404,12 @@ impl Rustify {
     }
 
     pub(crate) fn mobile_close(&mut self, _ctx: &mut Context) {
+        self.mobile_shutdown();
+    }
+
+    /// Stops the playback service and saves state. Used when the activity is
+    /// destroyed as well as by the regular close hook.
+    pub(crate) fn mobile_shutdown(&mut self) {
         platform_media_stop();
         self.shutdown();
     }
@@ -437,6 +452,11 @@ impl Rustify {
 impl Rustify {
     /// Buttons pressed on the notification, the lock screen or a headset.
     pub(crate) fn mobile_media_actions(&mut self) {
+        // Nothing may be drained while the desk is still loading: a headset
+        // press on the sign-in screen waits in the queue for later.
+        if self.desk.is_none() {
+            return;
+        }
         let actions = crate::android::take_actions();
         if actions.is_empty() {
             return;
@@ -494,7 +514,12 @@ fn media_sync(m: &mut Mobile, d: &mut Desk) {
     };
     let art = t.art.pick(512).or_else(|| t.art.best_url()).unwrap_or_default();
     let dur = if a.duration_ms > 0 { a.duration_ms } else { t.duration_ms };
-    platform_media_update(playing, &title, &artist, &art, dur, a.position_ms);
+    if !platform_media_update(playing, &title, &artist, &art, dur, a.position_ms) {
+        // Android refused the service start (for example a background start
+        // limit); forget the key so the next pass tries again.
+        m.media_key = None;
+        return;
+    }
     if playing && !m.asked_notifications {
         m.asked_notifications = true;
         platform_ask_notifications();
@@ -1924,5 +1949,22 @@ mod tests {
         assert_eq!(Desk::mobile_eq_detail_labels().len(), Extras::default().eq_detail.len());
         assert_eq!(Desk::mobile_eq_labels().len(), Extras::default().eq_gains.len());
         assert_eq!(Desk::mobile_eq_detail_labels(), ["30", "95", "250", "630", "4.8k", "8k"]);
+    }
+
+    #[test]
+    fn splash_shader_parses_and_validates() {
+        let source = include_str!("../../../../vendor/rust-glass/src/gpu/splash.wgsl");
+        let module = naga::front::wgsl::parse_str(source).expect("splash shader parses");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator.validate(&module).expect("splash shader validates");
+    }
+
+    #[test]
+    fn splash_mask_is_512_by_512_bytes() {
+        let mask: &[u8] = include_bytes!("../../../../assets/android/splash_waves.r8");
+        assert_eq!(mask.len(), 512 * 512);
     }
 }

@@ -24,6 +24,9 @@ internal object Native {
 
     external fun hostAgeMs(): Long
 
+    /** The activity is being destroyed for good: end the event loop and close. */
+    external fun destroyed()
+
     // Implemented by rustify.
     external fun mediaAction(action: String)
 

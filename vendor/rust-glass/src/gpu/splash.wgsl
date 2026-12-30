@@ -107,7 +107,7 @@ fn leaf_pos(i: f32, t: f32, w: f32) -> vec3<f32> {
 }
 
 @fragment
-fn fs(@builtin(position) pos: vec4<f32>) -> @builtin(location(0)) vec4<f32> {
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let w = u.res.x;
     let h = u.res.y;
     let p = pos.xy - vec2<f32>(w * 0.5, h * 0.5);

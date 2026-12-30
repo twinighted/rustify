@@ -2,11 +2,15 @@ package io.github.twinighted.rustifymobile
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -14,6 +18,14 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
@@ -27,13 +39,30 @@ import java.nio.charset.StandardCharsets
  */
 internal object Shell {
     private const val TAG = "Rustify"
+    private const val LOG_CAP = 512 * 1024
     private val MAIN = Handler(Looper.getMainLooper())
 
     @Volatile
     private var activity: RustifyActivity? = null
 
+    @Volatile
+    private var rotated = false
+
     fun attach(a: RustifyActivity) {
         activity = a
+        if (!rotated) {
+            rotated = true
+            try {
+                val dir = a.filesDir
+                val log = File(dir, "last-crash.txt")
+                if (log.exists()) {
+                    val old = File(dir, "last-crash.old.txt")
+                    old.delete()
+                    log.renameTo(old)
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun detach(a: RustifyActivity) {
@@ -46,7 +75,7 @@ internal object Shell {
         try {
             val a = activity ?: return
             val f = File(a.filesDir, "last-crash.txt")
-            if (f.length() > 96 * 1024) return
+            if (f.length() > LOG_CAP) return
             val line = "[J ${SystemClock.elapsedRealtime()}] $text\n"
             FileOutputStream(f, true).use { out ->
                 out.write(line.toByteArray(StandardCharsets.UTF_8))
@@ -68,32 +97,117 @@ internal object Shell {
         }
     }
 
-    @JvmStatic
-    fun showFatal(message: String) {
+    /**
+     * Full-screen English error screen with the reason and a Share report
+     * button. It stays up until the user presses Close (which also releases
+     * the native thread waiting on it).
+     */
+    private fun errorScreen(title: String, message: String) {
         val a = activity
         if (a == null) {
-            Log.e(TAG, message)
+            Log.e(TAG, "$title: $message")
             return
         }
         MAIN.post {
             try {
-                AlertDialog.Builder(a)
-                    .setTitle("Rustify couldn't start")
-                    .setMessage(message)
-                    .setCancelable(false)
-                    .setPositiveButton("Share report") { _, _ -> shareReport() }
-                    .setNegativeButton("Close") { _, _ -> a.finish() }
-                    .show()
+                val d = Dialog(a)
+                d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val gap = (24 * a.resources.displayMetrics.density).toInt()
+                val root = LinearLayout(a)
+                root.orientation = LinearLayout.VERTICAL
+                root.setBackgroundColor(Color.BLACK)
+                root.setPadding(gap, gap * 2, gap, gap)
+                val heading = TextView(a)
+                heading.text = title
+                heading.textSize = 26f
+                heading.setTextColor(Color.WHITE)
+                heading.setTypeface(null, Typeface.BOLD)
+                heading.setPadding(0, 0, 0, gap)
+                val body = TextView(a)
+                body.text = message
+                body.textSize = 16f
+                body.setTextColor(0xFFD8D8D8.toInt())
+                body.setTextIsSelectable(true)
+                body.setLineSpacing(0f, 1.2f)
+                body.setPadding(0, 0, 0, gap)
+                val scroll = ScrollView(a)
+                scroll.addView(
+                    body,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
+                root.addView(heading)
+                root.addView(
+                    scroll,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                )
+                val share = Button(a)
+                share.text = "Share report"
+                share.setOnClickListener {
+                    try {
+                        shareReport()
+                    } catch (_: Throwable) {
+                    }
+                }
+                root.addView(share)
+                val close = Button(a)
+                close.text = "Close"
+                close.setOnClickListener {
+                    try {
+                        Native.destroyed()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        d.dismiss()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        a.finish()
+                    } catch (_: Throwable) {
+                    }
+                }
+                root.addView(close)
+                d.setContentView(root)
+                d.setCancelable(false)
+                // Back must not dismiss the only explanation of the failure.
+                d.setOnKeyListener { _, keyCode, event ->
+                    keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP
+                }
+                val w = d.window
+                if (w != null) {
+                    w.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+                    w.setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    w.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        val attrs = w.attributes
+                        attrs.layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        w.attributes = attrs
+                    }
+                }
+                d.show()
             } catch (t: Throwable) {
-                Log.e(TAG, "fatal dialog", t)
+                Log.e(TAG, "error screen: $t")
+                try {
+                    a.finish()
+                } catch (_: Throwable) {
+                }
             }
         }
+    }
+
+    @JvmStatic
+    fun showFatal(message: String) {
+        errorScreen("Rustify couldn't start", message)
     }
 
     /** Called by Rust when startup or the event loop failed. */
     @JvmStatic
     fun showError(message: String) {
-        showFatal(message)
+        errorScreen("Rustify stopped", message)
     }
 
     @JvmStatic
@@ -108,12 +222,24 @@ internal object Shell {
                 AlertDialog.Builder(a)
                     .setTitle("Rustify stopped responding")
                     .setMessage(message)
-                    .setCancelable(true)
+                    .setCancelable(false)
                     .setPositiveButton("Share report") { _, _ -> shareReport() }
                     .setNegativeButton("Wait") { _, _ -> }
+                    .setNeutralButton("Close app") { _, _ ->
+                        try {
+                            Native.destroyed()
+                        } catch (_: Throwable) {
+                        }
+                        try {
+                            a.finish()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    .setOnDismissListener { a.clearHang() }
                     .show()
             } catch (t: Throwable) {
                 Log.e(TAG, "hang dialog", t)
+                a.clearHang()
             }
         }
     }
@@ -257,6 +383,7 @@ internal object Shell {
         }
     }
 
+    /** Returns true when the playback service accepted the update. */
     @JvmStatic
     fun mediaUpdate(
         playing: Boolean,
@@ -265,14 +392,15 @@ internal object Shell {
         artUrl: String,
         durationMs: Long,
         positionMs: Long
-    ) {
-        val a = activity ?: return
-        try {
+    ): Boolean {
+        val a = activity ?: return false
+        return try {
             PlaybackService.update(
                 a.applicationContext, playing, title, artist, artUrl, durationMs, positionMs
             )
         } catch (t: Throwable) {
             Log.w(TAG, "mediaUpdate", t)
+            false
         }
     }
 
