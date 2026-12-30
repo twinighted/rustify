@@ -7,8 +7,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Insets
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
@@ -21,10 +23,12 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import org.json.JSONObject
 
@@ -35,11 +39,21 @@ import org.json.JSONObject
  * (status bar, cutout, navigation bar, keyboard), the system back gesture, launching
  * intents, the fresh-start splash animation, notification permission and shortcuts to
  * the system battery and autostart settings.
+ *
+ * Startup is written step by step to `files/last-crash.txt` ([CrashLog]). Every step and
+ * every call into native code is guarded: a failure is written to the trail and the next
+ * step still runs. If the native side cannot start, the activity shows an English error
+ * screen with the reason instead of closing.
  */
 class RustifyActivity : NativeActivity() {
     private var askedNotificationPermission = false
-    private var insetsMissingLogged = false
+    private var insetsFailureLogged = false
+    private var backFailureLogged = false
+    private var uriFailureLogged = false
     private var stopped = false
+
+    /** True once `NativeActivity.onCreate` returned, so later super calls may reach native code. */
+    private var nativeBaseCreated = false
 
     /** The window that hosts the fresh-start splash animation; null once the splash ends. */
     private var splashDialog: Dialog? = null
@@ -56,67 +70,205 @@ class RustifyActivity : NativeActivity() {
     /** Set on API 33+ so the back callback can be unregistered in onDestroy. */
     private var backCallback: Any? = null
 
+    /** The full-screen error report shown when the app cannot start; null when there is none. */
+    private var errorDialog: Dialog? = null
+
+    /** Fires when the native side has not reported its first frame in time. */
+    private var startupWatchdog: Runnable? = null
+
+    /** True once onCreate finished its startup work; error reports wait until then. */
+    @Volatile
+    private var created = false
+
+    /** A native error that arrived before the activity could show its error screen. */
+    @Volatile
+    private var pendingError: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        installCrashLogger(applicationContext)
+        // Kept first, so a native error that arrives during super.onCreate still finds us.
+        current = this
+        appContext = applicationContext
+        CrashLog.begin(applicationContext)
+        CrashLog.step("activity create")
+        step("crash logger") { installCrashLogger(applicationContext) }
         nativeReady = false
-        writeDeviceName()
-        configureCutout()
+        CrashLog.step(
+            if (libraryError == null) {
+                "native library loaded (System.loadLibrary)"
+            } else {
+                "native library load failed: $libraryError"
+            },
+        )
+        step("device name") { writeDeviceName() }
+        step("cutout") { configureCutout() }
         val fresh = savedInstanceState == null
         // The platform splash screen only exists on a fresh start, and its exit callback must
         // be registered before super.onCreate.
-        if (fresh && Build.VERSION.SDK_INT >= 31) Api31.holdExit(this)
-        super.onCreate(savedInstanceState)
-        current = this
-        appContext = applicationContext
-        RustifyMedia.attach(applicationContext)
-        if (Build.VERSION.SDK_INT >= 30) {
-            Api30.setup(this)
-        } else {
-            // The window fits between the system bars by itself, so no padding is needed.
-            safeInsets(0, 0, 0, 0, -1)
+        if (fresh && Build.VERSION.SDK_INT >= 31) step("hold system splash") { Api31.holdExit(this) }
+        try {
+            super.onCreate(savedInstanceState)
+            nativeBaseCreated = true
+            CrashLog.step("native activity created (library loaded, native main started)")
+        } catch (t: Throwable) {
+            nativeBaseCreated = false
+            nativeCreateError = brief(t)
+            CrashLog.step("native activity create failed: ${brief(t)}")
+            Log.e(TAG, "native activity create failed", t)
         }
-        if (Build.VERSION.SDK_INT >= 33) Api33.registerBack(this)
-        // A fresh start plays the splash; a recreated activity (saved state) and a return from
-        // the background (no onCreate) skip it.
-        if (fresh) startSplash()
-        requestInsets()
-        dispatchIntent(intent)
+        step("media attach") { RustifyMedia.attach(applicationContext) }
+        if (nativeBaseCreated) {
+            step("native attach callback") {
+                onNativeAttach()
+                CrashLog.step("native attach ok (JNI symbol resolved)")
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                step("insets listener") { Api30.setup(this) }
+            } else {
+                // The window fits between the system bars by itself, so no padding is needed.
+                safeInsets(0, 0, 0, 0, -1)
+            }
+            if (Build.VERSION.SDK_INT >= 33) step("back callback") { Api33.registerBack(this) }
+            // A fresh start plays the splash; a recreated activity (saved state) and a return from
+            // the background (no onCreate) skip it.
+            if (fresh) step("splash") { startSplash() }
+            step("request insets") { requestInsets() }
+            step("dispatch intent") { dispatchIntent(intent) }
+            armStartupWatchdog()
+            created = true
+            val pending = pendingError
+            pendingError = null
+            if (pending != null) showErrorScreen(pending)
+        } else {
+            created = true
+            pendingError = null
+            showErrorScreen(
+                "The native activity could not be created.\n\n" +
+                    (nativeCreateError ?: libraryError ?: "The reason was not reported."),
+            )
+        }
+    }
+
+    override fun onStart() {
+        if (nativeBaseCreated) {
+            try {
+                super.onStart()
+            } catch (t: Throwable) {
+                CrashLog.step("super.onStart failed: ${brief(t)}")
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+        if (nativeBaseCreated) {
+            try {
+                super.onNewIntent(intent)
+            } catch (t: Throwable) {
+                CrashLog.step("super.onNewIntent failed: ${brief(t)}")
+            }
+        }
         setIntent(intent)
-        dispatchIntent(intent)
+        step("new intent") { dispatchIntent(intent) }
     }
 
     override fun onResume() {
-        super.onResume()
+        if (nativeBaseCreated) {
+            try {
+                super.onResume()
+            } catch (t: Throwable) {
+                CrashLog.step("super.onResume failed: ${brief(t)}")
+            }
+        }
         stopped = false
         current = this
-        requestInsets()
+        CrashLog.step("resumed")
+        step("request insets") { requestInsets() }
         // Android 12+ starts the animation from the system splash exit callback. Should that
         // callback not arrive, this timer starts it anyway.
-        if (Build.VERSION.SDK_INT >= 31 && splashDialog != null) armSplashTimer()
+        if (Build.VERSION.SDK_INT >= 31 && splashDialog != null) step("splash timer") { armSplashTimer() }
+        armStartupWatchdog()
+    }
+
+    override fun onPause() {
+        if (nativeBaseCreated) {
+            try {
+                super.onPause()
+            } catch (t: Throwable) {
+                CrashLog.step("super.onPause failed: ${brief(t)}")
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) requestInsets()
+        if (nativeBaseCreated) {
+            try {
+                super.onWindowFocusChanged(hasFocus)
+            } catch (t: Throwable) {
+                CrashLog.step("super.onWindowFocusChanged failed: ${brief(t)}")
+            }
+        }
+        if (hasFocus) step("request insets") { requestInsets() }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        if (nativeBaseCreated) {
+            try {
+                super.onConfigurationChanged(newConfig)
+            } catch (t: Throwable) {
+                CrashLog.step("super.onConfigurationChanged failed: ${brief(t)}")
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (nativeBaseCreated) {
+            try {
+                super.onSaveInstanceState(outState)
+            } catch (t: Throwable) {
+                CrashLog.step("super.onSaveInstanceState failed: ${brief(t)}")
+            }
+        }
+    }
+
+    override fun onLowMemory() {
+        if (nativeBaseCreated) {
+            try {
+                super.onLowMemory()
+            } catch (t: Throwable) {
+                CrashLog.step("super.onLowMemory failed: ${brief(t)}")
+            }
+        }
     }
 
     override fun onStop() {
         stopped = true
+        CrashLog.step("stopped")
+        cancelStartupWatchdog()
         // Returning from the background skips the splash: the app is already there.
-        skipSplash()
-        super.onStop()
+        step("skip splash") { skipSplash() }
+        if (nativeBaseCreated) {
+            try {
+                super.onStop()
+            } catch (t: Throwable) {
+                CrashLog.step("super.onStop failed: ${brief(t)}")
+            }
+        }
     }
 
     override fun onDestroy() {
-        if (Build.VERSION.SDK_INT >= 33) Api33.unregisterBack(this)
-        if (Build.VERSION.SDK_INT >= 31) Api31.release(this)
-        clearSplash()
+        CrashLog.step("destroyed")
+        cancelStartupWatchdog()
+        if (Build.VERSION.SDK_INT >= 33) step("unregister back") { Api33.unregisterBack(this) }
+        if (Build.VERSION.SDK_INT >= 31) step("release system splash") { Api31.release(this) }
+        step("clear splash") { clearSplash() }
+        dismissErrorScreen()
         if (current === this) current = null
-        super.onDestroy()
+        if (nativeBaseCreated) {
+            try {
+                super.onDestroy()
+            } catch (t: Throwable) {
+                CrashLog.step("super.onDestroy failed: ${brief(t)}")
+            }
+        }
     }
 
     @Deprecated("Used on Android 12 and older; Android 13+ delivers back through Api33.")
@@ -129,11 +281,17 @@ class RustifyActivity : NativeActivity() {
             skipSplash()
             return
         }
-        try {
-            onNativeBack()
-        } catch (e: UnsatisfiedLinkError) {
-            Log.e(TAG, "onNativeBack is not available in librustify", e)
+        if (errorDialog != null) {
+            closeErrorScreen()
+            return
         }
+        // Back before the first frame means the app never came up: leave cleanly instead of
+        // sending back to a native side that cannot answer.
+        if (!nativeReady) {
+            closeErrorScreen()
+            return
+        }
+        safeBack()
     }
 
     /**
@@ -142,24 +300,31 @@ class RustifyActivity : NativeActivity() {
      * drawn; a dialog has a window of its own that sits right above the native window.
      */
     private fun startSplash() {
-        val dialog = object : Dialog(this, R.style.SplashTheme) {
-            @Deprecated("Used on Android 12 and older; Android 13+ delivers back through Api33.")
-            override fun onBackPressed() {
-                skipSplash()
+        try {
+            val dialog = object : Dialog(this, R.style.SplashTheme) {
+                @Deprecated("Used on Android 12 and older; Android 13+ delivers back through Api33.")
+                override fun onBackPressed() {
+                    skipSplash()
+                }
             }
+            dialog.setCancelable(false)
+            dialog.setCanceledOnTouchOutside(false)
+            val (shader, highFps) = splashPrefs()
+            val view = SplashView(this, shader, highFps) { onSplashAnimationEnd() }
+            dialog.setContentView(view)
+            prepareSplashWindow(dialog.window, highFps)
+            dialog.show()
+            splashDialog = dialog
+            splashView = view
+            CrashLog.step("splash shown (shader=$shader, high performance=$highFps)")
+            if (Build.VERSION.SDK_INT >= 33) Api33.registerSplashBack(dialog) { skipSplash() }
+            // The system splash has already left (or there is none on Android 8-11): start now.
+            if (systemSplashGone || Build.VERSION.SDK_INT < 31) view.start()
+        } catch (t: Throwable) {
+            CrashLog.step("splash failed: ${brief(t)}")
+            Log.e(TAG, "splash failed", t)
+            step("clear failed splash") { clearSplash() }
         }
-        dialog.setCancelable(false)
-        dialog.setCanceledOnTouchOutside(false)
-        val (shader, highFps) = splashPrefs()
-        val view = SplashView(this, shader, highFps) { onSplashAnimationEnd() }
-        dialog.setContentView(view)
-        prepareSplashWindow(dialog.window, highFps)
-        dialog.show()
-        splashDialog = dialog
-        splashView = view
-        if (Build.VERSION.SDK_INT >= 33) Api33.registerSplashBack(dialog) { skipSplash() }
-        // The system splash has already left (or there is none on Android 8-11): start now.
-        if (systemSplashGone || Build.VERSION.SDK_INT < 31) view.start()
     }
 
     /** The saved GPU shader splash and high performance choices; defaults are shader on, high performance on. */
@@ -238,15 +403,24 @@ class RustifyActivity : NativeActivity() {
     /** Runs on the UI thread when the system splash screen has left the screen (Android 12+). */
     private fun onSystemSplashGone() {
         systemSplashGone = true
-        cancelSplashTimer()
-        splashView?.start()
+        CrashLog.step("system splash gone")
+        step("cancel splash timer") { cancelSplashTimer() }
+        try {
+            splashView?.start()
+        } catch (t: Throwable) {
+            CrashLog.step("splash start failed: ${brief(t)}")
+        }
     }
 
     private fun armSplashTimer() {
         if (splashTimer != null) return
         val run = Runnable {
             splashTimer = null
-            splashView?.start()
+            try {
+                splashView?.start()
+            } catch (t: Throwable) {
+                CrashLog.step("splash timer start failed: ${brief(t)}")
+            }
         }
         splashTimer = run
         window.decorView.postDelayed(run, SPLASH_START_DELAY_MS)
@@ -255,12 +429,46 @@ class RustifyActivity : NativeActivity() {
     private fun cancelSplashTimer() {
         val run = splashTimer ?: return
         splashTimer = null
-        window.decorView.removeCallbacks(run)
+        try {
+            window.decorView.removeCallbacks(run)
+        } catch (_: Throwable) {
+            // The window is already gone.
+        }
+    }
+
+    /** Shows the error screen when the native side has not presented its first frame in time. */
+    private fun armStartupWatchdog() {
+        if (nativeReady || startupWatchdog != null || !nativeBaseCreated) return
+        val run = Runnable {
+            startupWatchdog = null
+            if (!nativeReady) {
+                val last = CrashLog.lastStep.ifEmpty { "no step recorded" }
+                CrashLog.step("watchdog: no first frame after ${STARTUP_WATCHDOG_MS / 1000} s")
+                showErrorScreen("The app did not finish starting in time.\n\nLast step: $last.")
+            }
+        }
+        startupWatchdog = run
+        try {
+            window.decorView.postDelayed(run, STARTUP_WATCHDOG_MS)
+        } catch (_: Throwable) {
+            startupWatchdog = null
+        }
+    }
+
+    private fun cancelStartupWatchdog() {
+        val run = startupWatchdog ?: return
+        startupWatchdog = null
+        try {
+            window.decorView.removeCallbacks(run)
+        } catch (_: Throwable) {
+            // The window is already gone.
+        }
     }
 
     /** Runs on the UI thread when the splash animation reaches its black end frame. */
     private fun onSplashAnimationEnd() {
-        if (nativeReady) finishSplashNow()
+        CrashLog.step("splash animation ended (native ready: $nativeReady)")
+        if (nativeReady) finishSplashNow() else armStartupWatchdog()
     }
 
     /** Runs on the UI thread after Rust presented its first frame. */
@@ -270,15 +478,20 @@ class RustifyActivity : NativeActivity() {
 
     /** Removes the splash when both the animation and the app are done. */
     private fun finishSplashNow() {
-        clearSplash()
-        if (!stopped) requestNotificationPermission()
+        step("clear splash") { clearSplash() }
+        cancelStartupWatchdog()
+        if (!stopped) step("notification permission") { requestNotificationPermission() }
     }
 
     /** Ends the splash at once, for example when the user goes back or leaves the app. */
     private fun skipSplash() {
         val view = splashView
         clearSplash()
-        view?.skip()
+        try {
+            view?.skip()
+        } catch (t: Throwable) {
+            CrashLog.step("splash skip failed: ${brief(t)}")
+        }
     }
 
     private fun clearSplash() {
@@ -288,8 +501,121 @@ class RustifyActivity : NativeActivity() {
         splashDialog = null
         try {
             dialog.dismiss()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             // The window is already gone.
+        }
+    }
+
+    /** Shows a full-screen English error report with the reason; the app stays open to show it. */
+    private fun showErrorScreen(reason: String) {
+        if (isFinishing || isDestroyed) return
+        step("clear splash") { clearSplash() }
+        cancelStartupWatchdog()
+        val existing = errorDialog
+        if (existing != null && existing.isShowing) return
+        try {
+            val dialog = Dialog(this, R.style.SplashTheme)
+            dialog.setCancelable(true)
+            dialog.setCanceledOnTouchOutside(false)
+            val dp = resources.displayMetrics.density
+            fun px(v: Int) = (v * dp).toInt()
+            val root = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.BLACK)
+                setPadding(px(24), px(48), px(24), px(24))
+            }
+            val title = TextView(this).apply {
+                text = "Rustify could not start"
+                setTextColor(Color.WHITE)
+                textSize = 22f
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, 0, 0, px(16))
+            }
+            val body = TextView(this).apply {
+                text = "$reason\n\n" +
+                    "Rustify saved a startup report in its files/last-crash.txt file " +
+                    "(Android/data/io.github.twinighted.rustifymobile/files/last-crash.txt). " +
+                    "Tap Share report to send it to the developer."
+                setTextColor(Color.rgb(0xDD, 0xDD, 0xDD))
+                textSize = 15f
+                setTextIsSelectable(true)
+            }
+            val scroll = ScrollView(this).apply {
+                addView(body)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            val share = Button(this).apply {
+                text = "Share report"
+                setOnClickListener { shareReport() }
+            }
+            val close = Button(this).apply {
+                text = "Close"
+                setOnClickListener { closeErrorScreen() }
+            }
+            val buttons = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            buttons.addView(share, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            buttons.addView(close, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            root.addView(title)
+            root.addView(scroll)
+            root.addView(buttons)
+            dialog.setContentView(root)
+            dialog.setOnDismissListener { if (errorDialog === dialog) errorDialog = null }
+            dialog.show()
+            errorDialog = dialog
+            CrashLog.step("error screen shown")
+        } catch (t: Throwable) {
+            Log.e(TAG, "error screen failed", t)
+            CrashLog.step("error screen failed: ${brief(t)}")
+            try {
+                Toast.makeText(applicationContext, "Rustify could not start: $reason", Toast.LENGTH_LONG).show()
+            } catch (_: Throwable) {
+                // Nothing else can be shown.
+            }
+        }
+    }
+
+    private fun dismissErrorScreen() {
+        val dialog = errorDialog ?: return
+        errorDialog = null
+        try {
+            dialog.dismiss()
+        } catch (_: Throwable) {
+            // Already gone.
+        }
+    }
+
+    /** Sends the startup report to another app, such as a mail app or a chat app. */
+    private fun shareReport() {
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Rustify Mobile startup report")
+                putExtra(Intent.EXTRA_TEXT, CrashLog.report())
+            }
+            startActivity(Intent.createChooser(send, "Share startup report"))
+        } catch (t: Throwable) {
+            CrashLog.step("share report failed: ${brief(t)}")
+            try {
+                Toast.makeText(applicationContext, "Could not open the share sheet", Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {
+                // Nothing else can be shown.
+            }
+        }
+    }
+
+    /** Leaves the app from the error screen; the native side has nothing to go back to. */
+    private fun closeErrorScreen() {
+        dismissErrorScreen()
+        try {
+            finishAndRemoveTask()
+        } catch (_: Throwable) {
+            try {
+                finish()
+            } catch (_: Throwable) {
+                // The system closes it.
+            }
         }
     }
 
@@ -297,8 +623,11 @@ class RustifyActivity : NativeActivity() {
         val uri = intent?.dataString?.takeIf { it.isNotEmpty() } ?: return
         try {
             onNativeUri(uri)
-        } catch (e: UnsatisfiedLinkError) {
-            Log.e(TAG, "onNativeUri is not available in librustify; the link is ignored", e)
+        } catch (t: Throwable) {
+            if (!uriFailureLogged) {
+                uriFailureLogged = true
+                CrashLog.step("native call onNativeUri failed: ${brief(t)}")
+            }
         }
     }
 
@@ -306,11 +635,33 @@ class RustifyActivity : NativeActivity() {
     private fun safeInsets(left: Int, top: Int, right: Int, bottom: Int, ime: Int) {
         try {
             onNativeInsets(left, top, right, bottom, ime)
-        } catch (e: UnsatisfiedLinkError) {
-            if (!insetsMissingLogged) {
-                insetsMissingLogged = true
-                Log.e(TAG, "onNativeInsets is not available in librustify; using the window as it is", e)
+        } catch (t: Throwable) {
+            if (!insetsFailureLogged) {
+                insetsFailureLogged = true
+                CrashLog.step("native call onNativeInsets failed: ${brief(t)}")
             }
+        }
+    }
+
+    /** Calls the native back callback; a missing symbol must not crash the back gesture. */
+    private fun safeBack() {
+        try {
+            onNativeBack()
+        } catch (t: Throwable) {
+            if (!backFailureLogged) {
+                backFailureLogged = true
+                CrashLog.step("native call onNativeBack failed: ${brief(t)}")
+            }
+        }
+    }
+
+    /** Runs one startup step; a failure is written to the trail and the next step still runs. */
+    private inline fun step(label: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            CrashLog.step("$label failed: ${brief(t)}")
+            Log.e(TAG, "$label failed", t)
         }
     }
 
@@ -338,6 +689,9 @@ class RustifyActivity : NativeActivity() {
         }
     }
 
+    /** Tells native code that the activity is there and its JNI callbacks resolve. */
+    private external fun onNativeAttach()
+
     private external fun onNativeBack()
 
     /** Insets in physical pixels from the bottom edge; `ime < 0` means the window fits. */
@@ -353,6 +707,17 @@ class RustifyActivity : NativeActivity() {
         /** Backup start for the splash animation when the system splash reports no exit. */
         private const val SPLASH_START_DELAY_MS = 450L
 
+        /** Shows the error screen when native code has not presented a frame after this time. */
+        private const val STARTUP_WATCHDOG_MS = 15_000L
+
+        /** Why `System.loadLibrary` failed in the static init, or null when it worked. */
+        @Volatile
+        private var libraryError: String? = null
+
+        /** Why the native activity could not be created, or null when it worked. */
+        @Volatile
+        private var nativeCreateError: String? = null
+
         init {
             // NativeActivity opens librustify.so with dlopen, which does not add it to ART's
             // per-class-loader library table. Loading it here through System.loadLibrary
@@ -361,8 +726,9 @@ class RustifyActivity : NativeActivity() {
             // is a reference count bump, not a second copy.
             try {
                 System.loadLibrary("rustify")
-            } catch (e: Throwable) {
-                Log.e(TAG, "could not load librustify; native callbacks are unavailable", e)
+            } catch (t: Throwable) {
+                libraryError = brief(t)
+                Log.e(TAG, "could not load librustify; native callbacks are unavailable", t)
             }
         }
 
@@ -382,47 +748,72 @@ class RustifyActivity : NativeActivity() {
         internal fun applicationContext(): Context? = appContext
 
         /**
-         * The last-resort crash log: every uncaught exception is written to logcat under the
-         * tag Rustify and to `files/last-crash.txt` before the system handler runs.
+         * The last-resort crash log: every uncaught exception is appended to
+         * `files/last-crash.txt` under the startup steps and logged under the tag Rustify
+         * before the system handler runs.
          */
         internal fun installCrashLogger(context: Context) {
+            CrashLog.attach(context)
             if (crashLoggerInstalled) return
             crashLoggerInstalled = true
-            val app = context.applicationContext
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 try {
                     val trace = Log.getStackTraceString(error)
-                    Log.e(TAG, "FATAL EXCEPTION on thread ${thread.name}", error)
-                    try {
-                        val dir = app.filesDir
-                        if (dir != null) {
-                            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-                            File(dir, "last-crash.txt").writeText("$stamp thread=${thread.name}\n$trace\n")
-                        }
-                    } catch (_: Throwable) {
-                        // Nothing more can be logged.
-                    }
+                    val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())
+                    CrashLog.block("\nFATAL EXCEPTION on thread ${thread.name} at $stamp\n$trace\n")
                 } catch (_: Throwable) {
-                    // The default handler must still run.
+                    // Nothing more can be logged.
                 }
                 if (previous != null) {
-                    previous.uncaughtException(thread, error)
+                    try {
+                        previous.uncaughtException(thread, error)
+                    } catch (_: Throwable) {
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                    }
                 } else {
                     android.os.Process.killProcess(android.os.Process.myPid())
                 }
             }
         }
 
-        /** Shows a short message from native code, such as a startup problem. */
+        /** Shows a short message over the app, such as "starting slowly". */
         @JvmStatic
         fun showMessage(message: String) {
             val activity = current ?: return
             activity.runOnUiThread {
-                // An error must be visible: never leave the splash covering it.
-                activity.clearSplash()
                 if (!activity.isFinishing) {
-                    Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
+                    try {
+                        Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
+                    } catch (_: Throwable) {
+                        // Nothing else can be shown.
+                    }
+                }
+            }
+        }
+
+        /**
+         * Shows the error screen with the reason Rust gave. Called when the native side
+         * cannot start; the activity stays open so the user can read the reason.
+         */
+        @JvmStatic
+        fun showError(message: String) {
+            CrashLog.block("FATAL: $message\n")
+            val activity = current
+            if (activity == null) {
+                CrashLog.step("error before the activity existed: ${message.lineSequence().firstOrNull() ?: ""}")
+                return
+            }
+            activity.runOnUiThread {
+                try {
+                    if (!activity.created || activity.isFinishing || activity.isDestroyed) {
+                        activity.pendingError = message
+                    } else {
+                        activity.showErrorScreen(message)
+                    }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "showError failed", t)
+                    CrashLog.step("showError failed: ${brief(t)}")
                 }
             }
         }
@@ -431,8 +822,17 @@ class RustifyActivity : NativeActivity() {
         @JvmStatic
         fun notifyReady() {
             nativeReady = true
+            CrashLog.step("native ready received")
             val activity = current ?: return
-            activity.runOnUiThread { activity.onNativeReady() }
+            activity.runOnUiThread {
+                try {
+                    activity.pendingError = null
+                    activity.dismissErrorScreen()
+                    activity.onNativeReady()
+                } catch (t: Throwable) {
+                    CrashLog.step("native ready handler failed: ${brief(t)}")
+                }
+            }
         }
 
         /** Opens the system battery optimisation exemption request for this app. */
@@ -535,11 +935,18 @@ class RustifyActivity : NativeActivity() {
             val window: Window = activity.window
             edgeToEdge(window, cutoutAlways = false)
             window.decorView.setOnApplyWindowInsetsListener { _, insets ->
-                val bars: Insets = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
-                )
-                val ime: Insets = insets.getInsets(WindowInsets.Type.ime())
-                activity.safeInsets(bars.left, bars.top, bars.right, bars.bottom, ime.bottom)
+                try {
+                    val bars: Insets = insets.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                    )
+                    val ime: Insets = insets.getInsets(WindowInsets.Type.ime())
+                    activity.safeInsets(bars.left, bars.top, bars.right, bars.bottom, ime.bottom)
+                } catch (t: Throwable) {
+                    if (!activity.insetsFailureLogged) {
+                        activity.insetsFailureLogged = true
+                        CrashLog.step("insets listener failed: ${brief(t)}")
+                    }
+                }
                 insets
             }
         }

@@ -1,3 +1,21 @@
+# Rustify 0.2.5
+
+Android release for Rustify Mobile: a new launcher icon, a splash logo that fits the screen, and a startup that shows the reason when something fails instead of closing.
+
+## What’s new
+
+- **Launcher icon:** the home screen icon is now the green Spotify logo: the #1ED760 circle with the three black waves, edge to edge inside the adaptive icon tile. A matching monochrome layer covers themed icons, and PNG icons at every density cover launchers that ask for a plain bitmap.
+- **Splash:** the logo is sized from the screen width (30% of the width, 36% at the peak of the pop), so the whole circle fits with a margin on tall phones such as 1280x2772. The idea 18 animation is kept.
+- **Startup report:** Rustify writes every startup step to `files/last-crash.txt`: activity create, library load, JNI attach, native init, event loop, window and graphics, insets, first frame. A Rust panic no longer closes the app: the window stays and the report shows the reason.
+- **Error screen:** if the window or the native code cannot start, Rustify shows a full screen report with the reason and a Close button instead of closing. A 15 second watchdog shows the last reached step if the first frame never comes.
+- **Stable calls into Android:** native calls into the app now find the app's own classes through the activity's class loader, so notifications, media controls and the splash exit work on every Android version.
+
+## Downloads
+
+| Platform | Files |
+| --- | --- |
+| Android arm64-v8a (Android 8+) | `Rustify-Mobile-0.2.5-arm64.apk` |
+
 # Rustify 0.2.4
 
 Android release for Rustify Mobile: the new phone look, the liquid glass tab bar, the sleep timer and the new splash.

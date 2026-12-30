@@ -76,7 +76,7 @@ if [ ! -f "$KOTLIN_STDLIB" ]; then
 fi
 
 VERSION="$(grep '^version = "' Cargo.toml | head -1 | cut -d'"' -f2)"
-# Same scale as the first manifests: 0.2.3 was 20300, so 0.2.4 is 20400.
+# Same scale as the first manifests: 0.2.3 was 20300, so 0.2.5 is 20500.
 VCODE="$(echo "$VERSION" | awk -F. '{printf "%d", $1 * 1000000 + $2 * 10000 + $3 * 100}')"
 NAME="Rustify-Mobile-${VERSION}-arm64"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"

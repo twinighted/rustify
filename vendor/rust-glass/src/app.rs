@@ -522,10 +522,15 @@ pub fn run_android(
     if let Ok(mut slot) = ANDROID_APP.lock() {
         *slot = Some(android_app.clone());
     }
+    android_crumb("event loop: attaching to the activity");
     let el = EventLoop::<HostEvent>::with_user_event()
         .with_android_app(android_app)
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            android_crumb(&format!("event loop build failed: {e}"));
+            e.to_string()
+        })?;
+    android_crumb("event loop built");
     run_host(el, options, app)
 }
 
@@ -553,6 +558,59 @@ static ANDROID_START: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(
 pub fn android_mark_start() {
     if let Ok(mut slot) = ANDROID_START.lock() {
         *slot = Some(Instant::now());
+    }
+}
+
+/// Makes `app` the current activity handle for native calls into Kotlin. `android_main` calls
+/// this first, so the error screen works even when startup fails before the event loop.
+#[cfg(target_os = "android")]
+pub fn android_set_app(app: &winit::platform::android::activity::AndroidApp) {
+    if let Ok(mut slot) = ANDROID_APP.lock() {
+        *slot = Some(app.clone());
+    }
+}
+
+/// Appends one startup step to `files/last-crash.txt`, the same trail Kotlin writes.
+#[cfg(target_os = "android")]
+pub fn android_crumb(text: &str) {
+    android_crash_block(&format!("+{}ms [R] {text}\n", android_ms()));
+}
+
+/// Appends a block of text (a crash report or a fatal reason) to `files/last-crash.txt`.
+#[cfg(target_os = "android")]
+pub fn android_crash_block(text: &str) {
+    use std::io::Write;
+    let Some(dir) = std::env::var_os("RUSTIFY_DATA_DIR") else { return };
+    let path = std::path::Path::new(&dir).join("last-crash.txt");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
+/// The Kotlin `onNativeAttach` native method ran: the library's JNI symbols resolve.
+/// The activity writes the trail step itself, because the data directory is not set yet
+/// when this call can arrive.
+#[cfg(target_os = "android")]
+pub fn android_attach_ok() {
+    log::info!("startup: JNI attach callback from the activity ok");
+}
+
+/// Milliseconds since `android_main` started, for the log line after the event loop ends.
+#[cfg(target_os = "android")]
+pub fn android_uptime_ms() -> u128 {
+    android_ms()
+}
+
+/// True once the first frame reached the screen; the startup trail stops growing after that.
+#[cfg(target_os = "android")]
+static ANDROID_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Writes a trail step only while startup is still going on, so later lifecycle and inset
+/// events cannot grow the startup report for the whole life of the install.
+#[cfg(target_os = "android")]
+fn android_startup_crumb(text: &str) {
+    if !ANDROID_READY.load(std::sync::atomic::Ordering::Relaxed) {
+        android_crumb(text);
     }
 }
 
@@ -589,6 +647,7 @@ pub fn android_set_insets(left: i32, top: i32, right: i32, bottom: i32, ime: i32
     }
     if changed {
         log::info!("insets: left={left} top={top} right={right} bottom={bottom} ime={ime} px");
+        android_startup_crumb(&format!("insets: left={left} top={top} right={right} bottom={bottom} ime={ime} px"));
         if let Ok(proxy) = ANDROID_PROXY.lock()
             && let Some(proxy) = proxy.as_ref()
         {
@@ -608,70 +667,102 @@ pub fn android_insets_physical() -> [i32; 5] {
     out
 }
 
-/// Shows a short message on the Android activity, such as a startup problem.
+/// The activity object as an unowned local reference of `env`.
+#[cfg(target_os = "android")]
+fn android_activity<'local>(
+    env: &jni::Env<'local>,
+    app: &winit::platform::android::activity::AndroidApp,
+) -> jni::objects::JObject<'local> {
+    // SAFETY: the pointer is an unowned global reference owned by the activity.
+    unsafe { jni::objects::JObject::from_raw(env, app.activity_as_ptr().cast()) }
+}
+
+/// Loads an app class through the activity's class loader. A native thread has no Java frame,
+/// so a plain `FindClass` cannot see the app's own classes; this always can.
+#[cfg(target_os = "android")]
+fn android_load_class<'local>(
+    env: &mut jni::Env<'local>,
+    activity: &jni::objects::JObject<'local>,
+    name: &jni::strings::JNIStr,
+) -> jni::errors::Result<jni::objects::JClass<'local>> {
+    jni::refs::LoaderContext::FromObject(activity).load_class(env, name, false)
+}
+
+/// Calls a static method of `RustifyActivity` with no argument or one string argument.
+#[cfg(target_os = "android")]
+fn android_static_activity(method: &jni::strings::JNIStr, message: Option<&str>) -> Result<(), String> {
+    use jni::objects::JValue;
+    let app = android_app().ok_or_else(|| "the activity is not ready".to_string())?;
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let activity = android_activity(env, &app);
+        let class = android_load_class(env, &activity, jni::jni_str!("io.github.twinighted.rustifymobile.RustifyActivity"))?;
+        match message {
+            Some(text) => {
+                let text = env.new_string(text)?;
+                env.call_static_method(&class, method, jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&text)])?;
+            }
+            None => {
+                env.call_static_method(&class, method, jni::jni_sig!("()V"), &[])?;
+            }
+        }
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Shows the full-screen error report on the Android activity. Startup failures use this so
+/// the reason stays visible instead of the app closing.
 #[cfg(target_os = "android")]
 pub fn android_show_error(message: &str) {
-    use jni::jni_str;
-    use jni::objects::JValue;
-    let Some(app) = android_app() else { return };
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-        let text = env.new_string(message)?;
-        env.call_static_method(
-            jni_str!("io/github/twinighted/rustifymobile/RustifyActivity"),
-            jni_str!("showMessage"),
-            jni::jni_sig!("(Ljava/lang/String;)V"),
-            &[JValue::Object(&text)],
-        )?;
-        Ok(())
-    });
+    match android_static_activity(jni::jni_str!("showError"), Some(message)) {
+        Ok(()) => log::info!("startup: error screen asked for: {}", message.lines().next().unwrap_or("")),
+        Err(e) => {
+            log::warn!("startup: showError failed: {e}");
+            android_crumb(&format!("showError FAILED: {e}"));
+        }
+    }
 }
 
-/// Attaches the current thread and runs `f` against the activity's JavaVM.
+/// Shows a short toast message over the app, such as a note that a window is being rebuilt.
 #[cfg(target_os = "android")]
-fn android_with_env(f: impl FnOnce(&mut jni::Env<'_>) -> Result<(), jni::errors::Error>) {
-    let Some(app) = android_app() else { return };
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> { f(env) });
-}
-
-/// Calls a static method with no arguments on `class`.
-#[cfg(target_os = "android")]
-fn android_call_static_void(class: &jni::strings::JNIStr, method: &jni::strings::JNIStr) {
-    use jni::jni_sig;
-    android_with_env(|env| {
-        env.call_static_method(class, method, jni_sig!("()V"), &[])?;
-        Ok(())
-    });
+pub fn android_toast(message: &str) {
+    if let Err(e) = android_static_activity(jni::jni_str!("showMessage"), Some(message)) {
+        log::warn!("startup: showMessage failed: {e}");
+    }
 }
 
 /// Removes the current activity's splash screen once its first native frame is presented.
 /// Called once per Host; a recreated activity gets a new Host and its own notification.
 #[cfg(target_os = "android")]
 pub fn android_notify_ready() {
-    android_call_static_void(
-        jni::jni_str!("io/github/twinighted/rustifymobile/RustifyActivity"),
-        jni::jni_str!("notifyReady"),
-    );
-    log::info!("startup: first frame ready for the splash exit (at {} ms)", android_ms());
+    match android_static_activity(jni::jni_str!("notifyReady"), None) {
+        Ok(()) => {
+            if !ANDROID_READY.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                android_crumb("notifyReady sent (first frame is on screen)");
+            }
+        }
+        Err(e) => {
+            log::warn!("startup: notifyReady failed: {e}");
+            android_crumb(&format!("notifyReady FAILED: {e}"));
+        }
+    }
 }
 
 /// Opens the system battery optimisation exemption dialog for Rustify.
 #[cfg(target_os = "android")]
 pub fn android_open_battery_settings() {
-    android_call_static_void(
-        jni::jni_str!("io/github/twinighted/rustifymobile/RustifyActivity"),
-        jni::jni_str!("openBatterySettings"),
-    );
+    if let Err(e) = android_static_activity(jni::jni_str!("openBatterySettings"), None) {
+        log::warn!("openBatterySettings failed: {e}");
+    }
 }
 
 /// Opens the HyperOS autostart settings, or the app details page as a fallback.
 #[cfg(target_os = "android")]
 pub fn android_open_autostart_settings() {
-    android_call_static_void(
-        jni::jni_str!("io/github/twinighted/rustifymobile/RustifyActivity"),
-        jni::jni_str!("openAutostartSettings"),
-    );
+    if let Err(e) = android_static_activity(jni::jni_str!("openAutostartSettings"), None) {
+        log::warn!("openAutostartSettings failed: {e}");
+    }
 }
 
 /// Sends the now-playing metadata and state to the Android media notification and lock screen.
@@ -692,6 +783,8 @@ pub fn android_media_update(
     };
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let result = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        let activity = android_activity(env, &app);
+        let class = android_load_class(env, &activity, jni_str!("io.github.twinighted.rustifymobile.RustifyMedia"))?;
         let title = env.new_string(title)?;
         let artist = env.new_string(artist)?;
         let album = env.new_string(album)?;
@@ -710,7 +803,7 @@ pub fn android_media_update(
             JValue::Object(art.as_ref()),
         ];
         env.call_static_method(
-            jni_str!("io/github/twinighted/rustifymobile/RustifyMedia"),
+            &class,
             jni_str!("update"),
             jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZ[B)V"),
             &args,
@@ -729,12 +822,9 @@ pub fn android_media_clear() -> Result<(), String> {
     };
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let result = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-        env.call_static_method(
-            jni_str!("io/github/twinighted/rustifymobile/RustifyMedia"),
-            jni_str!("clear"),
-            jni_sig!("()V"),
-            &[],
-        )?;
+        let activity = android_activity(env, &app);
+        let class = android_load_class(env, &activity, jni_str!("io.github.twinighted.rustifymobile.RustifyMedia"))?;
+        env.call_static_method(&class, jni_str!("clear"), jni_sig!("()V"), &[])?;
         Ok(())
     });
     result.map_err(|e| e.to_string())
@@ -784,6 +874,7 @@ pub unsafe fn android_intent_uri_from_jni(env: *mut core::ffi::c_void, uri: *mut
 /// The Android system back gesture or button was pressed. The app receives it as a back event.
 #[cfg(target_os = "android")]
 pub fn android_system_back() {
+    android_startup_crumb("system back");
     if let Ok(proxy) = ANDROID_PROXY.lock()
         && let Some(proxy) = proxy.as_ref()
     {
@@ -889,8 +980,12 @@ fn run_host(el: EventLoop<HostEvent>, options: Options, app: impl App + 'static)
         #[cfg(target_os = "android")]
         ready_notified: false,
     };
+    #[cfg(target_os = "android")]
+    android_crumb("event loop running");
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
+    #[cfg(target_os = "android")]
+    android_crumb(&format!("event loop finished (run error: {:?}, host error: {:?})", ran.as_ref().err(), host.error.as_deref()));
     ran?;
     match host.error {
         Some(e) => Err(e),
@@ -1015,6 +1110,8 @@ impl<A: App> Host<A> {
             }
         };
         let info = gpu.adapter.get_info();
+        #[cfg(target_os = "android")]
+        android_crumb(&format!("graphics: {} ({:?})", info.name, info.backend));
         self.ctx.paint.software = info.device_type == wgpu::DeviceType::Cpu
             || info.name.contains("Microsoft Basic Render");
         let caps = surface.get_capabilities(&gpu.adapter);
@@ -1235,6 +1332,7 @@ impl<A: App> Host<A> {
         #[cfg(target_os = "android")]
         if live.gpu.lost() {
             log::warn!("startup: graphics device lost; scheduling a rebuild");
+            android_crumb("graphics device lost; scheduling a rebuild");
             self.rebuild_requested = true;
             self.wake_at = Some(Instant::now() + Duration::from_millis(120));
             return;
@@ -1870,6 +1968,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         #[cfg(target_os = "android")]
         {
             log::info!("lifecycle: paused at {} ms (live={}, parked={})", android_ms(), self.live.is_some(), self.parked.is_some());
+            android_startup_crumb(&format!("paused (live={}, parked={})", self.live.is_some(), self.parked.is_some()));
             self.android_park();
         }
     }
@@ -2054,6 +2153,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             if self.rebuild_requested {
                 self.rebuild_requested = false;
                 log::warn!("startup: rebuilding window and graphics at {} ms", android_ms());
+                android_crumb("rebuilding window and graphics");
                 if let Some(l) = self.live.take() {
                     drop(l);
                     self.app.window_dropped();
@@ -2124,9 +2224,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             if now >= at {
                 self.watchdog_at = Some(now + Duration::from_secs(12));
                 log::error!("startup: no frame reached the screen after 12 s; showing a message and rebuilding");
+                android_crumb("no frame reached the screen after 12 s; rebuilding the window");
                 if !self.error_shown {
                     self.error_shown = true;
-                    android_show_error("Rustify is starting slowly. Rebuilding the window…");
+                    android_toast("Rustify is starting slowly. Rebuilding the window…");
                 }
                 self.rebuild_requested = true;
                 self.wake_at = Some(now + Duration::from_millis(100));
@@ -2181,6 +2282,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 impl<A: App> Host<A> {
     fn android_log(&self, text: &str) {
         log::info!("startup: {text} (at {} ms)", android_ms());
+        android_crumb(text);
     }
 
     /// Keeps the GPU, renderer and app alive while Android destroys the native window.
@@ -2214,6 +2316,7 @@ impl<A: App> Host<A> {
 
     fn android_resumed(&mut self, el: &ActiveEventLoop) {
         log::info!("lifecycle: resumed at {} ms (live={}, parked={})", android_ms(), self.live.is_some(), self.parked.is_some());
+        android_startup_crumb(&format!("resumed (live={}, parked={})", self.live.is_some(), self.parked.is_some()));
         if self.live.is_some() {
             // The window is still there: draw the cached UI first, then let playback catch up.
             self.exposed = true;
@@ -2260,11 +2363,13 @@ impl<A: App> Host<A> {
         self.retry_at = None;
         let t = Instant::now();
         log::info!("startup: creating window and graphics (attempt {}) at {} ms", self.create_failures + 1, android_ms());
+        android_crumb(&format!("creating window and graphics (attempt {})", self.create_failures + 1));
         match self.create(el) {
             Ok(l) => {
                 self.create_failures = 0;
                 self.surface_failures = 0;
                 log::info!("startup: window and graphics ready in {} ms", t.elapsed().as_millis());
+                android_crumb("window and graphics ready");
                 self.clipboard = Clipboard::new(el);
                 self.app.host_window(l.window.clone());
                 self.live = Some(l);
@@ -2273,6 +2378,7 @@ impl<A: App> Host<A> {
                     let s = Instant::now();
                     self.app.setup(&mut self.ctx);
                     log::info!("startup: app setup in {} ms", s.elapsed().as_millis());
+                    android_crumb(&format!("app setup in {} ms", s.elapsed().as_millis()));
                 } else {
                     // A rebuilt window has a new graphics device: let the app add its images again.
                     self.ctx.forget_drawing();
@@ -2283,6 +2389,7 @@ impl<A: App> Host<A> {
                 let f = Instant::now();
                 self.frame();
                 log::info!("startup: first frame drawn in {} ms (total {} ms)", f.elapsed().as_millis(), android_ms());
+                android_crumb(&format!("first frame drawn in {} ms", f.elapsed().as_millis()));
                 if let Some(l) = &self.live {
                     l.window.set_visible(true);
                     l.window.request_redraw();
@@ -2295,9 +2402,12 @@ impl<A: App> Host<A> {
                 let factor = 1.6f32.powi(self.create_failures.min(6) as i32 - 1);
                 let delay = Duration::from_millis(300).mul_f32(factor).min(Duration::from_secs(3));
                 log::error!("startup: window/graphics creation failed (attempt {}): {e}; retry in {} ms", self.create_failures, delay.as_millis());
+                android_crumb(&format!("window/graphics creation failed (attempt {}): {e}", self.create_failures));
                 if self.create_failures >= 2 && !self.error_shown {
                     self.error_shown = true;
-                    android_show_error("Rustify could not start its window. Retrying…");
+                    android_show_error(&format!(
+                        "Rustify could not start its window.\n\n{e}\n\nRustify keeps trying. This screen closes when the window starts."
+                    ));
                 }
                 self.retry_at = Some(Instant::now() + delay);
             }

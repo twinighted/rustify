@@ -18,27 +18,39 @@ class RustifyPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        RustifyActivity.installCrashLogger(applicationContext)
         instance = this
-        RustifyMedia.ensureChannel(applicationContext)
+        try {
+            RustifyActivity.installCrashLogger(applicationContext)
+            RustifyMedia.ensureChannel(applicationContext)
+        } catch (t: Throwable) {
+            CrashLog.block("playback service create failed: ${brief(t)}\n")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            RustifyMedia.ACTION_PLAY -> RustifyNative.action(0)
-            RustifyMedia.ACTION_PAUSE -> RustifyNative.action(1)
-            RustifyMedia.ACTION_TOGGLE -> RustifyNative.action(2)
-            RustifyMedia.ACTION_NEXT -> RustifyNative.action(3)
-            RustifyMedia.ACTION_PREVIOUS -> RustifyNative.action(4)
-            RustifyMedia.ACTION_STOP -> RustifyNative.action(5)
-        }
-        val notification = RustifyMedia.currentNotification
-        if (notification == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (!promote(notification, RustifyMedia.isPlaying) && RustifyMedia.isPlaying) {
-            RustifyNative.action(1)
+        try {
+            when (intent?.action) {
+                RustifyMedia.ACTION_PLAY -> RustifyNative.action(0)
+                RustifyMedia.ACTION_PAUSE -> RustifyNative.action(1)
+                RustifyMedia.ACTION_TOGGLE -> RustifyNative.action(2)
+                RustifyMedia.ACTION_NEXT -> RustifyNative.action(3)
+                RustifyMedia.ACTION_PREVIOUS -> RustifyNative.action(4)
+                RustifyMedia.ACTION_STOP -> RustifyNative.action(5)
+            }
+            val notification = RustifyMedia.currentNotification
+            if (notification == null) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            if (!promote(notification, RustifyMedia.isPlaying) && RustifyMedia.isPlaying) {
+                RustifyNative.action(1)
+            }
+        } catch (t: Throwable) {
+            CrashLog.block("playback service command failed: ${brief(t)}\n")
+            try {
+                stopSelf()
+            } catch (_: Throwable) {
+            }
         }
         return START_NOT_STICKY
     }
@@ -59,10 +71,14 @@ class RustifyPlaybackService : Service() {
             } else {
                 startForeground(RustifyMedia.NOTIFICATION_ID, notification)
             }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
             // The system refused a foreground start (for example from the background).
             // Stop instead of leaving a startForegroundService() without startForeground().
-            stopSelf()
+            CrashLog.block("foreground start refused: ${brief(t)}\n")
+            try {
+                stopSelf()
+            } catch (_: Throwable) {
+            }
             return false
         }
         updateWakeLock(playing)
@@ -125,9 +141,10 @@ class RustifyPlaybackService : Service() {
                     ctx.startService(intent)
                 }
                 true
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
                 // Starting a foreground service from the background is not allowed.
                 // The caller pauses playback instead of running without the service.
+                CrashLog.step("playback service start refused: ${brief(t)}")
                 false
             }
         }

@@ -122,7 +122,7 @@ class SplashView(
         }
         for (i in 0 until PARTICLE_COUNT) {
             val angle = (i.toFloat() / PARTICLE_COUNT) * 2f * PI.toFloat() + 0.2f
-            val distance = 380f + (i % 4) * 75f
+            val distance = 340f + (i % 4) * 62f
             particleDx[i] = cos(angle) * distance
             particleDy[i] = sin(angle) * distance
             particleSize[i] = 34f - (i % 4) * 6f
@@ -225,7 +225,10 @@ class SplashView(
         if (w <= 0f || h <= 0f) return
         canvas.drawColor(Color.BLACK)
         val t = time
-        val u = w / 1080f
+        // The logo circle is LOGO_WIDTH_FRACTION of the screen width: on a narrow or wide phone
+        // the whole green circle and its black waves always fit with a margin. All other sizes
+        // scale with the same unit.
+        val u = w * LOGO_WIDTH_FRACTION / 370f
         val cx = w * 0.5f
         val cy = h * 0.5f
         drawBackdrop(canvas, t, w, h, cx, cy, u)
@@ -330,7 +333,7 @@ class SplashView(
         fill.alpha = alpha
         for (i in 0 until NOTE_COUNT) {
             val angle = NOTE_ANGLE[i] + turn
-            val radius = NOTE_RADIUS[i] * shrink * u
+            val radius = NOTE_RADIUS[i] * ORBIT_SCALE * shrink * u
             val x = cx + cos(angle) * radius
             val y = cy + sin(angle) * radius
             val scale = NOTE_SIZE[i] * u / 100f
@@ -346,7 +349,7 @@ class SplashView(
         fill.alpha = alpha
         for (i in 0 until LEAF_COUNT) {
             val angle = LEAF_ANGLE[i] + LEAF_PHASE[i] * 0.1f + turn
-            val radius = LEAF_RADIUS[i] * shrink * u
+            val radius = LEAF_RADIUS[i] * ORBIT_SCALE * shrink * u
             val x = cx + cos(angle) * radius
             val y = cy + sin(angle) * radius
             canvas.save()
@@ -551,6 +554,11 @@ half4 main(float2 coord) {
         const val SMALL_STARS = 90
         const val BIG_STARS = 24
         const val RAY_COUNT = 14
+
+        /** The logo circle is this share of the screen width; the pop grows it to at most 1.2x. */
+        const val LOGO_WIDTH_FRACTION = 0.30f
+        /** Orbiters turn a little inside their old path so none leaves the screen. */
+        const val ORBIT_SCALE = 0.85f
 
         val BACKDROP_TIMES = floatArrayOf(0f, 0.35f, 2.7f, 3.7f)
         val BACKDROP_ALPHA = floatArrayOf(0f, 0.9f, 0.7f, 0f)

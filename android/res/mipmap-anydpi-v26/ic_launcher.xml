@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Full-bleed Spotify green: the launcher mask makes the tile shape, the green reaches
-     every edge and the black waves keep the official mark ratio (71% of the visible tile). -->
+<!-- Adaptive launcher icon (Android 8-12). The #1ED760 background fills the whole 108 dp tile
+     edge to edge, so the launcher mask alone gives the shape: the green circle of the logo
+     reaches every edge of the HyperOS squircle with no margin. The foreground holds the
+     official mark (disc + three black waves) centred in the safe zone; ic_launcher.png in
+     every mipmap density folder shows the same logo as a round bitmap. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/rustify_green" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />

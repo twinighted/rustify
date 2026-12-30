@@ -97,20 +97,33 @@ object RustifyMedia {
         val safeDuration = durationMs.coerceAtLeast(0L)
         val safePosition = positionMs.coerceAtLeast(0L)
 
-        worker.post {
-            val artBitmap = nextArtwork(art)
-            main.post {
-                apply(
-                    ctx,
-                    safeTitle,
-                    safeArtist,
-                    safeAlbum,
-                    safeDuration,
-                    safePosition,
-                    playing,
-                    artBitmap,
-                )
+        try {
+            worker.post {
+                val artBitmap = try {
+                    nextArtwork(art)
+                } catch (_: Throwable) {
+                    null
+                }
+                main.post {
+                    // A failure here must never crash the UI thread during startup.
+                    try {
+                        apply(
+                            ctx,
+                            safeTitle,
+                            safeArtist,
+                            safeAlbum,
+                            safeDuration,
+                            safePosition,
+                            playing,
+                            artBitmap,
+                        )
+                    } catch (t: Throwable) {
+                        CrashLog.block("media update failed: ${brief(t)}\n${android.util.Log.getStackTraceString(t)}\n")
+                    }
+                }
             }
+        } catch (t: Throwable) {
+            CrashLog.block("media worker failed: ${brief(t)}\n")
         }
     }
 
@@ -123,20 +136,24 @@ object RustifyMedia {
             lastArtHash = 0
             lastArtSize = -1
             main.post {
-                hasTrack = false
-                isPlaying = false
-                resumeOnFocusGain = false
-                pausePendingFromFocus = false
-                abandonFocus(ctx)
-                currentNotification = null
-                val manager = ctx.getSystemService(NotificationManager::class.java)
-                manager?.cancel(NOTIFICATION_ID)
-                RustifyPlaybackService.stop(ctx)
-                session?.let { s ->
-                    s.isActive = false
-                    s.release()
+                try {
+                    hasTrack = false
+                    isPlaying = false
+                    resumeOnFocusGain = false
+                    pausePendingFromFocus = false
+                    abandonFocus(ctx)
+                    currentNotification = null
+                    val manager = ctx.getSystemService(NotificationManager::class.java)
+                    manager?.cancel(NOTIFICATION_ID)
+                    RustifyPlaybackService.stop(ctx)
+                    session?.let { s ->
+                        s.isActive = false
+                        s.release()
+                    }
+                    session = null
+                } catch (t: Throwable) {
+                    CrashLog.block("media clear failed: ${brief(t)}\n")
                 }
-                session = null
             }
         }
     }

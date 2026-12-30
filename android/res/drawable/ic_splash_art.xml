@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Official Spotify mark used by the animated splash screen (288 x 288 dp viewport).
-     The logo sits in the centre 124 dp; the two ripple rings stay inside the
+     The logo sits in the centre 109 dp; the two ripple rings stay inside the
      centre 192 dp area that Android 12+ shows on the splash screen. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="288dp"
@@ -48,7 +48,7 @@
         </group>
 
         <!-- Official Spotify mark: spin + spring pop around the centre.
-             The art group maps the 496 x 512 SVG mark to a 124 dp circle. -->
+             The art group maps the 496 x 512 SVG mark to a 109 dp circle. -->
         <group
             android:name="spin"
             android:rotation="-200">
@@ -60,10 +60,10 @@
                     android:scaleY="0.12">
                     <group
                         android:name="art"
-                        android:scaleX="0.25"
-                        android:scaleY="0.25"
-                        android:translateX="-62"
-                        android:translateY="-64">
+                        android:scaleX="0.22"
+                        android:scaleY="0.22"
+                        android:translateX="-54.56"
+                        android:translateY="-56.32">
                     <path
                         android:name="disc"
                         android:fillAlpha="0"

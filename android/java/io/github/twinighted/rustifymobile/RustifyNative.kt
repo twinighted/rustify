@@ -37,14 +37,18 @@ object RustifyNative {
     private inline fun guard(name: String, call: () -> Unit) {
         try {
             call()
-        } catch (e: UnsatisfiedLinkError) {
+        } catch (e: Throwable) {
             missing(name, e)
         }
     }
 
-    private fun missing(name: String, error: UnsatisfiedLinkError) {
+    private fun missing(name: String, error: Throwable) {
         if (missingLogged) return
         missingLogged = true
+        CrashLog.step("native callback $name failed: ${brief(error)}")
         Log.e(RustifyActivity.TAG, "$name is not available in librustify", error)
     }
 }
+
+/** A short one-line description of a throwable for the startup trail. */
+internal fun brief(error: Throwable): String = "${error.javaClass.name}: ${error.message ?: "(no message)"}"

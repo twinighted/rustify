@@ -1260,11 +1260,15 @@ fn run_app(#[cfg(target_os = "android")] android: rust_glass::winit::platform::a
     let rt = runtime.build().map_err(|e| e.to_string())?;
     let entered = rt.enter();
     log::info!("startup: tokio runtime ready in {} ms", started.elapsed().as_millis());
+    #[cfg(target_os = "android")]
+    rust_glass::android_crumb(&format!("tokio runtime ready in {} ms", started.elapsed().as_millis()));
     let read_at = Instant::now();
     let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     log::info!("startup: interface settings read in {} ms", read_at.elapsed().as_millis());
+    #[cfg(target_os = "android")]
+    rust_glass::android_crumb(&format!("interface settings read in {} ms", read_at.elapsed().as_millis()));
     icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
     if let Some(e) = &mut stored {
         themes::convert(e);
@@ -1305,6 +1309,8 @@ fn run_app(#[cfg(target_os = "android")] android: rust_glass::winit::platform::a
         ..Default::default()
     };
     #[cfg(target_os = "android")]
+    rust_glass::android_crumb("run_app: opening the event loop window");
+    #[cfg(target_os = "android")]
     let result = run_android(options, app, android);
     #[cfg(not(target_os = "android"))]
     let result = run(options, app);
@@ -1341,7 +1347,8 @@ fn report_startup_error(error: &str) {
     #[cfg(target_os = "android")]
     {
         log::error!("startup: Rustify couldn't start: {error}");
-        rust_glass::android_show_error(&format!("Rustify couldn't start: {error}"));
+        rust_glass::android_crumb(&format!("startup error: {error}"));
+        rust_glass::android_show_error(error);
     }
     #[cfg(all(not(windows), not(target_os = "android")))]
     eprintln!("Rustify couldn’t start: {error}");
@@ -1364,6 +1371,17 @@ pub fn start() {
     if let Err(error) = run_app() {
         report_startup_error(&error);
     }
+}
+
+/// Called once from the Kotlin activity after it is created: proves that the native
+/// methods of the app resolve, and leaves a mark in the startup trail.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyActivity_onNativeAttach(
+    _env: *mut core::ffi::c_void,
+    _this: *mut core::ffi::c_void,
+) {
+    rust_glass::android_attach_ok();
 }
 
 /// Called from the Kotlin activity when the system back gesture or button is pressed.
@@ -1390,51 +1408,88 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyActivity_o
     rust_glass::android_set_insets(left, top, right, bottom, ime);
 }
 
-/// Makes every Rust panic visible under the logcat tag `Rustify` and in `last-crash.txt`.
+/// Makes every Rust panic visible under the logcat tag `Rustify` and appended to
+/// `files/last-crash.txt` after the startup steps, so the trail shows where it stopped.
 #[cfg(target_os = "android")]
 fn install_panic_logger() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let text = format!("RUST PANIC: {info}");
-        log::error!("{text}");
-        if let Ok(dir) = std::env::var("RUSTIFY_DATA_DIR") {
-            let path = std::path::Path::new(&dir).join("last-crash.txt");
-            let _ = std::fs::write(&path, format!("{text}\n"));
-        }
+        let place = info.location().map_or_else(String::new, |l| format!(" at {}:{}", l.file(), l.line()));
+        log::error!("RUST PANIC{place}: {info}");
+        rust_glass::android_crash_block(&format!("RUST PANIC{place}: {info}\n"));
         previous(info);
     }));
 }
 
 /// Entry point of the Android NativeActivity. The system calls this on its own thread right
 /// after the shared library is loaded.
+///
+/// Nothing in here may panic out of the function: when it returns or unwinds, android-activity
+/// finishes the activity and the app closes. Every panic is caught, shown on the error screen
+/// when possible, and then this thread waits, so the user can read the reason.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "Rust" fn android_main(app: rust_glass::winit::platform::android::activity::AndroidApp) {
-    use std::path::PathBuf;
     rust_glass::android_mark_start();
+    // The activity handle is kept first, so the error screen works even for failures before
+    // the event loop exists.
+    rust_glass::android_set_app(&app);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_android_main(app)));
+    let error = match outcome {
+        Ok(Ok(())) => {
+            rust_glass::android_crumb("event loop ended");
+            log::info!("startup: event loop returned after {} ms", rust_glass::android_uptime_ms());
+            return;
+        }
+        Ok(Err(error)) => error,
+        Err(payload) => {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_owned());
+            format!("Rustify stopped with an internal error. {detail}")
+        }
+    };
+    // The report path gets its own guard: even a failing error screen must not close the app.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        report_startup_error(&error);
+        rust_glass::android_crumb("startup failed; the error screen is up; waiting");
+    }));
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+    }
+}
+
+/// The startup work of [`android_main`]: environment, logging, language and the event loop.
+/// Any panic or error here is caught by its caller and shown on the error screen.
+#[cfg(target_os = "android")]
+fn run_android_main(app: rust_glass::winit::platform::android::activity::AndroidApp) -> Result<(), String> {
+    use std::path::PathBuf;
+    let t = Instant::now();
+    let files = app.internal_data_path().map(PathBuf::from);
+    if let Some(files) = &files {
+        std::env::set_var("RUSTIFY_DATA_DIR", files);
+        let tmp = files.join("tmp");
+        let _ = std::fs::create_dir_all(&tmp);
+        std::env::set_var("TMPDIR", tmp);
+    }
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
             .with_tag("Rustify"),
     );
-    let t = Instant::now();
-    log::info!("startup: android_main entered");
-    if let Some(files) = app.internal_data_path() {
-        std::env::set_var("RUSTIFY_DATA_DIR", &files);
-        let tmp = PathBuf::from(&files).join("tmp");
-        let _ = std::fs::create_dir_all(&tmp);
-        std::env::set_var("TMPDIR", tmp);
-    }
+    let dir = files.as_ref().map_or_else(|| "unknown".to_owned(), |p| p.display().to_string());
+    rust_glass::android_crumb(&format!("android_main entered; data dir {dir}"));
     log::info!("startup: data directory ready in {} ms", t.elapsed().as_millis());
     install_panic_logger();
+    rust_glass::android_crumb("panic logger installed");
     native::tune_allocator();
     let lang_at = Instant::now();
     let _ = i18n::init_for_launch();
-    log::info!("startup: language loaded in {} ms", lang_at.elapsed().as_millis());
-    if let Err(error) = run_app(app) {
-        report_startup_error(&error);
-    }
-    log::info!("startup: event loop returned after {} ms", t.elapsed().as_millis());
+    rust_glass::android_crumb(&format!("language loaded in {} ms", lang_at.elapsed().as_millis()));
+    rust_glass::android_crumb("entering event loop");
+    run_app(app)
 }
 
 struct Desk {

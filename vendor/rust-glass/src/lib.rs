@@ -64,10 +64,11 @@ pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIc
 pub use app::run;
 #[cfg(target_os = "android")]
 pub use app::{
-    android_finish, android_insets_physical, android_intent_uri_from_jni, android_mark_start, android_media_clear,
-    android_media_update, android_move_to_back, android_notify_ready, android_open_autostart_settings,
-    android_open_battery_settings, android_set_insets, android_show_error, android_system_back,
-    android_take_intent_uri, run_android,
+    android_attach_ok, android_crash_block, android_crumb, android_finish, android_insets_physical,
+    android_intent_uri_from_jni, android_mark_start, android_media_clear, android_media_update,
+    android_move_to_back, android_notify_ready, android_open_autostart_settings, android_open_battery_settings,
+    android_set_app, android_set_insets, android_show_error, android_system_back, android_take_intent_uri,
+    android_toast, android_uptime_ms, run_android,
 };
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};
