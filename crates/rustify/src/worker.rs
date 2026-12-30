@@ -54,6 +54,10 @@ pub enum Event {
     /// The songs of these folders and files are off the list.
     Forgotten(Vec<String>),
     Cache(Option<u64>),
+    /// A background cover prefetch finished and woke the UI to update the media notification.
+    CoverReady,
+    /// A cache clear finished: how many bytes were removed and how many are left to clear.
+    CacheCleared(Option<(u64, u64)>),
     ArtistYear(String, Option<u32>),
     DjAccess(Option<bool>),
     /// Songs in the history, with their artists.
@@ -102,6 +106,8 @@ pub struct Jobs {
 impl Jobs {
     pub fn send(&self, event: Event) {
         let _ = self.tx.send(event);
+        // Android draws only when something happens; a reply must wake the UI.
+        crate::tray::wake();
     }
     /// Changes the display name of the signed-in listener.
     pub fn set_profile_name(&self, username: String, name: String) {
@@ -253,6 +259,13 @@ impl Jobs {
                             OfflineKind::Album => Page::Album(p.to_album()),
                             OfflineKind::Playlist => Page::List(p.to_page()),
                         })
+                        .or_else(|| {
+                            // A single downloaded song can be opened without a connection too.
+                            (u.starts_with("spotify:track:"))
+                                .then(|| offline.standalone_tracks())
+                                .and_then(|tracks| tracks.into_iter().find(|t| t.uri == *u))
+                                .map(Page::Track)
+                        })
                         .ok_or(e),
                     Route::Library(f) if f.is_empty() && !offline.is_empty() => {
                         Ok(Page::Library(offline.library()))
@@ -339,7 +352,6 @@ impl Jobs {
             ),
             Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
             Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
-            Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
             Route::Section(u) => {
                 let s = load_home_section(&pf, u).await?;
@@ -444,6 +456,25 @@ impl Jobs {
             j.send(Event::Art(url, img.ok_or(gone), cached));
         });
     }
+    /// Stores a cover for the lock-screen notification without decoding it into the UI's RAM.
+    #[cfg(target_os = "android")]
+    pub fn prefetch_cover(&self, url: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            if cover_cache::load(&url).is_some() {
+                return;
+            }
+            let data = tokio::time::timeout(
+                Duration::from_secs(14),
+                j.api.get_public_bytes(&url, &[("User-Agent", "Spotify/1.3.14.3042")]),
+            )
+            .await;
+            if let Ok(Ok(bytes)) = data {
+                cover_cache::store(&url, &bytes);
+                j.send(Event::CoverReady);
+            }
+        });
+    }
     pub fn tempos(&self, uris: Vec<String>, tx: mpsc::Sender<mixer::Loaded>) {
         let sp = SpClient::new(self.api.clone());
         tokio::spawn(async move {
@@ -527,38 +558,36 @@ impl Jobs {
             j.send(Event::ExportDone(id, result));
         });
     }
+    /// Measures the clearable cache, or clears it. Only streamed audio, unfinished cache files,
+    /// cached covers and cached catalog pages are removed. Downloaded (pinned) songs, local files
+    /// and their manifest stay untouched.
     pub fn cache(&self, clear: bool) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || {
             let cache = AudioCache::default_dir();
-            let res = (|| -> std::io::Result<u64> {
-                let mut bytes = 0;
-                if cache.dir().is_dir() {
-                    for entry in std::fs::read_dir(cache.dir())? {
-                        let entry = entry?;
-                        let p = entry.path();
-                        if !entry.file_type()?.is_file()
-                            || p.extension().and_then(|x| x.to_str()) != Some("ogg")
-                            || !p.with_extension("fmt").is_file()
-                        {
-                            continue;
-                        }
-                        if clear {
-                            std::fs::remove_file(&p)?;
-                            std::fs::remove_file(p.with_extension("fmt"))?
-                        } else {
-                            bytes += entry.metadata()?.len()
-                        }
-                    }
-                }
-                if clear {
-                    cover_cache::clear()?;
-                } else if let Ok(cover_bytes) = cover_cache::bytes() {
-                    bytes = bytes.saturating_add(cover_bytes);
-                }
-                Ok(bytes)
-            })();
-            j.send(Event::Cache(res.ok()))
+            if clear {
+                let res = (|| -> std::io::Result<(u64, u64)> {
+                    let audio = cache.clear_streaming()?;
+                    let covers = cover_cache::clear()?;
+                    let catalog = rustify_core::catalog_cache::clear()?;
+                    let remaining = cache
+                        .streaming_bytes()?
+                        .saturating_add(cover_cache::bytes()?)
+                        .saturating_add(rustify_core::catalog_cache::bytes()?);
+                    Ok((audio.saturating_add(covers).saturating_add(catalog), remaining))
+                })();
+                crate::offline::refresh_downloads_bytes();
+                j.send(Event::CacheCleared(res.ok()));
+            } else {
+                let res = (|| -> std::io::Result<u64> {
+                    Ok(cache
+                        .streaming_bytes()?
+                        .saturating_add(cover_cache::bytes()?)
+                        .saturating_add(rustify_core::catalog_cache::bytes()?))
+                })();
+                crate::offline::refresh_downloads_bytes();
+                j.send(Event::Cache(res.ok()))
+            }
         });
     }
     pub fn history(&self) {

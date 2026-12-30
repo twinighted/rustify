@@ -206,15 +206,17 @@ impl Desk {
             return;
         }
         #[cfg(not(target_os = "android"))]
-        if !self.v.editing && ctx.input.take_back() {
-            ctx.close_popups();
-            self.history_back()
+        {
+            if !self.v.editing && ctx.input.take_back() {
+                ctx.close_popups();
+                self.history_back()
+            }
+            if !self.v.editing && ctx.input.take_forward() {
+                ctx.close_popups();
+                self.history_forward()
+            }
+            self.shortcuts(ctx)
         }
-        if !self.v.editing && ctx.input.take_forward() {
-            ctx.close_popups();
-            self.history_forward()
-        }
-        self.shortcuts(ctx)
     }
     /// Ends the motion of a pane that was closed at once.
     pub fn drop_pane(&mut self, ctx: &mut Context) {
@@ -254,10 +256,17 @@ impl Desk {
         });
         if show_news {
             ctx.set_focus(None);
-        } else if let Some(action) = self.v.recording {
-            self.record_shortcut(ctx, action)
-        } else if self.v.menu.is_none() || self.menu_leaves() {
-            self.keys(ctx);
+        } else {
+            #[cfg(not(target_os = "android"))]
+            if let Some(action) = self.v.recording {
+                self.record_shortcut(ctx, action);
+            } else if self.v.menu.is_none() || self.menu_leaves() {
+                self.keys(ctx);
+            }
+            #[cfg(target_os = "android")]
+            if self.v.menu.is_none() || self.menu_leaves() {
+                self.keys(ctx);
+            }
         }
         self.v.editing = false;
         show_news
@@ -398,22 +407,32 @@ impl Desk {
             self.v.floating[4] = page;
         }
         let bare = (1. - expand * 2.).max(0.);
-        // The page fills the screen; everything else floats over it.
-        self.content(ctx, page.translate(vec2(0., TOOLBAR)), 1., (16., bar_h + gap + 20.), (16., bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
-        if bare > 0.001 {
-            self.phone_toolbar(ctx, rect(page.left(), top, page.width(), TOOLBAR), bare, lang_alpha);
+        if !self.v.expanded {
+            self.stage_idle();
         }
-        if editing && mix_t > 0.001 && expand < 0.999 {
-            let mix = self.mix_place_phone(Rect { min: vec2(page.left(), top), max: vec2(page.right(), bar.top() - gap) }, mix_t, mix_full);
-            let dense = Material { dark_range: (0.05, 0.16), ..ctx.theme.thick };
-            Panel::new("mix-panel", mix.now).padding(0.).corner(t.radius).material(dense).presence(1. - expand).show(ctx, |ui| {
-                ui.clip = ui.clip.intersect(mix.now);
-                self.mix_panel(ui)
-            });
+        // The expanded player is a modal layer: while it is open, none of the page, toolbar, mix
+        // panel, player bar, inspector or library drawer is drawn or registered for input. This
+        // keeps hidden page widgets from reacting to taps, keys or scrolls behind the player.
+        let modal = expand > 0.001;
+        if !modal {
+            // The page fills the screen; everything else floats over it.
+            self.content(ctx, page.translate(vec2(0., TOOLBAR)), 1., (16., bar_h + gap + 20.), (16., bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
+            if bare > 0.001 {
+                self.phone_toolbar(ctx, rect(page.left(), top, page.width(), TOOLBAR), bare, lang_alpha);
+            }
+            if editing && mix_t > 0.001 && expand < 0.999 {
+                let mix = self.mix_place_phone(Rect { min: vec2(page.left(), top), max: vec2(page.right(), bar.top() - gap) }, mix_t, mix_full);
+                let dense = Material { dark_range: (0.05, 0.16), ..ctx.theme.thick };
+                Panel::new("mix-panel", mix.now).padding(0.).corner(t.radius).material(dense).presence(1. - expand).show(ctx, |ui| {
+                    ui.clip = ui.clip.intersect(mix.now);
+                    self.mix_panel(ui)
+                });
+            }
         }
+        // With no page drawn, the player's own targets are the only right-click targets.
         self.v.page_targets = self.v.right_targets.len();
         self.dj.anchor = dj::NOWHERE;
-        if expand < 0.999 {
+        if !modal && expand < 0.999 {
             let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
             Panel::new("player", bar).padding(0.).corner(t.radius).material(dense).presence(1. - expand).show(ctx, |ui| {
                 let opacity = ui.opacity;
@@ -422,11 +441,11 @@ impl Desk {
                 ui.opacity = opacity;
             });
         }
-        if expand > 0.001 {
+        if modal {
             let outer = Rect { min: vec2(page.left(), top), max: vec2(page.right(), floor - gap) };
             self.stage(ctx, outer, outer.shrink2(vec2(gap, 0.)), expand);
         }
-        if pane > 0.001 {
+        if pane > 0.001 && !modal {
             let inspector = rect(page.right() - (page.width() + gap) * pane, top, page.width(), page.height());
             Panel::new("inspector", inspector).padding(16.).corner(t.radius).show(ctx, |ui| {
                 let opacity = ui.opacity;
@@ -437,7 +456,7 @@ impl Desk {
         }
         // The library slides in from the left over the page.
         let drawer = slide(ctx, "mobile-library", self.v.mobile_library);
-        if drawer > 0.001 {
+        if drawer > 0.001 && !modal {
             let drawer_w = (s.width() * 0.84).min(332.);
             let panel = rect(left - (drawer_w + gap) * (1. - drawer), top, drawer_w, (bar.top() - gap - top).max(120.));
             let layer = ctx.layer(Id::new("mobile-library-scrim"), Order::Bar);
@@ -489,6 +508,9 @@ impl Desk {
         let fold = slide(ctx, "library-fold", self.v.rail);
         let away = slide(ctx, "library-away", self.v.fullscreen && self.v.expanded);
         let expand = player_slide(ctx, self.v.expanded);
+        if !self.v.expanded {
+            self.stage_idle();
+        }
         // A hidden library must not leave its resize edge listening behind the big player.
         let covered = away >= 0.999 || alone || mix_full > 0.001;
         let (edge, room) = self.fit_library(
@@ -1011,12 +1033,21 @@ impl Desk {
                 self.v.loading_out_from * (1. - v * v * (3. - 2. * v))
             }
         } else if p.is_none() {
+            // A quick load comes without a spinner over the empty content area. The player bar is
+            // a separate layer and stays visible and usable the whole time; the spinner is only
+            // ever drawn inside the page body, never over the bar or the rest of the window.
             if let Some(since) = self.v.loading_since {
-                let v = ((ctx.time - since) / SPINNER_FADE).clamp(0., 1.) as f32;
-                if v < 1. {
-                    ctx.request_repaint();
+                let age = ctx.time - since;
+                if age < 0.35 {
+                    ctx.request_repaint_after(Duration::from_secs_f64(0.35 - age));
+                    0.
+                } else {
+                    let v = ((age - 0.35) / SPINNER_FADE).clamp(0., 1.) as f32;
+                    if v < 1. {
+                        ctx.request_repaint();
+                    }
+                    1. - (1. - v).powi(3)
                 }
-                1. - (1. - v).powi(3)
             } else {
                 0.
             }

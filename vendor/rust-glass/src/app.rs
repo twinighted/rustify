@@ -484,6 +484,15 @@ struct Host<A: App> {
     watchdog_at: Option<Instant>,
     #[cfg(target_os = "android")]
     error_shown: bool,
+    /// A resume asked for transport state to catch up after the first frame is visible.
+    #[cfg(target_os = "android")]
+    pending_woken: bool,
+    /// A resumed window has not presented a frame yet.
+    #[cfg(target_os = "android")]
+    resume_draw_pending: bool,
+    /// This host has told the current activity that its first frame is ready.
+    #[cfg(target_os = "android")]
+    ready_notified: bool,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -509,7 +518,10 @@ pub fn run_android(
     android_app: winit::platform::android::activity::AndroidApp,
 ) -> Result<(), String> {
     use winit::platform::android::EventLoopBuilderExtAndroid;
-    let _ = ANDROID_APP.set(android_app.clone());
+    // A recreated activity gets a new AndroidApp; keep the current one, not the first one.
+    if let Ok(mut slot) = ANDROID_APP.lock() {
+        *slot = Some(android_app.clone());
+    }
     let el = EventLoop::<HostEvent>::with_user_event()
         .with_android_app(android_app)
         .build()
@@ -518,24 +530,39 @@ pub fn run_android(
 }
 
 #[cfg(target_os = "android")]
-static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
+static ANDROID_APP: std::sync::Mutex<Option<winit::platform::android::activity::AndroidApp>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "android")]
+fn android_app() -> Option<winit::platform::android::activity::AndroidApp> {
+    ANDROID_APP.lock().ok().and_then(|slot| slot.clone())
+}
 
 #[cfg(target_os = "android")]
 static ANDROID_PROXY: std::sync::Mutex<Option<EventLoopProxy<HostEvent>>> = std::sync::Mutex::new(None);
 
-/// Milliseconds since `android_main` started, shared by every startup log line.
+/// A Spotify link that started or woke the activity, until the app takes it.
 #[cfg(target_os = "android")]
-static ANDROID_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+static ANDROID_INTENT_URI: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Milliseconds since the current `android_main` started, shared by every startup log line.
+#[cfg(target_os = "android")]
+static ANDROID_START: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
 /// Marks the start of the Android startup, so later stage logs can show total time.
 #[cfg(target_os = "android")]
 pub fn android_mark_start() {
-    let _ = ANDROID_START.set(Instant::now());
+    if let Ok(mut slot) = ANDROID_START.lock() {
+        *slot = Some(Instant::now());
+    }
 }
 
 #[cfg(target_os = "android")]
 fn android_ms() -> u128 {
-    ANDROID_START.get().map_or(0, |t| t.elapsed().as_millis())
+    ANDROID_START
+        .lock()
+        .ok()
+        .and_then(|slot| *slot)
+        .map_or(0, |t| t.elapsed().as_millis())
 }
 
 /// Real window insets in physical pixels: left, top, right, bottom (system bars and cutout), ime.
@@ -586,7 +613,7 @@ pub fn android_insets_physical() -> [i32; 5] {
 pub fn android_show_error(message: &str) {
     use jni::jni_str;
     use jni::objects::JValue;
-    let Some(app) = ANDROID_APP.get() else { return };
+    let Some(app) = android_app() else { return };
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
         let text = env.new_string(message)?;
@@ -598,6 +625,160 @@ pub fn android_show_error(message: &str) {
         )?;
         Ok(())
     });
+}
+
+/// Attaches the current thread and runs `f` against the activity's JavaVM.
+#[cfg(target_os = "android")]
+fn android_with_env(f: impl FnOnce(&mut jni::Env<'_>) -> Result<(), jni::errors::Error>) {
+    let Some(app) = android_app() else { return };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> { f(env) });
+}
+
+/// Calls a static method with no arguments on `class`.
+#[cfg(target_os = "android")]
+fn android_call_static_void(class: &jni::strings::JNIStr, method: &jni::strings::JNIStr) {
+    use jni::jni_sig;
+    android_with_env(|env| {
+        env.call_static_method(class, method, jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
+/// Removes the current activity's splash screen once its first native frame is presented.
+/// Called once per Host; a recreated activity gets a new Host and its own notification.
+#[cfg(target_os = "android")]
+pub fn android_notify_ready() {
+    android_call_static_void(
+        jni::jni_str!("io/github/twinighted/rustifymobile/RustifyActivity"),
+        jni::jni_str!("notifyReady"),
+    );
+    log::info!("startup: first frame ready for the splash exit (at {} ms)", android_ms());
+}
+
+/// Opens the system battery optimisation exemption dialog for Rustify.
+#[cfg(target_os = "android")]
+pub fn android_open_battery_settings() {
+    android_call_static_void(
+        jni::jni_str!("io/github/twinighted/rustifymobile/RustifyActivity"),
+        jni::jni_str!("openBatterySettings"),
+    );
+}
+
+/// Opens the HyperOS autostart settings, or the app details page as a fallback.
+#[cfg(target_os = "android")]
+pub fn android_open_autostart_settings() {
+    android_call_static_void(
+        jni::jni_str!("io/github/twinighted/rustifymobile/RustifyActivity"),
+        jni::jni_str!("openAutostartSettings"),
+    );
+}
+
+/// Sends the now-playing metadata and state to the Android media notification and lock screen.
+#[cfg(target_os = "android")]
+pub fn android_media_update(
+    title: &str,
+    artist: &str,
+    album: &str,
+    duration_ms: u64,
+    position_ms: u64,
+    playing: bool,
+    art: Option<&[u8]>,
+) -> Result<(), String> {
+    use jni::objects::JValue;
+    use jni::{jni_sig, jni_str};
+    let Some(app) = android_app() else {
+        return Err("the activity is not ready".into());
+    };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let result = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        let title = env.new_string(title)?;
+        let artist = env.new_string(artist)?;
+        let album = env.new_string(album)?;
+        // Some(bytes): new artwork (an empty array clears it); None: keep the current artwork.
+        let art = match art {
+            Some(bytes) => env.byte_array_from_slice(bytes)?,
+            None => jni::objects::JByteArray::null(),
+        };
+        let args = [
+            JValue::Object(&title),
+            JValue::Object(&artist),
+            JValue::Object(&album),
+            JValue::Long(duration_ms.min(i64::MAX as u64) as i64),
+            JValue::Long(position_ms.min(i64::MAX as u64) as i64),
+            JValue::Bool(playing),
+            JValue::Object(art.as_ref()),
+        ];
+        env.call_static_method(
+            jni_str!("io/github/twinighted/rustifymobile/RustifyMedia"),
+            jni_str!("update"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZ[B)V"),
+            &args,
+        )?;
+        Ok(())
+    });
+    result.map_err(|e| e.to_string())
+}
+
+/// Removes the media notification and stops the playback service.
+#[cfg(target_os = "android")]
+pub fn android_media_clear() -> Result<(), String> {
+    use jni::{jni_sig, jni_str};
+    let Some(app) = android_app() else {
+        return Ok(());
+    };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let result = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        env.call_static_method(
+            jni_str!("io/github/twinighted/rustifymobile/RustifyMedia"),
+            jni_str!("clear"),
+            jni_sig!("()V"),
+            &[],
+        )?;
+        Ok(())
+    });
+    result.map_err(|e| e.to_string())
+}
+
+/// Remembers the link an intent gave the activity for the app to open.
+#[cfg(target_os = "android")]
+pub fn android_set_intent_uri(uri: String) {
+    if let Ok(mut slot) = ANDROID_INTENT_URI.lock() {
+        *slot = Some(uri);
+    }
+}
+
+/// Takes the link an intent gave the activity, if the app has not opened it yet.
+#[cfg(target_os = "android")]
+pub fn android_take_intent_uri() -> Option<String> {
+    ANDROID_INTENT_URI.lock().ok().and_then(|mut slot| slot.take())
+}
+
+/// Decodes a Spotify link from the raw arguments of a Kotlin native method.
+///
+/// The exported JNI symbol lives in the final crate (`media.rs`) so the dynamic
+/// library always exports it.
+///
+/// # Safety
+///
+/// `env` and `uri` must be valid JNI arguments of the calling native method.
+#[cfg(target_os = "android")]
+pub unsafe fn android_intent_uri_from_jni(env: *mut core::ffi::c_void, uri: *mut core::ffi::c_void) -> Option<String> {
+    if env.is_null() || uri.is_null() {
+        return None;
+    }
+    // SAFETY: the caller passes the JNIEnv of its native method frame.
+    let mut unowned = unsafe { jni::EnvUnowned::from_raw(env.cast()) };
+    let mut out = None;
+    let _ = unowned
+        .with_env(|jenv| -> jni::errors::Result<()> {
+            // SAFETY: `uri` is a local reference in this native frame.
+            let uri = unsafe { jni::objects::JString::from_raw(jenv, uri.cast()) };
+            out = uri.try_to_string(jenv).ok();
+            Ok(())
+        })
+        .resolve::<jni::errors::LogErrorAndDefault>();
+    out
 }
 
 /// The Android system back gesture or button was pressed. The app receives it as a back event.
@@ -615,7 +796,7 @@ pub fn android_system_back() {
 fn call_activity(method: &str) {
     use jni::jni_str;
     use jni::objects::JObject;
-    let Some(app) = ANDROID_APP.get() else { return };
+    let Some(app) = android_app() else { return };
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let activity_ptr = app.activity_as_ptr();
     let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
@@ -701,6 +882,12 @@ fn run_host(el: EventLoop<HostEvent>, options: Options, app: impl App + 'static)
         watchdog_at: Some(start + Duration::from_secs(12)),
         #[cfg(target_os = "android")]
         error_shown: false,
+        #[cfg(target_os = "android")]
+        pending_woken: false,
+        #[cfg(target_os = "android")]
+        resume_draw_pending: false,
+        #[cfg(target_os = "android")]
+        ready_notified: false,
     };
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
@@ -1387,6 +1574,7 @@ impl<A: App> Host<A> {
         }
         #[cfg(target_os = "android")]
         if presented_now {
+            self.resume_draw_pending = false;
             self.android_note_presented();
         }
         self.was_animating = self.ctx.wants_repaint();
@@ -1615,6 +1803,15 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             HostEvent::Access(ev) => ev,
             HostEvent::Wake => {
                 self.redraw = true;
+                // On a resumed phone window, transport work waits until the cached frame is on
+                // screen; otherwise an insets wake could freeze the first frame.
+                #[cfg(target_os = "android")]
+                if self.live.is_some() && (self.pending_woken || self.resume_draw_pending) {
+                    self.pending_woken = true;
+                } else {
+                    self.app.woken(&mut self.ctx);
+                }
+                #[cfg(not(target_os = "android"))]
                 self.app.woken(&mut self.ctx);
                 self.run_commands(el);
                 return;
@@ -1873,6 +2070,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     return;
                 }
             }
+            // Transport catch-up runs after the first resumed frame is already on screen.
+            if self.pending_woken && !self.resume_draw_pending && self.live.is_some() {
+                self.pending_woken = false;
+                let t = Instant::now();
+                self.app.woken(&mut self.ctx);
+                log::info!("lifecycle: wake work in {} ms", t.elapsed().as_millis());
+                self.redraw = true;
+            }
         }
         let hidden = match &self.live {
             Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
@@ -1885,6 +2090,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         }
         // Closed, and not only minimized.
         let closed = hidden && self.live.as_ref().is_none_or(|l| l.window.is_visible() == Some(false));
+        #[cfg(target_os = "android")]
+        if hidden && self.live.is_none() {
+            // Parked in the background: no frames, timers or polling. Playback changes still wake
+            // the loop through HostEvent::Wake so the media notification stays current.
+            self.was_animating = false;
+            el.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         if let Some(dt) = self.app.minimized_interval()
             && hidden
         {
@@ -1993,16 +2206,21 @@ impl<A: App> Host<A> {
             self.presented = true;
             self.android_log("first frame on screen");
         }
+        if !self.ready_notified {
+            self.ready_notified = true;
+            android_notify_ready();
+        }
     }
 
     fn android_resumed(&mut self, el: &ActiveEventLoop) {
         log::info!("lifecycle: resumed at {} ms (live={}, parked={})", android_ms(), self.live.is_some(), self.parked.is_some());
         if self.live.is_some() {
-            // The window is still there: draw it again and let playback catch up.
+            // The window is still there: draw the cached UI first, then let playback catch up.
             self.exposed = true;
             self.redraw = true;
             self.surface_failures = 0;
-            self.app.woken(&mut self.ctx);
+            self.pending_woken = true;
+            self.resume_draw_pending = true;
             if let Some(l) = &self.live {
                 l.window.request_redraw();
             }
@@ -2018,8 +2236,14 @@ impl<A: App> Host<A> {
                 self.surface_failures = 0;
                 self.create_failures = 0;
                 self.retry_at = None;
-                self.app.woken(&mut self.ctx);
+                // Draw the last screen from cached state before any transport work. This keeps
+                // resume instant even if the player thread or a service call is slow.
+                let f = Instant::now();
+                self.resume_draw_pending = true;
                 self.frame();
+                log::info!("lifecycle: first resumed frame in {} ms", f.elapsed().as_millis());
+                self.pending_woken = true;
+                self.redraw = true;
                 if let Some(l) = &self.live {
                     l.window.request_redraw();
                 }
@@ -2143,7 +2367,7 @@ fn open_url(u: &str) {
     let r: Result<(), String> = (|| {
         use jni::jni_str;
         use jni::objects::{JObject, JValue};
-        let app = ANDROID_APP.get().ok_or_else(|| "the activity is not ready".to_string())?;
+        let app = android_app().ok_or_else(|| "the activity is not ready".to_string())?;
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let activity_ptr = app.activity_as_ptr();
         vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {

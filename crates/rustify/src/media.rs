@@ -2,7 +2,7 @@
 //! Now Playing / remote commands.
 #[cfg(windows)]
 use super::*;
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(all(not(any(target_os = "windows", target_os = "linux", target_os = "macos")), not(target_os = "android")))]
 use super::*;
 
 #[cfg(windows)]
@@ -1287,18 +1287,329 @@ mod macos {
 #[cfg(target_os = "macos")]
 pub use macos::Media;
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(all(not(any(target_os = "windows", target_os = "linux", target_os = "macos")), not(target_os = "android")))]
 pub struct Media {
     pub direction: Arc<std::sync::atomic::AtomicI8>,
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(all(not(any(target_os = "windows", target_os = "linux", target_os = "macos")), not(target_os = "android")))]
 impl Media {
     pub fn start(_w: &Window, _player: &Player) -> Option<Self> {
         None
     }
     pub fn sync(&mut self, _a: &PlayerState) -> Result<(), ()> {
         Ok(())
+    }
+}
+
+/// Android media notification and lock-screen controls through the Kotlin playback service.
+#[cfg(target_os = "android")]
+mod android {
+    use rust_glass::winit::window::Window;
+    use rustify_core::catalog::Track;
+    use rustify_player::{Player, PlayerState};
+    use std::sync::atomic::{AtomicI8, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// The current player and the skip direction it last saw. Both are set when the window is built.
+    static STATE: Mutex<Option<(Player, Arc<AtomicI8>)>> = Mutex::new(None);
+    /// A Spotify link handed over by the Kotlin activity, until Rustify opens it.
+    static PENDING_URI: Mutex<Option<String>> = Mutex::new(None);
+
+    const SEND_EVERY: Duration = Duration::from_millis(1000);
+    const SEEK_DRIFT_MS: u64 = 1500;
+
+    #[derive(Default)]
+    struct Published {
+        uri: String,
+        title: String,
+        artist: String,
+        album: String,
+        duration_ms: u64,
+        playing: bool,
+        pos_ms: u64,
+        /// Transport discontinuity counter, so short paused seeks are published too.
+        seek_serial: u64,
+        at: Option<Instant>,
+        art_url: Option<String>,
+        art_sent: bool,
+    }
+
+    pub struct Media {
+        pub direction: Arc<AtomicI8>,
+        published: Option<Published>,
+        art_url: Option<String>,
+        art: Option<Vec<u8>>,
+        error_logged: bool,
+    }
+
+    /// The cover URL the media notification wants; the same URL is prefetched in the background.
+    pub(super) fn media_art_url(song: &Track) -> Option<String> {
+        song.art.pick(640).as_deref().and_then(normalize_art_url)
+    }
+
+    fn normalize_art_url(raw: &str) -> Option<String> {
+        let raw = raw.trim();
+        if let Some(id) = raw.strip_prefix("spotify:image:") {
+            return (!id.is_empty()).then(|| format!("https://i.scdn.co/image/{id}"));
+        }
+        if raw.starts_with("https://") || raw.starts_with("http://") {
+            return Some(raw.to_string());
+        }
+        if raw.len() >= 32 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(format!("https://i.scdn.co/image/{raw}"));
+        }
+        None
+    }
+
+    fn current_player() -> Option<Player> {
+        STATE.lock().ok().and_then(|state| state.as_ref().map(|(player, _)| player.clone()))
+    }
+
+    fn set_direction(step: i8) {
+        if let Ok(state) = STATE.lock() {
+            if let Some((_, direction)) = state.as_ref() {
+                direction.store(step, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn media_action(action: i32) {
+        let Some(player) = current_player() else { return };
+        match action {
+            0 => {
+                let state = player.snapshot();
+                if state.now_playing.is_some() && !state.is_playing() && !state.audio_loading {
+                    player.toggle_pause();
+                }
+            }
+            1 => {
+                if player.snapshot().is_playing() {
+                    player.toggle_pause();
+                }
+            }
+            2 => {
+                if player.snapshot().now_playing.is_some() {
+                    player.toggle_pause();
+                }
+            }
+            3 => {
+                set_direction(1);
+                player.next();
+            }
+            4 => {
+                set_direction(-1);
+                player.previous();
+            }
+            5 => player.stop(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn media_seek(position_ms: i64) {
+        let Some(player) = current_player() else { return };
+        let state = player.snapshot();
+        if state.now_playing.is_none() {
+            return;
+        }
+        let target = position_ms.max(0) as u64;
+        let target = if state.duration_ms > 0 { target.min(state.duration_ms) } else { target };
+        player.seek_ms(target);
+    }
+
+    impl Media {
+        pub fn start(_w: &Window, player: &Player) -> Option<Self> {
+            let direction = Arc::new(AtomicI8::new(0));
+            if let Ok(mut state) = STATE.lock() {
+                *state = Some((player.clone(), direction.clone()));
+            }
+            Some(Self {
+                direction,
+                published: None,
+                art_url: None,
+                art: None,
+                error_logged: false,
+            })
+        }
+
+        fn clear(&mut self) {
+            if self.published.take().is_some() {
+                if let Err(error) = rust_glass::android_media_clear() {
+                    log::warn!("media: could not clear the Android notification: {error}");
+                }
+            }
+            self.art_url = None;
+            self.art = None;
+        }
+
+        pub fn sync(&mut self, a: &PlayerState) -> Result<(), ()> {
+            let Some(song) = &a.now_playing else {
+                self.clear();
+                return Ok(());
+            };
+            let now = Instant::now();
+            let title = song.title.as_str();
+            let artist = song.artist_names.as_str();
+            let album = song.album.as_ref().map_or("", |album| album.name.as_str());
+            let duration_ms = if a.duration_ms > 0 { a.duration_ms } else { song.duration_ms };
+            let mut position_ms = a.position_ms;
+            if duration_ms > 0 {
+                position_ms = position_ms.min(duration_ms);
+            }
+            let playing = a.is_playing() && !a.audio_loading;
+            let art_url = media_art_url(song);
+
+            if self.art_url != art_url {
+                self.art_url = art_url.clone();
+                self.art = None;
+            }
+            // Cheap when missing (one metadata check); when the background prefetch stores the
+            // cover, the wake it sends finds it here and updates the notification with artwork.
+            if self.art.is_none() && self.art_url.is_some() {
+                self.art = self.art_url.as_ref().and_then(|url| crate::cover_cache::load(url));
+            }
+
+            let art_sent_now = art_url.is_none() || self.art.is_some();
+            let metadata_changed = match &self.published {
+                Some(prev) => {
+                    prev.uri != song.uri
+                        || prev.title != title
+                        || prev.artist != artist
+                        || prev.album != album
+                        || prev.duration_ms != duration_ms
+                        || prev.playing != playing
+                        || prev.seek_serial != a.seek_serial
+                        || prev.art_url != art_url
+                        || (!prev.art_sent && art_sent_now)
+                }
+                None => true,
+            };
+            let progress_due = match &self.published {
+                Some(prev) => {
+                    let elapsed_ms = prev.at.map_or(0, |at| now.saturating_duration_since(at).as_millis() as u64);
+                    let expected = if prev.playing { prev.pos_ms.saturating_add(elapsed_ms) } else { prev.pos_ms };
+                    let drift = expected.abs_diff(position_ms) > SEEK_DRIFT_MS;
+                    let due_progress = playing && elapsed_ms >= SEND_EVERY.as_millis() as u64;
+                    drift || due_progress
+                }
+                None => false,
+            };
+            if !metadata_changed && !progress_due {
+                return Ok(());
+            }
+
+            // Artwork is sent only when the track or its cover changes: new bytes set the cover,
+            // an empty array clears it, and null on progress-only updates keeps the current one.
+            let art_payload: Option<&[u8]> = if metadata_changed {
+                Some(self.art.as_deref().unwrap_or(&[]))
+            } else {
+                None
+            };
+            let result = rust_glass::android_media_update(
+                title,
+                artist,
+                album,
+                duration_ms,
+                position_ms,
+                playing,
+                art_payload,
+            );
+            if let Err(error) = result {
+                if !self.error_logged {
+                    self.error_logged = true;
+                    log::warn!("media: could not update the Android notification: {error}");
+                }
+                return Err(());
+            }
+            self.error_logged = false;
+            self.published = Some(Published {
+                uri: song.uri.clone(),
+                title: title.to_string(),
+                artist: artist.to_string(),
+                album: album.to_string(),
+                duration_ms,
+                playing,
+                pos_ms: position_ms,
+                seek_serial: a.seek_serial,
+                at: Some(now),
+                art_url,
+                art_sent: art_sent_now,
+            });
+            Ok(())
+        }
+    }
+
+    impl Drop for Media {
+        fn drop(&mut self) {
+            self.clear();
+        }
+    }
+
+    pub(crate) fn take_intent_uri() -> Option<String> {
+        PENDING_URI
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.take())
+            .or_else(rust_glass::android_take_intent_uri)
+    }
+
+    pub(super) fn store_intent_uri(uri: String) {
+        if let Ok(mut pending) = PENDING_URI.lock() {
+            *pending = Some(uri);
+        }
+        crate::tray::wake();
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use android::Media;
+
+/// The link that started or woke Rustify, until the app opens it.
+#[cfg(target_os = "android")]
+pub(crate) fn take_intent_uri() -> Option<String> {
+    android::take_intent_uri()
+}
+
+/// The cover URL the Android media notification asks for, so it can be prefetched.
+#[cfg(target_os = "android")]
+pub(crate) fn media_art_url(song: &rustify_core::catalog::Track) -> Option<String> {
+    android::media_art_url(song)
+}
+
+/// Play, pause, toggle, next, previous or stop from the Android notification or lock screen.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyNative_onMediaAction(
+    _env: *mut core::ffi::c_void,
+    _class: *mut core::ffi::c_void,
+    action: i32,
+) {
+    android::media_action(action);
+}
+
+/// Seek from the Android notification or lock screen, in milliseconds.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyNative_onMediaSeek(
+    _env: *mut core::ffi::c_void,
+    _class: *mut core::ffi::c_void,
+    position_ms: i64,
+) {
+    android::media_seek(position_ms);
+}
+
+/// A Spotify link that started or woke the activity.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyActivity_onNativeUri(
+    env: *mut core::ffi::c_void,
+    _this: *mut core::ffi::c_void,
+    uri: *mut core::ffi::c_void,
+) {
+    // SAFETY: JNI passes the env and a local string reference of this native frame.
+    if let Some(text) = unsafe { rust_glass::android_intent_uri_from_jni(env, uri) } {
+        android::store_intent_uri(text);
     }
 }
 

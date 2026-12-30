@@ -1022,27 +1022,44 @@ impl Desk {
         ui.enabled = old && can;
         let download = pill(ui, "select-download", dl_rect, dl, Some(Icon::Download), false);
         ui.enabled = old;
-        x -= dl_w + 8.;
-        let to_label = tr("Download to…");
-        let to_w = (ui.ctx.measure(to_label, 13.5, Weight::Semibold).x + 44.).max(112.);
-        let mut to_folder = false;
-        if x - to_w > a.left() + 90. {
-            let to_rect = rect(x - to_w, a.top() + 6., to_w, 32.);
-            ui.enabled = old && can;
-            to_folder = pill(ui, "select-download-to", to_rect, to_label, Some(Icon::Folder), false);
-            ui.enabled = old;
-        }
+        // Saving copies to a user folder is a desktop feature. On Android the same button pins
+        // the selected tracks for offline listening in app storage.
+        #[cfg(target_os = "android")]
+        let to_folder = false;
+        #[cfg(not(target_os = "android"))]
+        let to_folder = {
+            x -= dl_w + 8.;
+            let to_label = tr("Download to…");
+            let to_w = (ui.ctx.measure(to_label, 13.5, Weight::Semibold).x + 44.).max(112.);
+            let mut to_folder = false;
+            if x - to_w > a.left() + 90. {
+                let to_rect = rect(x - to_w, a.top() + 6., to_w, 32.);
+                ui.enabled = old && can;
+                to_folder = pill(ui, "select-download-to", to_rect, to_label, Some(Icon::Folder), false);
+                ui.enabled = old;
+            }
+            to_folder
+        };
         if clear {
             self.clear_track_selection();
             ui.ctx.request_repaint();
         } else if can && download {
             let source = list.uri.to_string();
             self.clear_track_selection();
+            #[cfg(target_os = "android")]
+            {
+                let _ = (source, to_folder);
+                self.start_selection_download(ui.ctx, tracks);
+            }
+            #[cfg(not(target_os = "android"))]
             self.start_export(ui.ctx, tracks, source, None);
         } else if can && to_folder {
             let source = list.uri.to_string();
             self.clear_track_selection();
+            #[cfg(not(target_os = "android"))]
             self.pick_download_folder(ui.ctx, Some(offline::ExportPick { tracks, source }));
+            #[cfg(target_os = "android")]
+            let _ = (source, tracks);
         }
     }
 
@@ -1700,41 +1717,114 @@ impl Desk {
             }
         }
         note(ui, tr(self.extra.download_quality.detail()));
-        if let Some(a) = self.setting(ui, tr("Download folder")) {
-            if pill(ui, "download-folder", a, tr("Change…"), Some(Icon::Folder), false) {
-                self.pick_download_folder(ui.ctx, None);
+        #[cfg(not(target_os = "android"))]
+        {
+            if let Some(a) = self.setting(ui, tr("Download folder")) {
+                if pill(ui, "download-folder", a, tr("Change…"), Some(Icon::Folder), false) {
+                    self.pick_download_folder(ui.ctx, None);
+                }
+            }
+            if !searching {
+                let folder = self.download_dir().display().to_string();
+                let a = row(ui, 24.);
+                let l = clamp(ui, &folder, 12.5, Weight::Regular, a.width(), 1);
+                ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
+                if let Some(exp) = self.v.export.as_ref() {
+                    let (done, total, current, canceling) =
+                        (exp.done, exp.total, exp.current.clone(), exp.canceling);
+                    let label = if canceling {
+                        tr("Canceling…").to_string()
+                    } else if total > 0 {
+                        tf(
+                            "Downloading {done} of {total}",
+                            &[("done", &done.to_string()), ("total", &total.to_string())],
+                        )
+                    } else {
+                        tr("Downloading…").to_string()
+                    };
+                    let a = row(ui, 32.);
+                    text(ui, sub(a, 0., 0., a.width() - 92., 32.), &label, 13., Weight::Medium, WHITE);
+                    if outline(ui, "cancel-export", sub(a, a.width() - 84., 0., 84., 30.), tr("Cancel")) {
+                        self.cancel_export(ui.ctx);
+                    }
+                    if !current.is_empty() {
+                        let a = row(ui, 20.);
+                        let l = clamp(ui, &current, 12., Weight::Regular, a.width(), 1);
+                        ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
+                    }
+                    ui.ctx.request_repaint_after(Duration::from_millis(33));
+                }
             }
         }
-        if !searching {
-            let folder = self.download_dir().display().to_string();
-            let a = row(ui, 24.);
-            let l = clamp(ui, &folder, 12.5, Weight::Regular, a.width(), 1);
-            ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
-            if let Some(exp) = self.v.export.as_ref() {
-                let (done, total, current, canceling) =
-                    (exp.done, exp.total, exp.current.clone(), exp.canceling);
-                let label = if canceling {
-                    tr("Canceling…").to_string()
-                } else if total > 0 {
-                    tf(
-                        "Downloading {done} of {total}",
-                        &[("done", &done.to_string()), ("total", &total.to_string())],
-                    )
-                } else {
-                    tr("Downloading…").to_string()
-                };
-                let a = row(ui, 32.);
-                text(ui, sub(a, 0., 0., a.width() - 92., 32.), &label, 13., Weight::Medium, WHITE);
-                if outline(ui, "cancel-export", sub(a, a.width() - 84., 0., 84., 30.), tr("Cancel")) {
-                    self.cancel_export(ui.ctx);
-                }
-                if !current.is_empty() {
-                    let a = row(ui, 20.);
-                    let l = clamp(ui, &current, 12., Weight::Regular, a.width(), 1);
-                    ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
-                }
-                ui.ctx.request_repaint_after(Duration::from_millis(33));
+        if !searching || settings_hit_any(&q, &["Downloads", "Manage downloads", "Downloaded songs", "Offline"]) {
+            if searching {
+                settings_mark();
             }
+            let songs = self.downloads.track_count();
+            let lists = self.downloads.playlists.len();
+            let size = offline::size_text(offline::cached_downloads_bytes());
+            let summary = format!(
+                "{}: {} · {}: {} · {} MB",
+                tr("Downloaded songs"),
+                songs,
+                tr("Downloaded playlists"),
+                lists,
+                size,
+            );
+            if searching {
+                ui.styled_text(&summary, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
+            } else {
+                note(ui, &summary);
+                if songs == 0 && lists == 0 {
+                    note(ui, tr("No downloaded music yet"));
+                } else {
+                    // Manage saved playlists, albums and songs right here as well as on the full
+                    // Downloads page.
+                    let mut playlists: Vec<OfflinePlaylist> = self.downloads.playlists.values().cloned().collect();
+                    playlists.sort_by_cached_key(|p| p.title.to_lowercase());
+                    let tracks = self.downloads.standalone_tracks();
+                    ui.space(4.);
+                    for (n, p) in playlists.iter().enumerate() {
+                        let b = row(ui, 44.);
+                        let (r, h) = hit(ui, ("settings-dl-list", n, &p.uri), b, &p.title);
+                        ui.painter().fill(b, 8., Color::white(0.055 * h));
+                        let art = Rect::from_center_size(vec2(b.left() + 22., b.center().y), Vec2::splat(34.));
+                        self.cover(ui, art, &p.art, false, if p.uri == LIKED { Icon::Heart } else { Icon::Music });
+                        let label = if p.title.is_empty() { &p.uri } else { &p.title };
+                        text(ui, sub(b, 46., 0., b.width() - 90., 44.), label, 14., Weight::Medium, muted_color().lerp(WHITE, h));
+                        if icon(ui, ("settings-dl-remove-list", n, &p.uri), sub(b, b.width() - 38., 5., 34., 34.), Icon::Trash, tr("Remove download"), false) {
+                            self.remove_download(ui.ctx, &p.uri);
+                        } else if r.clicked() {
+                            if let Some(route) = Route::link(&p.uri) {
+                                self.go(route)
+                            } else {
+                                self.open(ui.ctx, &p.uri)
+                            }
+                        }
+                    }
+                    for (n, t) in tracks.iter().enumerate() {
+                        let b = row(ui, 44.);
+                        let (r, h) = hit(ui, ("settings-dl-track", n, &t.uri), b, &t.title);
+                        ui.painter().fill(b, 8., Color::white(0.055 * h));
+                        ui.painter().icon(vec2(b.left() + 20., b.center().y), 17., Icon::Music, muted_color());
+                        let label = if t.title.is_empty() { &t.uri } else { &t.title };
+                        text(ui, sub(b, 42., 0., b.width() - 86., 44.), label, 14., Weight::Medium, muted_color().lerp(WHITE, h));
+                        if icon(ui, ("settings-dl-remove-track", n, &t.uri), sub(b, b.width() - 38., 5., 34., 34.), Icon::Trash, tr("Remove download"), false) {
+                            self.remove_download(ui.ctx, &t.uri);
+                        } else if r.clicked() {
+                            if let Some(route) = Route::link(&t.uri) {
+                                self.go(route)
+                            }
+                        }
+                    }
+                }
+            }
+            ui.horizontal(|ui| {
+                if action(ui, tr("Manage downloads"), Icon::Download, false) {
+                    self.v.files_tab = 1;
+                    self.go(Route::Files)
+                }
+            });
         }
         if !searching || settings_hit_any(&q, &["Equalizer", "Bass", "Treble", "Preset", "EQ"]) {
             if searching {
@@ -1786,33 +1876,40 @@ impl Desk {
             self.extra.canvas ^= true;
             self.save()
         }
-        if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
-            self.extra.no_keys ^= true;
-            self.save()
-        }
-        if !self.extra.no_keys {
-            note(
-                ui,
-                if self.media.is_some() && !self.v.media_error {
-                    tr("Media session ready")
-                } else {
-                    tr("Media session unavailable. Toggle to retry.")
-                },
-            )
-        }
-        if self.setting_switch(ui, tr("Spotify Connect (beta)"), !self.extra.no_connect) {
-            self.sync_devices(self.extra.no_connect)
-        }
-        if !self.extra.no_connect {
-            note(ui, tr(&self.connect.status()));
-            if self.extra.private_session() {
+        // The phone always owns its media session and lock-screen controls; only PCs can turn them off.
+        #[cfg(not(target_os = "android"))]
+        {
+            if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
+                self.extra.no_keys ^= true;
+                self.save()
+            }
+            if !self.extra.no_keys {
                 note(
                     ui,
-                    tr("Connect uses a private Spotify session, so Discord shows only Rustify."),
-                );
+                    if self.media.is_some() && !self.v.media_error {
+                        tr("Media session ready")
+                    } else {
+                        tr("Media session unavailable. Toggle to retry.")
+                    },
+                )
             }
-        } else {
-            note(ui, tr("Rustify plays on its own"))
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            if self.setting_switch(ui, tr("Spotify Connect (beta)"), !self.extra.no_connect) {
+                self.sync_devices(self.extra.no_connect)
+            }
+            if !self.extra.no_connect {
+                note(ui, tr(&self.connect.status()));
+                if self.extra.private_session() {
+                    note(
+                        ui,
+                        tr("Connect uses a private Spotify session, so Discord shows only Rustify."),
+                    );
+                }
+            } else {
+                note(ui, tr("Rustify plays on its own"))
+            }
         }
         if !searching { group(ui, tr("Appearance")); }
         if settings_hit_any(&q, &["Appearance", "Themes", "skin", "Spotify", "Liquid Glass", "interface", "Colors"]) {
@@ -1841,21 +1938,24 @@ impl Desk {
             if !searching { group(ui, tr("Startup and window behavior")); }
             self.startup_setting(ui);
         }
-        #[cfg(not(windows))]
-        if !searching { group(ui, tr("Window")); }
-        let minimize = self.extra.close_behavior == CloseBehavior::MinimizeToTray;
-        if self.setting_switch(ui, tr("Close button should minimize the Rustify window"), minimize) {
-            self.extra.close_behavior = if minimize { CloseBehavior::Quit } else { CloseBehavior::MinimizeToTray };
-            self.save();
+        // Android is a single full-screen phone app: it has no tray or window to minimize.
+        #[cfg(all(not(windows), not(target_os = "android")))]
+        {
+            if !searching { group(ui, tr("Window")); }
+            let minimize = self.extra.close_behavior == CloseBehavior::MinimizeToTray;
+            if self.setting_switch(ui, tr("Close button should minimize the Rustify window"), minimize) {
+                self.extra.close_behavior = if minimize { CloseBehavior::Quit } else { CloseBehavior::MinimizeToTray };
+                self.save();
+            }
+            note(
+                ui,
+                match (tray::enabled(), minimize) {
+                    (false, _) => tr("This desktop has no tray, so closing the window quits Rustify."),
+                    (true, true) => tr("Rustify keeps playing and waits in the tray."),
+                    (true, false) => tr("Closing the window quits Rustify."),
+                },
+            );
         }
-        note(
-            ui,
-            match (tray::enabled(), minimize) {
-                (false, _) => tr("This desktop has no tray, so closing the window quits Rustify."),
-                (true, true) => tr("Rustify keeps playing and waits in the tray."),
-                (true, false) => tr("Closing the window quits Rustify."),
-            },
-        );
         if !searching { group(ui, tr("Lyrics")); }
         let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
         if let Some(b) = self.setting_of(ui, tr("Text size"), &lyric_sizes) {
@@ -1922,41 +2022,45 @@ impl Desk {
                 self.save()
             }
         }
-        if !searching { group(ui, tr("Discord Rich Presence")); }
-        if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
-            self.extra.discord ^= true;
-            self.discord_changed();
-        }
-        if self.extra.discord {
-            if let Some(b) = self.setting(ui, tr("Show in Discord as")) {
-                let mut source = self.extra.discord_source as usize;
-                if ui.in_rect("discord-source", b, |ui| ui.add(Segmented::new(&mut source, &["Rustify", "Spotify"]).width(b.width()))).changed() {
-                    self.extra.discord_source = [DiscordSource::Rustify, DiscordSource::Spotify][source];
-                    self.discord_changed();
+        // Discord Rich Presence is a desktop integration and is not built for Android.
+        #[cfg(not(target_os = "android"))]
+        {
+            if !searching { group(ui, tr("Discord Rich Presence")); }
+            if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
+                self.extra.discord ^= true;
+                self.discord_changed();
+            }
+            if self.extra.discord {
+                if let Some(b) = self.setting(ui, tr("Show in Discord as")) {
+                    let mut source = self.extra.discord_source as usize;
+                    if ui.in_rect("discord-source", b, |ui| ui.add(Segmented::new(&mut source, &["Rustify", "Spotify"]).width(b.width()))).changed() {
+                        self.extra.discord_source = [DiscordSource::Rustify, DiscordSource::Spotify][source];
+                        self.discord_changed();
+                    }
                 }
             }
-        }
-        note(
-            ui,
-            if self.extra.own_presence() {
-                match &self.presence {
-                    Some(_) if self.v.last_presence.is_none() => tr("Ready to share when you play music."),
-                    Some(p) if p.connected() => tr("Discord accepted your listening activity."),
-                    _ => tr("Waiting for the Discord desktop app."),
-                }
-            } else if !self.extra.discord {
-                tr("Sharing is off.")
-            } else if self.extra.no_connect {
-                tr("Turn on Spotify Connect (beta) so that Discord can see what you play.")
-            } else {
-                tr("Discord shows your usual Spotify activity. Link Spotify in Discord under Connections and turn on showing it as your status there.")
-            },
-        );
-        if self.extra.own_presence() {
             note(
                 ui,
-                tr("Uses the Rustify Discord application. The GitHub button is visible to other viewers; Discord hides it from your own profile."),
+                if self.extra.own_presence() {
+                    match &self.presence {
+                        Some(_) if self.v.last_presence.is_none() => tr("Ready to share when you play music."),
+                        Some(p) if p.connected() => tr("Discord accepted your listening activity."),
+                        _ => tr("Waiting for the Discord desktop app."),
+                    }
+                } else if !self.extra.discord {
+                    tr("Sharing is off.")
+                } else if self.extra.no_connect {
+                    tr("Turn on Spotify Connect (beta) so that Discord can see what you play.")
+                } else {
+                    tr("Discord shows your usual Spotify activity. Link Spotify in Discord under Connections and turn on showing it as your status there.")
+                },
             );
+            if self.extra.own_presence() {
+                note(
+                    ui,
+                    tr("Uses the Rustify Discord application. The GitHub button is visible to other viewers; Discord hides it from your own profile."),
+                );
+            }
         }
         if !searching { group(ui, tr("Storage")); }
         if let Some(a) = self.setting(ui, tr("Cache limit after restart")) {
@@ -1980,7 +2084,7 @@ impl Desk {
                 settings_mark();
             }
             ui.horizontal(|ui| {
-                let size = (self.v.cache_bytes.unwrap_or(0) / 1048576).to_string();
+                let size = offline::size_text(self.v.cache_bytes.unwrap_or(0));
                 if action(
                     ui,
                     &tf("Clear cache, {size} MB", &[("size", &size)]),
@@ -2005,8 +2109,27 @@ impl Desk {
                 self.v.reconnect = self.v.proxy.apply(ui.ctx)
             }
         }
-        if !searching { group(ui, tr("Keyboard")); }
-        self.shortcut_settings(ui, &q);
+        #[cfg(not(target_os = "android"))]
+        {
+            if !searching { group(ui, tr("Keyboard")); }
+            self.shortcut_settings(ui, &q);
+        }
+        #[cfg(target_os = "android")]
+        {
+            if !searching { group(ui, tr("Background playback")); }
+            if !searching || settings_hit_any(&q, &["Background playback", "battery", "autostart", "HyperOS", "Keep playing"]) {
+                if searching {
+                    settings_mark();
+                }
+                note(ui, tr("Keep music playing with the screen off. Allow Rustify to run in the background and start with the phone."));
+                if action(ui, tr("Allow background playback"), Icon::Check, false) {
+                    rust_glass::android_open_battery_settings();
+                }
+                if action(ui, tr("Allow autostart"), Icon::Check, false) {
+                    rust_glass::android_open_autostart_settings();
+                }
+            }
+        }
         if !searching { group(ui, tr("About Rustify")); }
         if !searching || settings_hit_any(&q, &["About Rustify", "debug", "update", "license", "version", "bug"]) {
             if searching {
@@ -2019,15 +2142,21 @@ impl Desk {
             note(ui, &about);
             note(ui, tr("PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0."));
             let u = row(ui, 42.);
-            // Both buttons below each other have one width.
-            let [copy, check] = [tr("Copy debug info"), tr("Check for updates")];
-            let wide = button_width(ui, copy, 14., 56., 176.).max(button_width(ui, check, 14., 56., 176.)).min(u.width() * 0.6);
+            // Both buttons below each other have one width on desktop. Android has no self-update.
+            let copy = tr("Copy debug info");
+            #[cfg(not(target_os = "android"))]
+            let wide = button_width(ui, copy, 14., 56., 176.).max(button_width(ui, tr("Check for updates"), 14., 56., 176.)).min(u.width() * 0.6);
+            #[cfg(target_os = "android")]
+            let wide = button_width(ui, copy, 14., 56., 176.).min(u.width() * 0.6);
             text(ui, sub(u, 0., 0., u.width() - wide - 24., 42.), &debug_info::build(), 14., Weight::Medium, MUTED);
             if pill(ui, "copy-debug-info", sub(u, u.width() - wide, 2., wide, 38.), copy, Some(Icon::Copy), false) {
                 self.v.copy_debug_info = true
             }
             note(ui, tr("For bug reports: this build, your system and how playback does. No account, file or song names."));
+            #[cfg(not(target_os = "android"))]
             if user_data::OWN_NAME.is_none() {
+                let u = row(ui, 42.);
+                let check = tr("Check for updates");
                 let u = row(ui, 42.);
                 let checking = self.updater.checking();
                 let spinning = checking && !self.extra.reduce;
@@ -2073,9 +2202,14 @@ impl Desk {
     pub fn zoom_level(&mut self, ui: &mut Ui) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
         let w = ui.available_width();
-        let [larger, smaller, usual] = [shortcuts::Action::Larger, shortcuts::Action::Smaller, shortcuts::Action::UsualSize].map(|a| self.extra.shortcuts.caps(a).join(" "));
-        let keys = [("larger", larger.as_str()), ("smaller", &smaller), ("usual", &usual)];
-        let hint = if keys.iter().all(|k| !k.1.is_empty()) { tf("{larger} and {smaller} change it anywhere, {usual} goes back to 100%.", &keys) } else { String::new() };
+        #[cfg(target_os = "android")]
+        let hint = String::new();
+        #[cfg(not(target_os = "android"))]
+        let hint = {
+            let [larger, smaller, usual] = [shortcuts::Action::Larger, shortcuts::Action::Smaller, shortcuts::Action::UsualSize].map(|a| self.extra.shortcuts.caps(a).join(" "));
+            let keys = [("larger", larger.as_str()), ("smaller", &smaller), ("usual", &usual)];
+            if keys.iter().all(|k| !k.1.is_empty()) { tf("{larger} and {smaller} change it anywhere, {usual} goes back to 100%.", &keys) } else { String::new() }
+        };
         let reset = button_width(ui, tr("Reset"), 14., 32., 78.).min(w * 0.4);
         let hint = ui.layout_text(&hint, &TextStyle::new(13.).wrap(w - reset - 44.));
         let a = row(ui, hint.size.y + 224.);
@@ -2282,7 +2416,7 @@ impl Desk {
         }
         let mut palette = self.extra.palette().copied().unwrap_or_default();
         let mut changed = false;
-        let mut draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
+        let draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
             macro_rules! row {
                 ($key:expr, $field:ident, $fallback:expr) => {
                     if all || settings_hit(query, tr($key)) {

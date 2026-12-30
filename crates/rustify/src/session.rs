@@ -4,6 +4,7 @@ fn extras_path() -> PathBuf {
 }
 
 /// How long after a change of the Discord settings another one belongs to the same row of them.
+#[cfg(not(target_os = "android"))]
 const DISCORD_SETTLES: Duration = Duration::from_secs(2);
 
 fn active_remote_id_in(local_id: &str, disabled: bool, state: &connect::ConnectState, local: &PlayerState) -> Option<String> {
@@ -60,6 +61,7 @@ fn a_suggestion_leaves_its_list_to_open_again() {
     assert_eq!(left_at(&a, &song("a")), ("a".into(), 0));
 }
 
+#[cfg(not(target_os = "android"))]
 fn same_folder(a: &str, b: &str) -> bool {
     if cfg!(any(windows, target_os = "macos")) { a.eq_ignore_ascii_case(b) } else { a == b }
 }
@@ -373,6 +375,7 @@ impl Desk {
                 .collect()
         }
     }
+    #[cfg(not(target_os = "android"))]
     pub fn new(s: AuthSession) -> Self {
         Self::new_preloaded(s, preload_desk_data())
     }
@@ -380,7 +383,7 @@ impl Desk {
     /// Like [`Desk::new`], using disk data that another thread already read.
     pub fn new_preloaded(s: AuthSession, preload: DeskPreload) -> Self {
         let t = std::time::Instant::now();
-        let DeskPreload { mut prefs, settings, mut downloads } = preload;
+        let DeskPreload { mut prefs, settings, downloads } = preload;
         let mut extra: Extras = match settings {
             Some(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(extra) => extra,
@@ -409,6 +412,7 @@ impl Desk {
             extra.lyric_mode = LyricMode::Line;
         }
         themes::convert(&mut extra);
+        #[cfg(not(target_os = "android"))]
         let discord_migrated = extra.migrate_discord_default();
         let search_history_migrated = !extra.search_history_v2;
         if search_history_migrated {
@@ -487,10 +491,13 @@ impl Desk {
                 jobs.clone(),
                 player.clone(),
                 extra.connect_id.clone(),
-                !extra.no_connect && !cfg!(test),
+                // Spotify Connect remote control is a desktop feature and never starts on Android.
+                !extra.no_connect && !cfg!(test) && !cfg!(target_os = "android"),
                 extra.private_session(),
             ),
             media: None,
+            #[cfg(target_os = "android")]
+            media_art: None,
             window_title: String::new(),
             hotkeys: None,
             pace: Default::default(),
@@ -504,6 +511,7 @@ impl Desk {
             extra,
             downloads,
             download: None,
+            #[cfg(not(target_os = "android"))]
             presence: None,
             route: Route::home(),
             pages: Pages::new(),
@@ -529,12 +537,17 @@ impl Desk {
             lab: Default::default(),
         };
         d.v.connect = d.connect.snapshot();
-        if language_first || discord_migrated || new_id || search_history_migrated {
+        #[cfg(not(target_os = "android"))]
+        let save_discord_migration = discord_migrated;
+        #[cfg(target_os = "android")]
+        let save_discord_migration = false;
+        if language_first || save_discord_migration || new_id || search_history_migrated {
             d.save();
         }
         if !cfg!(test) {
             d.jobs.dj_access();
         }
+        #[cfg(not(target_os = "android"))]
         if d.extra.own_presence() && !cfg!(test) {
             d.presence = discord::spawn();
             d.v.own_presence = true;
@@ -712,6 +725,7 @@ impl Desk {
         if self.v.export.take().is_some() {
             ctx.toast(Some(Icon::Info), tr("Download canceled"))
         }
+        #[cfg(not(target_os = "android"))]
         if let Some(p) = self.presence.take() {
             p.clear()
         }
@@ -1207,12 +1221,14 @@ impl Desk {
     pub fn remote_target(&self) -> Option<&str> {
         (!self.v.connect_remote.is_empty()).then_some(self.v.connect_remote.as_str())
     }
+    #[cfg(not(target_os = "android"))]
     pub fn remote_ab_active(&self) -> bool {
         self.v.remote_ab.markers() != rustify_player::AbRepeat::Off
     }
 
     /// The hidden/minimized app has no frame Context. Use a non-consuming
     /// current Connect snapshot so visible-mode error notifications aren't lost.
+    #[cfg(not(target_os = "android"))]
     pub fn poll_remote_ab_minimized(&mut self, local: &PlayerState) {
         if !self.remote_ab_active() { return; }
         let state = self.connect.snapshot();
@@ -1352,6 +1368,7 @@ impl Desk {
             self.player.add_to_queue(track.clone());
         }
     }
+    #[cfg(not(target_os = "android"))]
     pub fn connect_transfer(&mut self, ctx: &mut Context, from: &str, to: &str, paused: bool) {
         if !self.v.connect.connected {
             ctx.toast(Some(Icon::Warning), tr("Spotify Connect is offline."));
@@ -1649,6 +1666,7 @@ impl Desk {
     }
     /// Saves a change of the Discord settings. The first one counts at once, more of them in a row
     /// only when the listener has decided: Discord passes on five changes in 20 seconds.
+    #[cfg(not(target_os = "android"))]
     pub fn discord_changed(&mut self) {
         let now = Instant::now();
         let last = self.v.discord_changed.replace(now);
@@ -1656,6 +1674,7 @@ impl Desk {
         self.v.discord_due = Some(if more { now + DISCORD_SETTLES } else { now });
         self.save();
     }
+    #[cfg(not(target_os = "android"))]
     fn apply_discord(&mut self) {
         self.v.own_presence = self.extra.own_presence();
         if !self.v.own_presence {
@@ -1668,6 +1687,7 @@ impl Desk {
         }
         self.connect.set_private(self.extra.private_session());
     }
+    #[cfg(not(target_os = "android"))]
     pub fn sync_discord(&mut self) {
         if self.v.discord_due.is_some_and(|at| at <= Instant::now()) {
             self.v.discord_due = None;
@@ -1740,10 +1760,17 @@ impl Desk {
             if active_remote_id_in(&self.extra.connect_id, false, &latest, &self.local).is_some() { return }
         }
         let current = self.with_start(self.local.clone());
+        // A skip or auto-advance while parked must still fetch the new lock-screen cover.
+        #[cfg(target_os = "android")]
+        {
+            let cover = current.now_playing.as_ref().and_then(media::media_art_url);
+            self.remember_android_cover(cover);
+        }
         if let Some(media) = &mut self.media {
             self.v.media_error = media.sync(&current).is_err();
         }
         let shown = std::mem::replace(&mut self.audio, current);
+        #[cfg(not(target_os = "android"))]
         self.sync_discord();
         self.sync_tray();
         self.audio = shown;
@@ -1961,7 +1988,9 @@ impl Desk {
             return;
         }
         if self.audio.now_playing.is_some() {
-            self.player.toggle_pause()
+            self.player.toggle_pause();
+            // Keep the resume position current across a pause, even on a phone with a 30 s save interval.
+            self.save()
         } else if let Some(p) = self.pages.get(&Route::item(LIKED)).cloned() {
             if let Page::List(l) = p.as_ref() {
                 let ts = self.playlist_tracks_ordered(l);
@@ -2045,6 +2074,7 @@ impl Desk {
         }
     }
     /// Pictures are as large as they are shown, and would wait in memory for a window that is closed.
+    #[cfg(not(target_os = "android"))]
     pub fn drop_pictures(&mut self) {
         if !self.art.away {
             return;
@@ -2391,6 +2421,27 @@ impl Desk {
                         ctx.toast(Some(Icon::Warning), tr("Couldn’t access the audio cache"))
                     }
                 }
+                // The wake that carried this event already let the transport sync the new cover.
+                Event::CoverReady => {}
+                Event::CacheCleared(result) => {
+                    match result {
+                        Some((cleared, remaining)) => {
+                            self.v.cache_bytes = Some(remaining);
+                            if cleared > 0 {
+                                // Cached covers are gone from disk; let go of their decoded copies too.
+                                self.art.clear(ctx);
+                            }
+                            let size = offline::size_text(cleared);
+                            let msg = tf("Cleared {size} MB", &[("size", &size)]);
+                            ctx.toast(Some(Icon::Check), &msg);
+                        }
+                        None => {
+                            self.jobs.cache(false);
+                            ctx.toast(Some(Icon::Warning), tr("Couldn’t access the audio cache"));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
                 Event::ArtistYear(uri, year) => {
                     self.v.artist_years.insert(uri, year);
                 }
@@ -2575,15 +2626,20 @@ impl Desk {
             self.v.finished = self.local.finished_serial;
             self.v.seek = None
         }
-        self.sync_discord();
-        if let Some(at) = self.v.discord_due {
-            ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+        #[cfg(not(target_os = "android"))]
+        {
+            self.sync_discord();
+            if let Some(at) = self.v.discord_due {
+                ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+            }
         }
         self.sync_tray();
         if ctx.time > 0.5 {
             self.v.snapshot_ready = true
         }
-        if ctx.time - self.v.saved_at > 6. && self.local.is_playing() {
+        // Saving every few seconds is cheap on a PC; on a phone it is needless flash wear.
+        let save_every = if cfg!(target_os = "android") { 30. } else { 6. };
+        if ctx.time - self.v.saved_at > save_every && self.local.is_playing() {
             self.save();
             self.v.saved_at = ctx.time
         }
@@ -2596,16 +2652,46 @@ impl Desk {
             || self.v.pending_play.is_some()
             || self.v.history_loading
             || self.audio.audio_loading;
-        let delay = if !ctx.input.keys.is_empty() || ctx.input.released {
-            20
-        } else if busy {
-            35
-        } else if self.audio.is_playing() {
-            125
+        #[cfg(not(target_os = "android"))]
+        {
+            let delay = if !ctx.input.keys.is_empty() || ctx.input.released {
+                20
+            } else if busy {
+                35
+            } else if self.audio.is_playing() {
+                125
+            } else {
+                420
+            };
+            ctx.request_repaint_after(Duration::from_millis(delay))
+        }
+        // Android is event-driven: worker replies, player changes and input wake the UI. Only the
+        // playing progress needs a once-a-second tick; idle and paused draw nothing.
+        #[cfg(target_os = "android")]
+        {
+            let _ = busy;
+            if self.audio.is_playing() {
+                ctx.request_repaint_after(Duration::from_millis(1000));
+            }
+        }
+    }
+    /// Fetches the lock-screen cover in the background when the playing track has none cached yet.
+    #[cfg(target_os = "android")]
+    fn remember_android_cover(&mut self, url: Option<String>) {
+        if let Some(url) = url {
+            if self.media_art.as_deref() != Some(url.as_str()) {
+                self.media_art = Some(url.clone());
+                self.jobs.prefetch_cover(url);
+            }
         } else {
-            420
-        };
-        ctx.request_repaint_after(Duration::from_millis(delay))
+            self.media_art = None;
+        }
+    }
+    /// The media session itself is synced by `windows` (foreground) and `transport_woken` (wake).
+    #[cfg(target_os = "android")]
+    pub fn sync_android_media(&mut self) {
+        let cover = self.audio.now_playing.as_ref().and_then(media::media_art_url);
+        self.remember_android_cover(cover);
     }
     fn sync_canvas(&mut self, ctx: &mut Context) {
         let uri = self
@@ -2669,7 +2755,8 @@ impl Desk {
     pub fn windows(&mut self, win: Option<&Window>) {
         let Some(w) = win else { return };
         self.sync_window_title(w);
-        if self.extra.no_keys {
+        let keys_off = !cfg!(target_os = "android") && self.extra.no_keys;
+        if keys_off {
             self.media = None;
             self.v.media_tried = false
         } else if !self.v.media_tried {

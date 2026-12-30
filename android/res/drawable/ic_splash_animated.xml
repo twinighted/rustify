@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1200 ms splash animation on pure black:
+     - green circle spins and pops in with an overshoot, settled by ~500 ms
+     - three black waves slide in one after another, done by ~510 ms
+     - two green ripple rings shoot out and fade, done at 1200 ms
+     Android holds the final frame on black if the app is not ready yet, and
+     removes the splash at once when the app is ready sooner. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:drawable="@drawable/ic_splash_art">
+
+    <!-- Logo spin and spring pop (settled at 500 ms) -->
+    <target android:name="spin">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="500"
+                android:interpolator="@android:interpolator/decelerate_cubic"
+                android:propertyName="rotation"
+                android:valueFrom="-200"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="popx">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="500"
+                android:interpolator="@android:interpolator/overshoot"
+                android:propertyName="scaleX"
+                android:valueFrom="0.12"
+                android:valueTo="1"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="popy">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="500"
+                android:interpolator="@android:interpolator/overshoot"
+                android:propertyName="scaleY"
+                android:valueFrom="0.12"
+                android:valueTo="1"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+
+    <!-- Green circle fades in fast -->
+    <target android:name="disc">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="160"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="fillAlpha"
+                android:valueFrom="0"
+                android:valueTo="1"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+
+    <!-- Wave 1 slides in -->
+    <target android:name="wave1">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="240"
+                android:interpolator="@android:interpolator/decelerate_cubic"
+                android:propertyName="translateX"
+                android:startOffset="110"
+                android:valueFrom="-150"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="wave1_path">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="160"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="fillAlpha"
+                android:startOffset="110"
+                android:valueFrom="0"
+                android:valueTo="1"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+
+    <!-- Wave 2 slides in -->
+    <target android:name="wave2">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="240"
+                android:interpolator="@android:interpolator/decelerate_cubic"
+                android:propertyName="translateX"
+                android:startOffset="190"
+                android:valueFrom="-150"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="wave2_path">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="160"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="fillAlpha"
+                android:startOffset="190"
+                android:valueFrom="0"
+                android:valueTo="1"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+
+    <!-- Wave 3 slides in -->
+    <target android:name="wave3">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="240"
+                android:interpolator="@android:interpolator/decelerate_cubic"
+                android:propertyName="translateX"
+                android:startOffset="270"
+                android:valueFrom="-150"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="wave3_path">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="160"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="fillAlpha"
+                android:startOffset="270"
+                android:valueFrom="0"
+                android:valueTo="1"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+
+    <!-- Ripple ring 1: shoots out and fades, done at 840 ms -->
+    <target android:name="r1x">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="840"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="scaleX"
+                android:valueFrom="0.98"
+                android:valueTo="1.38"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="r1y">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="840"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="scaleY"
+                android:valueFrom="0.98"
+                android:valueTo="1.38"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="ring1">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="760"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="strokeAlpha"
+                android:startOffset="80"
+                android:valueFrom="0.85"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+
+    <!-- Ripple ring 2: delayed, shoots out and fades, done at 1200 ms -->
+    <target android:name="r2x">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="1080"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="scaleX"
+                android:startOffset="120"
+                android:valueFrom="0.98"
+                android:valueTo="1.45"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="r2y">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="1080"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="scaleY"
+                android:startOffset="120"
+                android:valueFrom="0.98"
+                android:valueTo="1.45"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <target android:name="ring2">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="1000"
+                android:interpolator="@android:interpolator/decelerate_quad"
+                android:propertyName="strokeAlpha"
+                android:startOffset="200"
+                android:valueFrom="0.65"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+</animated-vector>

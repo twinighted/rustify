@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Height of the download status above the open library.
 pub const DOWNLOAD_HEADER: f32 = 44.;
@@ -42,6 +42,7 @@ pub struct ActiveExport {
     pub current: String,
     pub done: usize,
     pub total: usize,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub source: String,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
@@ -55,23 +56,34 @@ impl Drop for ActiveExport {
 }
 
 pub fn default_download_dir() -> PathBuf {
-    #[cfg(windows)]
-    if let Some(dir) = crate::setup::downloads_dir() {
-        return dir;
+    // Android has no user-chosen home folder; exported copies stay in app-private storage so
+    // writing never depends on HOME.
+    #[cfg(target_os = "android")]
+    {
+        let dir = user_data::data_dir().join("Downloads");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
     }
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        let path = PathBuf::from(profile);
-        if path.is_dir() {
-            return path.join("Downloads");
+    #[cfg(not(target_os = "android"))]
+    {
+        #[cfg(windows)]
+        if let Some(dir) = crate::setup::downloads_dir() {
+            return dir;
         }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        let path = PathBuf::from(home);
-        if path.is_dir() {
-            return path.join("Downloads");
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let path = PathBuf::from(profile);
+            if path.is_dir() {
+                return path.join("Downloads");
+            }
         }
+        if let Ok(home) = std::env::var("HOME") {
+            let path = PathBuf::from(home);
+            if path.is_dir() {
+                return path.join("Downloads");
+            }
+        }
+        user_data::data_dir().join("Downloads")
     }
-    user_data::data_dir().join("Downloads")
 }
 
 pub fn can_download(track: &Track) -> bool {
@@ -88,6 +100,33 @@ fn downloadable_tracks(tracks: Vec<Track>) -> Vec<Track> {
         .filter(can_download)
         .filter(|t| seen.insert(t.uri.clone()))
         .collect()
+}
+
+/// Size in MB with one decimal below 10 MB, so small caches do not always read as "0".
+pub fn size_text(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_048_576.;
+    if bytes > 0 && mb < 10. {
+        format!("{mb:.1}")
+    } else {
+        format!("{mb:.0}")
+    }
+}
+
+/// Bytes of pinned downloads, measured off the UI thread (on Settings visits and after changes).
+static PINNED_BYTES: AtomicU64 = AtomicU64::new(u64::MAX);
+
+pub fn cached_downloads_bytes() -> u64 {
+    let bytes = PINNED_BYTES.load(Ordering::Relaxed);
+    if bytes != u64::MAX {
+        return bytes;
+    }
+    refresh_downloads_bytes()
+}
+
+pub fn refresh_downloads_bytes() -> u64 {
+    let bytes = AudioCache::default_dir().pinned_bytes();
+    PINNED_BYTES.store(bytes, Ordering::Relaxed);
+    bytes
 }
 
 impl Desk {
@@ -338,6 +377,46 @@ impl Desk {
         ctx.request_repaint();
     }
 
+    /// Downloads the selected songs for offline listening as standalone downloads.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn start_selection_download(&mut self, ctx: &mut Context, tracks: Vec<Track>) {
+        let tracks = downloadable_tracks(tracks);
+        if tracks.is_empty() {
+            ctx.toast(Some(Icon::Info), tr("No playable tracks to download."));
+            return;
+        }
+        if self.download.is_some() {
+            ctx.toast(Some(Icon::Info), tr("A download is already in progress."));
+            return;
+        }
+        let total = tracks.len();
+        let title = tf("{count} tracks", &[("count", &total.to_string())]);
+        let snapshot = OfflinePlaylist {
+            uri: "rustify:selection".into(),
+            title: title.clone(),
+            total_tracks: total as u64,
+            total_ms: tracks.iter().map(|t| t.duration_ms).sum(),
+            tracks,
+            ..Default::default()
+        };
+        let songs = snapshot.download_uris();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.download = Some(ActiveDownload {
+            uri: snapshot.uri.clone(),
+            title: title.clone(),
+            done: 0,
+            total: songs.len(),
+            canceling: false,
+            cancel: cancel.clone(),
+            songs,
+        });
+        self.jobs
+            .download_playlist(snapshot.uri.clone(), Some(snapshot), cancel, self.extra.download_quality);
+        let msg = tf("Downloading {name}", &[("name", &title)]);
+        ctx.toast(Some(Icon::Download), &msg);
+        ctx.request_repaint();
+    }
+
     pub fn start_download(&mut self, ctx: &mut Context, uri: &str) {
         let uri = canonical_uri(uri);
         if !uri.starts_with("spotify:playlist:")
@@ -410,6 +489,7 @@ impl Desk {
         };
         if removed {
             let _ = self.downloads.save_default();
+            refresh_downloads_bytes();
             ctx.toast(Some(Icon::Trash), tr("Download removed"));
             ctx.request_repaint();
         }
@@ -440,19 +520,20 @@ impl Desk {
         match outcome {
             DownloadOutcome::Done(playlist) => {
                 let single = playlist.uri.starts_with("spotify:track:");
+                let selection = playlist.uri.starts_with("rustify:selection");
                 let name = if playlist.title.is_empty() {
                     playlist.uri.clone()
                 } else {
                     playlist.title.clone()
                 };
                 let mut next = self.downloads.clone();
-                if single {
+                if single || selection {
                     for track in &playlist.tracks {
                         if can_download(track) {
                             next.insert_downloaded_track(track);
                         }
                     }
-                    if playlist.tracks.is_empty() {
+                    if single && playlist.tracks.is_empty() {
                         next.insert_track(&playlist.uri);
                     }
                 } else {
@@ -478,6 +559,8 @@ impl Desk {
                 ctx.toast(Some(Icon::Warning), &message);
             }
         }
+        // A cancelled or failed download removes its unfinished pins again.
+        refresh_downloads_bytes();
         ctx.request_repaint();
     }
 

@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Official Spotify mark used by the animated splash screen (288 x 288 dp viewport).
+     The logo sits in the centre 124 dp; the two ripple rings stay inside the
+     centre 192 dp area that Android 12+ shows on the splash screen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+
+    <group
+        android:name="root"
+        android:translateX="144"
+        android:translateY="144">
+
+        <!-- Ripple ring 1 -->
+        <group
+            android:name="r1x"
+            android:scaleX="0.98">
+            <group
+                android:name="r1y"
+                android:scaleY="0.98">
+                <path
+                    android:name="ring1"
+                    android:fillColor="#00000000"
+                    android:pathData="M -66,0 a 66,66 0 1,0 132,0 a 66,66 0 1,0 -132,0"
+                    android:strokeAlpha="0"
+                    android:strokeColor="#1ED760"
+                    android:strokeWidth="2.2" />
+            </group>
+        </group>
+
+        <!-- Ripple ring 2 -->
+        <group
+            android:name="r2x"
+            android:scaleX="0.98">
+            <group
+                android:name="r2y"
+                android:scaleY="0.98">
+                <path
+                    android:name="ring2"
+                    android:fillColor="#00000000"
+                    android:pathData="M -66,0 a 66,66 0 1,0 132,0 a 66,66 0 1,0 -132,0"
+                    android:strokeAlpha="0"
+                    android:strokeColor="#1ED760"
+                    android:strokeWidth="1.6" />
+            </group>
+        </group>
+
+        <!-- Official Spotify mark: spin + spring pop around the centre.
+             The art group maps the 496 x 512 SVG mark to a 124 dp circle. -->
+        <group
+            android:name="spin"
+            android:rotation="-200">
+            <group
+                android:name="popx"
+                android:scaleX="0.12">
+                <group
+                    android:name="popy"
+                    android:scaleY="0.12">
+                    <group
+                        android:name="art"
+                        android:scaleX="0.25"
+                        android:scaleY="0.25"
+                        android:translateX="-62"
+                        android:translateY="-64">
+                    <path
+                        android:name="disc"
+                        android:fillAlpha="0"
+                        android:fillColor="#1ED760"
+                        android:pathData="M248 8C111.1 8 0 119.1 0 256s111.1 248 248 248 248-111.1 248-248S384.9 8 248 8Z" />
+                    <group
+                        android:name="wave1"
+                        android:translateX="-150">
+                        <path
+                            android:name="wave1_path"
+                            android:fillAlpha="0"
+                            android:fillColor="#000000"
+                            android:pathData="M406.6 231.1c-5.2 0-8.4-1.3-12.9-3.9-71.2-42.5-198.5-52.7-280.9-29.7-3.6 1-8.1 2.6-12.9 2.6-13.2 0-23.3-10.3-23.3-23.6 0-13.6 8.4-21.3 17.4-23.9 35.2-10.3 74.6-15.2 117.5-15.2 73 0 149.5 15.2 205.4 47.8 7.8 4.5 12.9 10.7 12.9 22.6 0 13.6-11 23.3-23.2 23.3z" />
+                    </group>
+                    <group
+                        android:name="wave2"
+                        android:translateX="-150">
+                        <path
+                            android:name="wave2_path"
+                            android:fillAlpha="0"
+                            android:fillColor="#000000"
+                            android:pathData="M375.6 307.3c-5.2 0-8.7-2.3-12.3-4.2-62.5-37-155.7-51.9-238.6-29.4-4.8 1.3-7.4 2.6-11.9 2.6-10.7 0-19.4-8.7-19.4-19.4s5.2-17.8 15.5-20.7c27.8-7.8 56.2-13.6 97.8-13.6 64.9 0 127.6 16.1 177 45.5 8.1 4.8 11.3 11 11.3 19.7-.1 10.8-8.5 19.5-19.4 19.5z" />
+                    </group>
+                    <group
+                        android:name="wave3"
+                        android:translateX="-150">
+                        <path
+                            android:name="wave3_path"
+                            android:fillAlpha="0"
+                            android:fillColor="#000000"
+                            android:pathData="M348.7 372.9c-4.2 0-6.8-1.3-10.7-3.6-62.4-37.6-135-39.2-206.7-24.5-3.9 1-9 2.6-11.9 2.6-9.7 0-15.8-7.7-15.8-15.8 0-10.3 6.1-15.2 13.6-16.8 81.9-18.1 165.6-16.5 237 26.2 6.1 3.9 9.7 7.4 9.7 16.5s-7.1 15.4-15.2 15.4z" />
+                    </group>
+                    </group>
+                </group>
+            </group>
+        </group>
+    </group>
+</vector>

@@ -604,7 +604,7 @@ impl TextEngine {
             return;
         }
         let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
-        let (_, mut db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
+        let (_, db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
         #[cfg(target_os = "android")]
         if (locale.starts_with("zh") || locale.starts_with("ja") || locale.starts_with("ko"))
             && self.cjk_rx.is_none()

@@ -122,27 +122,46 @@ fn prune_at(dir: &Path, budget: u64) {
     }
 }
 
+fn is_clearable(entry: &fs::DirEntry) -> bool {
+    let path = entry.path();
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+    (ext == "img" || ext.starts_with("tmp-")) && entry.file_type().is_ok_and(|t| t.is_file())
+}
+
 fn bytes_in(dir: &Path) -> std::io::Result<u64> {
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
     let mut total = 0u64;
-    for entry in fs::read_dir(dir)? {
+    for entry in read {
         let entry = entry?;
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("img") {
+        if is_clearable(&entry) {
             total = total.saturating_add(entry.metadata()?.len());
         }
     }
     Ok(total)
 }
 
+/// Removes cached covers and unfinished writes. Returns the bytes actually removed.
 fn clear_in(dir: &Path) -> std::io::Result<u64> {
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
     let mut removed = 0u64;
-    for entry in fs::read_dir(dir)? {
+    for entry in read {
         let entry = entry?;
-        let path = entry.path();
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        if ext == "img" || ext.starts_with("tmp-") {
-            removed = removed.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
-            let _ = fs::remove_file(path);
+        if !is_clearable(&entry) {
+            continue;
+        }
+        let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        match fs::remove_file(entry.path()) {
+            Ok(()) => removed = removed.saturating_add(len),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
     }
     Ok(removed)
@@ -180,8 +199,18 @@ mod tests {
         assert_eq!(bytes_in(&dir).unwrap(), 14);
         prune_at(&dir, 10);
         assert!(bytes_in(&dir).unwrap() <= 9);
-        clear_in(&dir).unwrap();
+        // Unfinished writes count as clearable and are removed too.
+        let tmp = dir.join("partial.img.tmp-1");
+        fs::write(&tmp, b"tmp").unwrap();
+        let before = bytes_in(&dir).unwrap();
+        assert!(before >= 3);
+        assert_eq!(clear_in(&dir).unwrap(), before);
         assert_eq!(bytes_in(&dir).unwrap(), 0);
+        assert!(!tmp.exists());
+        // A cache directory that does not exist has nothing to show or clear.
+        let missing = dir.join("missing");
+        assert_eq!(bytes_in(&missing).unwrap(), 0);
+        assert_eq!(clear_in(&missing).unwrap(), 0);
         let _ = fs::remove_dir_all(&dir);
     }
 

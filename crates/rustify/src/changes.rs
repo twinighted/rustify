@@ -76,9 +76,9 @@ impl Change {
                 actions::create_folder(a, user, &name, Root::Top).await?;
             }
             Create(name, false) => {
-                return Ok(Some(
-                    actions::create_playlist(a, user, &name, Root::Top).await?,
-                ))
+                let uri = actions::create_playlist(a, user, &name, Root::Top).await?;
+                let _ = rustify_core::catalog_cache::clear();
+                return Ok(Some(uri));
             }
             Edit(u, n, _) if u.contains(":folder:") => {
                 actions::rename_folder(a, user, &u, &n).await?
@@ -108,6 +108,8 @@ impl Change {
             Move(u, id, pos) => actions::move_playlist_items(a, &u, &[id], pos).await?,
             Place(u, pos) => actions::move_in_rootlist(a, user, &[u], pos).await?,
         }
+        // Cached catalog and library pages are stale after any account change.
+        let _ = rustify_core::catalog_cache::clear();
         Ok(None)
     }
     fn keys(&self) -> Vec<Route> {

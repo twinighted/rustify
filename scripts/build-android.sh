@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Builds the arm64-v8a Android APK of Rustify Mobile.
 #
-# Needs: Rust with the aarch64-linux-android target, a JDK (17+), the Android SDK
-# (platform android-34 and build-tools 34) and the Android NDK (r27 or newer).
-# Environment: ANDROID_HOME (or ANDROID_SDK_ROOT), ANDROID_NDK_HOME (or NDK_HOME).
+# Needs: Rust with the aarch64-linux-android target, a JDK (17+), the Kotlin
+# compiler (2.0 or newer via KOTLIN_HOME or kotlinc on PATH), the Android SDK
+# (platform android-34 and build-tools 35) and the Android NDK (r27 or newer).
+# Environment: ANDROID_HOME (or ANDROID_SDK_ROOT), ANDROID_NDK_HOME (or NDK_HOME),
+# KOTLIN_HOME (optional when kotlinc is on PATH).
 # The APK is written to dist/android/.
 set -euo pipefail
 
@@ -54,6 +56,22 @@ for tool in "$AAPT2" "$D8" "$ZIPALIGN" "$APKSIGNER"; do
     [ -x "$tool" ] || { echo "error: missing $tool" >&2; exit 1; }
 done
 
+KOTLIN_HOME="${KOTLIN_HOME:-}"
+KOTLINC="${KOTLIN_HOME:+$KOTLIN_HOME/bin/kotlinc}"
+if [ -z "$KOTLINC" ] && command -v kotlinc >/dev/null 2>&1; then
+    KOTLINC="$(command -v kotlinc)"
+    KOTLIN_HOME="$(cd "$(dirname "$KOTLINC")/.." && pwd)"
+fi
+if [ -z "$KOTLINC" ] || [ ! -x "$KOTLINC" ]; then
+    echo "error: Kotlin compiler not found (set KOTLIN_HOME or put kotlinc on PATH)" >&2
+    exit 1
+fi
+KOTLIN_STDLIB="$KOTLIN_HOME/lib/kotlin-stdlib.jar"
+if [ ! -f "$KOTLIN_STDLIB" ]; then
+    echo "error: $KOTLIN_STDLIB is missing (check KOTLIN_HOME)" >&2
+    exit 1
+fi
+
 VERSION="$(grep '^version = "' Cargo.toml | head -1 | cut -d'"' -f2)"
 VCODE="$(echo "$VERSION" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')"
 NAME="Rustify-Mobile-${VERSION}-arm64"
@@ -71,23 +89,36 @@ fi
 
 echo "==> Packaging $NAME.apk"
 rm -rf "$OUT"
-mkdir -p "$OUT/classes" "$OUT/dex" "$DIST"
+mkdir -p "$OUT/dex" "$DIST"
 "$AAPT2" compile --dir android/res -o "$OUT/res.zip"
 "$AAPT2" link \
     -o "$OUT/base.apk" \
     -I "$ANDROID_JAR" \
     --manifest android/AndroidManifest.xml \
     -R "$OUT/res.zip" \
+    --java "$OUT/gen" \
     --auto-add-overlay \
     --min-sdk-version 26 \
     --target-sdk-version 34 \
     --version-code "$VCODE" \
     --version-name "$VERSION"
 
-"${JDK_BIN}javac" -source 8 -target 8 -nowarn -classpath "$ANDROID_JAR" -d "$OUT/classes" \
-    android/java/io/github/twinighted/rustifymobile/RustifyActivity.java
+mkdir -p "$OUT/rclasses"
+"${JDK_BIN}javac" -source 8 -target 8 -nowarn -classpath "$ANDROID_JAR" -d "$OUT/rclasses" \
+    "$OUT/gen/io/github/twinighted/rustifymobile/R.java"
+"${JDK_BIN}jar" cf "$OUT/r.jar" -C "$OUT/rclasses" .
+
+KOTLIN_SRC=()
+while IFS= read -r file; do
+    KOTLIN_SRC+=("$file")
+done < <(find android/java -name '*.kt' | sort)
+if [ "${#KOTLIN_SRC[@]}" -eq 0 ]; then
+    echo "error: no Kotlin sources found under android/java" >&2
+    exit 1
+fi
+"$KOTLINC" -jvm-target 1.8 -nowarn -classpath "$ANDROID_JAR:$OUT/r.jar" -d "$OUT/classes.jar" "${KOTLIN_SRC[@]}"
 "$D8" --lib "$ANDROID_JAR" --min-api 26 --output "$OUT/dex" \
-    "$OUT/classes/io/github/twinighted/rustifymobile/RustifyActivity.class"
+    "$OUT/classes.jar" "$OUT/r.jar" "$KOTLIN_STDLIB"
 (cd "$OUT/dex" && zip -q -j "$OUT/base.apk" classes.dex)
 
 mkdir -p "$OUT/lib/arm64-v8a"

@@ -1,6 +1,8 @@
 use super::*;
 use menus::Menu;
-use rust_glass::widgets::popup::{popup_cover, popup_progress, PopupFrom};
+use rust_glass::widgets::popup::{popup_cover, popup_progress};
+#[cfg(not(target_os = "android"))]
+use rust_glass::widgets::popup::PopupFrom;
 use rustify_player::{UpcomingItem, UpcomingSource};
 use std::hash::{Hash, Hasher};
 /// Where the cover is in a line of the queue.
@@ -19,6 +21,7 @@ impl Hash for QueueEntry {
 }
 use worker::{FPS, VH, VW};
 const CANVAS_RETRY_DELAYS: [f64; 3] = [1.5, 4., 10.];
+#[cfg(not(target_os = "android"))]
 pub fn localized_format(label: &str) -> String {
     let (base, rate) = match label.split_once(" · ") {
         Some((base, rate)) => (base, Some(rate)),
@@ -203,6 +206,7 @@ fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> 
     let ms = position_ms / 125 * 125;
     (ms as f32 / duration_ms.max(1) as f32).clamp(0., 1.)
 }
+#[cfg(not(target_os = "android"))]
 pub fn active_line(l: &lyrics::Lyrics, ms: u64) -> Option<usize> {
     if l.sync_type == "UNSYNCED" {
         return None;
@@ -352,13 +356,18 @@ enum Tool {
     More,
     Volume,
     Details,
+    // Spotify Connect device control is a desktop feature.
+    #[cfg(not(target_os = "android"))]
     Devices,
     Queue,
     Lyrics,
     Dj,
 }
 impl Tool {
+    #[cfg(not(target_os = "android"))]
     const FROM_THE_RIGHT: [Self; 7] = [Self::More, Self::Volume, Self::Details, Self::Devices, Self::Queue, Self::Lyrics, Self::Dj];
+    #[cfg(target_os = "android")]
+    const FROM_THE_RIGHT: [Self; 6] = [Self::More, Self::Volume, Self::Details, Self::Queue, Self::Lyrics, Self::Dj];
     fn width(self) -> f32 {
         match self {
             Self::Volume => 104.,
@@ -370,7 +379,11 @@ impl Tool {
     fn fitting(room: f32, dj: bool) -> (Vec<Self>, f32) {
         let mut left = room;
         let mut out = Vec::new();
-        for tool in [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Volume, Self::Devices, Self::Details] {
+        #[cfg(not(target_os = "android"))]
+        let order = [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Volume, Self::Devices, Self::Details];
+        #[cfg(target_os = "android")]
+        let order = [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Volume, Self::Details];
+        for tool in order {
             if tool.width() <= left && (dj || tool != Self::Dj) {
                 left -= tool.width();
                 out.push(tool)
@@ -586,6 +599,7 @@ impl Desk {
         self.cover_squashed(ui, b, &old.unwrap_or(t).art, false, Icon::Music, 1., angle.sin() * 0.4)
     }
     /// Title over artists for the current track. Without one it offers Liked Songs.
+    #[cfg(not(target_os = "android"))]
     pub fn track_line(&mut self, ui: &mut Ui, a: Rect, size: f32) {
         self.track_line_with(ui, a, size, None, false)
     }
@@ -874,6 +888,7 @@ impl Desk {
                 Tool::More => self.more_button(ui, b, loud),
                 Tool::Volume => self.volume(ui, sub(a, x, 25., size - 10., 34.)),
                 Tool::Details => pane(ui, self, Icon::TrackDetails, "Song details", Pane::Details),
+                #[cfg(not(target_os = "android"))]
                 Tool::Devices => pane(ui, self, Icon::Connect, "Devices", Pane::Connect),
                 Tool::Queue => pane(ui, self, Icon::MusicQueue, "Queue", Pane::Queue),
                 Tool::Lyrics => pane(ui, self, Icon::Lyrics, "Lyrics", Pane::Lyrics),
@@ -912,6 +927,7 @@ impl Desk {
         }
         self.v.pane = if self.v.pane == pane { Pane::None } else { pane };
         match self.v.pane {
+            #[cfg(not(target_os = "android"))]
             Pane::Connect => self.connect.refresh(),
             // The Apple Music version has no button to look for new ones, and does so each time.
             Pane::AudioOutput if css::apple() || self.v.outputs.is_none() => self.jobs.outputs(),
@@ -969,6 +985,7 @@ impl Desk {
         let id = Self::more_id();
         let (mut close, mut song, mut key, mut tempo) = (false, false, false, false);
         let volume = self.v.more_has_volume;
+        #[cfg(not(target_os = "android"))]
         let [mini, full] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
@@ -1014,7 +1031,11 @@ impl Desk {
                     }
                 }
             }
-            for (i, label, pane) in [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Speaker, "Audio output", Pane::AudioOutput)] {
+            #[cfg(not(target_os = "android"))]
+            let panes = [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Speaker, "Audio output", Pane::AudioOutput)];
+            #[cfg(target_os = "android")]
+            let panes = [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Speaker, "Audio output", Pane::AudioOutput)];
+            for (i, label, pane) in panes {
                 // In the Spotify version the edge of the window opens the song.
                 if pane == Pane::Details && css::spotify() {
                     continue;
@@ -1028,14 +1049,20 @@ impl Desk {
                 self.extra.canvas ^= true;
                 self.save()
             }
-            if self.can_mini_player()
-                && ui.add(MenuItem::new(tr("Mini player")).icon(Icon::MiniPlayer).shortcut(&mini)).clicked()
-            {
-                self.v.mini_requested = true;
-                close = true
+            if self.can_mini_player() {
+                let item = MenuItem::new(tr("Mini player")).icon(Icon::MiniPlayer);
+                #[cfg(not(target_os = "android"))]
+                let item = item.shortcut(&mini);
+                if ui.add(item).clicked() {
+                    self.v.mini_requested = true;
+                    close = true
+                }
             }
             let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
-            if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut(&full)).clicked() {
+            let item = MenuItem::new(label).icon(Icon::ArrowsOut);
+            #[cfg(not(target_os = "android"))]
+            let item = item.shortcut(&full);
+            if ui.add(item).clicked() {
                 self.full_screen();
                 close = true
             }
@@ -1092,7 +1119,11 @@ impl Desk {
                 self.v.pane = tabs[n]
             }
         } else if pane != Pane::Friends {
-            text(ui, sub(a, 4., 0., w, 36.), if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") }, 17., Weight::Bold, WHITE)
+            #[cfg(not(target_os = "android"))]
+            let title = if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") };
+            #[cfg(target_os = "android")]
+            let title = tr("Audio output");
+            text(ui, sub(a, 4., 0., w, 36.), title, 17., Weight::Bold, WHITE)
         }
         if pane != Pane::Friends && icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
             self.v.pane = Pane::None
@@ -1104,6 +1135,7 @@ impl Desk {
         match pane {
             Pane::Queue => self.queue(ui),
             Pane::Details => self.details(ui),
+            #[cfg(not(target_os = "android"))]
             Pane::Connect => self.connect_pane(ui),
             Pane::AudioOutput => self.devices(ui),
             _ => match self.audio.now_playing.clone() {

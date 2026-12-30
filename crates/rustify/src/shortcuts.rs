@@ -1,6 +1,8 @@
 //! Shortcuts in the window and in others, and how the listener changes them in the settings.
 use super::*;
+#[cfg(not(target_os = "android"))]
 use crate::hotkeys::{self, Hotkeys, Status};
+#[cfg(not(target_os = "android"))]
 use crate::library::{settings_hit_any, settings_mark};
 use rust_glass::input::{Input, Modifiers};
 use std::collections::BTreeMap;
@@ -78,6 +80,7 @@ impl Action {
     fn global(self) -> bool {
         self as usize >= Self::GlobalPlay as usize
     }
+    #[cfg(not(target_os = "android"))]
     pub fn label(self) -> &'static str {
         ACTIONS[self as usize].1
     }
@@ -142,6 +145,7 @@ impl Shortcut {
     }
     /// One for other windows, or `None` when it would take away a key that people type with.
     /// The system knows keys and no characters, so digits and symbols go by their `place`.
+    #[cfg(not(target_os = "android"))]
     fn global(key: Key, place: Option<char>, m: Modifiers) -> Option<Self> {
         let key = match key {
             Key::Char(c) if !c.is_ascii_alphabetic() => Key::Char(place?),
@@ -236,17 +240,21 @@ impl Shortcuts {
         find(true).or_else(|| find(false))
     }
     /// What other windows are asked for.
+    #[cfg(not(target_os = "android"))]
     pub fn global(&self) -> hotkeys::Keys {
         // The usual keys may belong to another action now.
         Action::all(true).filter_map(|a| Some((a, self.of(a)?))).filter(|(a, s)| self.owner(*s, true) == Some(*a)).collect()
     }
     /// Whether some of these actions have other keys than usual.
+    #[cfg(not(target_os = "android"))]
     fn changed(&self, global: bool) -> bool {
         Action::all(global).any(|a| self.of(a) != a.usual())
     }
+    #[cfg(not(target_os = "android"))]
     fn reset(&mut self, global: bool) {
         Action::all(global).for_each(|a| self.set(a, a.usual()))
     }
+    #[cfg(not(target_os = "android"))]
     fn set(&mut self, action: Action, s: Option<Shortcut>) {
         if s == action.usual() {
             self.0.remove(&action.name());
@@ -256,6 +264,7 @@ impl Shortcuts {
     }
     /// Gives `action` these keys, and returns the action that had them. Keys for other windows do not
     /// reach this one, so an action here has to give them up as well.
+    #[cfg(not(target_os = "android"))]
     fn give(&mut self, action: Action, s: Shortcut) -> Option<Action> {
         let mut before = None;
         for global in [action.global(), !action.global()] {
@@ -286,9 +295,12 @@ impl Shortcuts {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 const OTHER_WINDOWS: &str = "Shortcuts in other windows";
 /// Height of a line, and the space between two.
+#[cfg(not(target_os = "android"))]
 const LINE: f32 = 40.;
+#[cfg(not(target_os = "android"))]
 const SPACE: f32 = 6.;
 
 impl Desk {
@@ -351,6 +363,7 @@ impl Desk {
         }
     }
     /// Does what was pressed in other windows, and asks the system for the keys again when they changed.
+    #[cfg(not(target_os = "android"))]
     pub fn pump_hotkeys(&mut self, ctx: &mut Context) {
         // While the listener presses new keys, the old ones have to come here like any other.
         let paused = self.v.recording.is_some() && !hotkeys::kept_by_desktop();
@@ -366,6 +379,7 @@ impl Desk {
         }
     }
     /// Waits for the new keys of an action. Whatever takes the listener elsewhere ends it.
+    #[cfg(not(target_os = "android"))]
     pub fn record_shortcut(&mut self, ctx: &mut Context, action: Action) {
         let input = &mut ctx.input;
         if self.route != Route::Settings || self.v.expanded || input.pressed || input.secondary_clicked || !input.focused {
@@ -403,7 +417,10 @@ impl Desk {
             break;
         }
     }
+    #[cfg(target_os = "android")]
+    pub fn record_shortcut(&mut self, _ctx: &mut Context, _action: Action) {}
     /// The part of the settings with all shortcuts, or what a search for `q` finds of it.
+    #[cfg(not(target_os = "android"))]
     pub fn shortcut_settings(&mut self, ui: &mut Ui, q: &str) {
         let mut lines = false;
         for global in [false, true] {
@@ -442,6 +459,7 @@ impl Desk {
         }
     }
     /// Says what the system made of the keys for other windows, and whether there are any to show.
+    #[cfg(not(target_os = "android"))]
     fn hotkey_status(&self, ui: &mut Ui) -> bool {
         let status = match &self.hotkeys {
             Some(h) => h.status(),
@@ -463,6 +481,7 @@ impl Desk {
         matches!(status, Status::Ready { .. } | Status::Desktop(_))
     }
     /// Actions with their keys. A press on one waits for others.
+    #[cfg(not(target_os = "android"))]
     fn shortcut_lines(&mut self, ui: &mut Ui, actions: &[Action], global: bool) {
         let spacing = std::mem::replace(&mut ui.spacing, SPACE);
         let w = ui.available_width();
@@ -483,10 +502,12 @@ impl Desk {
         }
     }
     /// What the desktop calls the keys of an action that it keeps.
+    #[cfg(not(target_os = "android"))]
     fn desktop_caps(&self, action: Action) -> Option<Vec<String>> {
         let Status::Desktop(bound) = self.hotkeys.as_ref().filter(|_| action.global())?.status() else { return None };
         Some(bound.into_iter().filter(|b| b.0 == action && !b.1.is_empty()).map(|b| b.1).collect())
     }
+    #[cfg(not(target_os = "android"))]
     fn shortcut_line(&mut self, ui: &mut Ui, b: Rect, action: Action) {
         let on = self.v.recording == Some(action);
         let desktop = self.desktop_caps(action);

@@ -620,7 +620,11 @@ impl Desk {
             x -= room;
             self.volume(ui, sub(a, x, 23., room - 6., 34.))
         }
-        for (i, label, pane) in [(Icon::Connect, "Devices", Pane::Connect), (Icon::MusicQueue, "Queue", Pane::Queue), (Icon::Lyrics, "Lyrics", Pane::Lyrics)] {
+        #[cfg(not(target_os = "android"))]
+        let panes = [(Icon::Connect, "Devices", Pane::Connect), (Icon::MusicQueue, "Queue", Pane::Queue), (Icon::Lyrics, "Lyrics", Pane::Lyrics)];
+        #[cfg(target_os = "android")]
+        let panes = [(Icon::MusicQueue, "Queue", Pane::Queue), (Icon::Lyrics, "Lyrics", Pane::Lyrics)];
+        for (i, label, pane) in panes {
             x -= 34.;
             if icon(ui, label, sub(a, x, 23., 34., 34.), i, tr(label), self.v.pane == pane) {
                 self.flip(pane)

@@ -4080,7 +4080,7 @@ pub async fn remove_recent_searches(
         return Ok(());
     }
     let v = pf
-        .web("removeRecentSearches", serde_json::json!({ "uris": uris }))
+        .web_uncached("removeRecentSearches", serde_json::json!({ "uris": uris }))
         .await?;
     if let Some(err) = v
         .pointer("/data/removeFromRecentSearches")
@@ -4095,6 +4095,7 @@ pub async fn remove_recent_searches(
                 .into(),
         });
     }
+    let _ = crate::catalog_cache::clear();
     Ok(())
 }
 
@@ -4108,7 +4109,7 @@ pub async fn save_recent_searches(
         return Ok(());
     }
     let v = pf
-        .web("saveRecentSearches", serde_json::json!({ "uris": uris }))
+        .web_uncached("saveRecentSearches", serde_json::json!({ "uris": uris }))
         .await?;
     if let Some(err) = v
         .pointer("/data/saveToRecentSearches")
@@ -4123,6 +4124,7 @@ pub async fn save_recent_searches(
                 .into(),
         });
     }
+    let _ = crate::catalog_cache::clear();
     Ok(())
 }
 

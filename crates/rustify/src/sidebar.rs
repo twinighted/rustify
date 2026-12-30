@@ -195,8 +195,14 @@ impl Desk {
     }
     /// What is open next to the page: the song that plays, the queue, or devices.
     pub fn side_panel(&mut self, ui: &mut Ui) {
+        #[cfg(not(target_os = "android"))]
         const PANES: [Pane; 5] = [Pane::Queue, Pane::Connect, Pane::AudioOutput, Pane::Details, Pane::Friends];
+        #[cfg(target_os = "android")]
+        const PANES: [Pane; 4] = [Pane::Queue, Pane::AudioOutput, Pane::Details, Pane::Friends];
+        #[cfg(not(target_os = "android"))]
         let code = |p: Pane| PANES.iter().position(|x| *x == p).unwrap_or(3) as u8;
+        #[cfg(target_os = "android")]
+        let code = |p: Pane| PANES.iter().position(|x| *x == p).unwrap_or(2) as u8;
         let now = ui.ctx.time;
         if self.v.pane_seen != Some(self.v.pane) {
             self.v.pane_prev = self.v.pane_seen;
@@ -238,11 +244,17 @@ impl Desk {
         if pane == Pane::Queue {
             return self.queue_view(ui, head, body);
         }
+        #[cfg(not(target_os = "android"))]
         let title = if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") };
+        #[cfg(target_os = "android")]
+        let title = tr("Audio output");
         text(ui, sub(head, 0., 0., head.width() - 36., HEAD), title, TEXT, Weight::Bold, WHITE);
         ui.in_rect("body", body.shrink2(vec2(PAD, 0.)), |ui| {
             ui.spacing = 12.;
+            #[cfg(not(target_os = "android"))]
             if pane == Pane::Connect { self.connect_pane(ui) } else { self.devices(ui) }
+            #[cfg(target_os = "android")]
+            self.devices(ui);
         });
     }
 

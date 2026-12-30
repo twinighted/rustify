@@ -18,6 +18,16 @@ pub struct Stage {
     rest: (Rect, Vec2),
     /// The song of the lyrics, whether they are there, where, in which window, and since when.
     words: Option<(String, bool, Rect, Vec2, f64)>,
+    /// Whether the last frame of the big player was open, so its first frame can drop the focus
+    /// and menus of the page it covers.
+    was_open: bool,
+}
+/// Runs `f` on an existing layer. All parts of the big player share one window layer, so its
+/// backdrop, lyrics and controls draw and take input in that order and no separate layer can
+/// end up above them.
+fn on_layer<R>(ctx: &mut Context, layer: usize, id: Id, rect: Rect, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut ui = Ui::new(ctx, layer, id, rect);
+    f(&mut ui)
 }
 /// The big player below its first line, the room between its columns, and whether there is only one.
 fn columns(a: Rect) -> (Rect, f32, bool) {
@@ -80,9 +90,29 @@ impl Desk {
             self.v.stage.requested = 0
         }
     }
+    /// The big player is not on screen this frame. Forgets that it was open, so its next first
+    /// frame drops page focus even if the closing animation jumped straight to its end.
+    pub fn stage_idle(&mut self) {
+        if !self.v.expanded {
+            self.v.stage.was_open = false;
+        }
+    }
+    /// First frame of the big player after it was closed: drops the page's keyboard focus, search
+    /// overlays and library drawer so nothing behind the modal keeps reacting to input.
+    pub fn stage_open_begin(&mut self, ctx: &mut Context) {
+        if self.v.expanded && !self.v.stage.was_open {
+            self.v.searching = false;
+            self.v.search_history_open = false;
+            self.v.suggest_open = false;
+            self.v.mobile_library = false;
+            ctx.set_focus(None);
+        }
+        self.v.stage.was_open = self.v.expanded;
+    }
     /// The big player: cover with its title and controls right beside it. Mode 1 adds the lyrics.
     /// `rest` is `area` once nothing around it moves any more.
     pub fn stage(&mut self, ctx: &mut Context, area: Rect, rest: Rect, t: f32) {
+        self.stage_open_begin(ctx);
         let playing = self.audio.now_playing.clone();
         let words = self.v.stage.mode == 1 && playing.is_some();
         // What nobody has seen yet has nowhere to come from.
@@ -95,14 +125,34 @@ impl Desk {
         if self.v.expanded || self.v.stage.rest.1 != ctx.screen.size() {
             self.v.stage.rest = (rest, ctx.screen.size())
         }
+        // The big player is a full-screen modal. Its own window layer paints an opaque backdrop
+        // over the page and registers a full-window hover blocker before any of its controls, so
+        // taps, drags and scrolls in the empty parts of the player cannot reach the page
+        // underneath. A hover blocker does not become the active drag, so the lyrics and sliders
+        // of the player still scroll and drag; every control is added afterwards and is the
+        // topmost hit in its own rectangle.
+        let was = ctx.set_negative(false);
+        let full = ctx.screen;
+        let far = full.expand(64.);
+        let stage_id = Id::new(("region", Id::new("stage").0));
+        let layer = ctx.layer(stage_id, Order::Window);
+        ctx.interact(Id::new("stage-block"), full, Rect::EVERYTHING, layer, Sense::Hover);
+        let color = self.cover_color(playing.as_ref().map(|song| (&song.art, song.color)));
+        ctx.painter(layer, far).gradient(
+            full,
+            0.,
+            color.lerp(Color::BLACK, 0.3),
+            color.lerp(Color::BLACK, 0.72),
+            vec2(0.3, 1.),
+        );
         match &playing {
-            Some(song) if sung > 0. => self.stage_words(ctx, song, t * smoothstep(0.45, 1., sung)),
+            Some(song) if sung > 0. => self.stage_words(ctx, layer, song, t * smoothstep(0.45, 1., sung)),
             _ => self.v.stage.words = None,
         }
         // By whole pixels, or icons and letters would tremble against each other.
         let ppp = ctx.pixels_per_point;
         let whole = move |v: Vec2| vec2((v.x * ppp).round(), (v.y * ppp).round()) / ppp;
-        region(ctx, "stage", area.translate(whole(vec2(0., 12. * (1. - t)))), |ui| {
+        on_layer(ctx, layer, stage_id, area.translate(whole(vec2(0., 12. * (1. - t)))), |ui| {
             ui.opacity = t;
             let a = ui.available();
             if icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
@@ -155,10 +205,11 @@ impl Desk {
             ui.opacity = t;
             self.deck(ui, deck)
         });
+        ctx.set_negative(was);
     }
     /// The lyrics of the big player. They have nothing to do with how the rest of it moves: they are
     /// in their place from the start, and only come into sight.
-    fn stage_words(&mut self, ctx: &mut Context, song: &Track, shown: f32) {
+    fn stage_words(&mut self, ctx: &mut Context, layer: usize, song: &Track, shown: f32) {
         let rest = self.v.stage.rest.0;
         let place = lyrics_place(rest).snap(ctx.pixels_per_point);
         let there = self.pages.contains_key(&Route::Lyrics(song.uri.clone()));
@@ -176,7 +227,8 @@ impl Desk {
         let shown = shown * smoothstep(0., 1., fresh);
         let big = columns(rest).0.width() >= 760.;
         let pos = self.audio.position_ms;
-        region(ctx, "stage-words", place, |ui| {
+        let id = Id::new(("region", Id::new("stage-words").0));
+        on_layer(ctx, layer, id, place, |ui| {
             if shown > 0.001 {
                 ui.opacity = shown;
                 self.verse(ui, place, song, pos, big)

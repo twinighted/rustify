@@ -1134,6 +1134,7 @@ pub fn follow_button(ui: &mut Ui, key: impl Hash, at: Vec2, ends: bool, on: bool
     (w, r.clicked())
 }
 /// A button that is only an outline.
+#[cfg(not(target_os = "android"))]
 pub fn outline(ui: &mut Ui, key: impl Hash, a: Rect, s: &str) -> bool {
     if !css::spotify() {
         return pill(ui, key, a, s, None, false);
@@ -1209,6 +1210,7 @@ pub fn state(ui: &mut Ui, i: Icon, title: &str, detail: &str, action: Option<(&s
 }
 
 /// Placeholder in the shape of a page that is on its way.
+#[cfg(not(target_os = "android"))]
 pub fn skeleton(ui: &mut Ui, head: f32, line: f32) {
     let k = if ui.ctx.theme.reduce_motion { 1. } else { 0.78 + 0.22 * ((ui.ctx.time * 3.4) as f32).sin() };
     ui.ctx.request_repaint_after(Duration::from_millis(66));
@@ -1682,8 +1684,17 @@ struct ImageEntry {
 }
 // Base RGBA surfaces, before GPU mipmaps, which add a third. Keep the memory
 // cache small; older covers reload quickly from the on-disk cover cache.
+#[cfg(target_os = "android")]
+const ART_BUDGET: usize = 24 * 1024 * 1024;
+#[cfg(target_os = "android")]
+const MAX_ART_IMAGES: usize = 40;
+#[cfg(target_os = "android")]
+const MAX_PENDING_ART: usize = 8;
+#[cfg(not(target_os = "android"))]
 const ART_BUDGET: usize = 64 * 1024 * 1024;
+#[cfg(not(target_os = "android"))]
 const MAX_ART_IMAGES: usize = 96;
+#[cfg(not(target_os = "android"))]
 const MAX_PENDING_ART: usize = 16;
 /// Covers are kept no larger than this until one is shown larger. A power of two, because older
 /// GPUs round textures with mipmaps up to one: 640 pixels take as much memory as 1024.
@@ -1868,6 +1879,7 @@ impl Art {
         (self.wall, self.previous) = (None, None)
     }
     /// Lets go of a picture that arrived while nobody sees it. It comes back from the disk.
+    #[cfg(not(target_os = "android"))]
     pub fn forget(&mut self, url: &str) {
         self.pending.remove(url);
         self.stale.remove(url);
@@ -1916,6 +1928,7 @@ impl Art {
             }
         }
     }
+    #[cfg(not(target_os = "android"))]
     pub fn insert(
         &mut self,
         ctx: &mut Context,
@@ -2094,6 +2107,7 @@ impl Art {
     }
     /// Mini player may reuse an image already present in the ordinary cover
     /// cache. A cache miss is deliberately a fallback, not an extra request.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn cached_mini_cover(&mut self, ui: &mut Ui, a: Rect, art: &ImageSet) -> bool {
         let Some(source) = art.sources.iter().filter(|s| self.images.contains_key(&s.url))
             .max_by_key(|s| s.width.or(s.height).unwrap_or(0)) else {
@@ -2116,6 +2130,7 @@ impl Art {
         true
     }
     /// Blurred backdrop of a cover already in the cache, for the mini player's glass.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn mini_backdrop(&mut self, ctx: &Context, art: &ImageSet) -> Option<ImageId> {
         let source = art.sources.iter().filter(|s| self.images.contains_key(&s.url))
             .max_by_key(|s| s.width.or(s.height).unwrap_or(0))?;

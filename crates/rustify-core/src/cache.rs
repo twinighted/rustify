@@ -255,6 +255,77 @@ impl AudioCache {
         removed
     }
 
+    /// Bytes that [`Self::clear_streaming`] would free: streamed audio, its format notes and
+    /// temporary files directly in the cache directory. Pinned downloads live in `pinned/` and
+    /// are not included. The loudness table is also kept.
+    pub fn streaming_bytes(&self) -> std::io::Result<u64> {
+        let read = match fs::read_dir(&self.dir) {
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        let mut total = 0u64;
+        for entry in read {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("ogg" | "fmt" | "tmp")
+            ) {
+                total = total.saturating_add(entry.metadata()?.len());
+            }
+        }
+        Ok(total)
+    }
+
+    /// Removes streamed cache files without touching pinned offline downloads. Returns the
+    /// number of bytes actually removed.
+    pub fn clear_streaming(&self) -> std::io::Result<u64> {
+        let read = match fs::read_dir(&self.dir) {
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        let mut removed = 0u64;
+        for entry in read {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if !matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("ogg" | "fmt" | "tmp")
+            ) {
+                continue;
+            }
+            let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            match fs::remove_file(&path) {
+                Ok(()) => removed = removed.saturating_add(len),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Bytes used by downloaded (pinned) audio and its format notes.
+    pub fn pinned_bytes(&self) -> u64 {
+        let Ok(read) = fs::read_dir(self.pinned_dir()) else {
+            return 0;
+        };
+        let mut total = 0u64;
+        for entry in read.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_file()) {
+                total = total.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
+            }
+        }
+        total
+    }
+
     fn prune(&self) {
         let mut entries: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let Ok(read) = fs::read_dir(&self.dir) else {
@@ -431,6 +502,44 @@ mod tests {
         assert!(cache.open("spotify:track:abandoned").is_none());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clearing_streaming_cache_keeps_pinned_downloads() {
+        let cache = temp_cache("clear-streaming", 4096);
+        cache
+            .put("spotify:track:streamed", 1, &vec![1u8; 300])
+            .unwrap();
+        let pinned = vec![2u8; 400];
+        cache
+            .put_pinned("spotify:track:downloaded", 2, &pinned)
+            .unwrap();
+        let fmt = cache.format_path("spotify:track:streamed");
+        let orphan = cache.dir().join("orphan.fmt");
+        let tmp = cache.dir().join("left.tmp");
+        let loudness = cache.dir().join("loudness.tsv");
+        fs::write(&orphan, "1").unwrap();
+        fs::write(&tmp, [0u8; 9]).unwrap();
+        fs::write(&loudness, "kept").unwrap();
+        let expected = 300 + fs::metadata(&fmt).unwrap().len() + 1 + 9;
+        assert_eq!(cache.streaming_bytes().unwrap(), expected);
+        assert_eq!(cache.clear_streaming().unwrap(), expected);
+        assert_eq!(cache.streaming_bytes().unwrap(), 0);
+        assert_eq!(cache.clear_streaming().unwrap(), 0);
+        assert!(cache.open("spotify:track:streamed").is_none());
+        assert!(!orphan.exists() && !tmp.exists() && loudness.exists());
+        // Downloaded audio, its format note and the pinned store are untouched.
+        assert!(cache.is_pinned("spotify:track:downloaded"));
+        assert_eq!(
+            cache.get("spotify:track:downloaded").map(|(f, d)| (f, d.len())),
+            Some((2, 400))
+        );
+        assert_eq!(cache.pinned_bytes(), 400 + cache.pinned_format_path("spotify:track:downloaded").metadata().unwrap().len());
+        // A cache that does not exist yet is simply empty.
+        let empty = AudioCache::new(cache.dir().join("missing"), 1024);
+        assert_eq!(empty.streaming_bytes().unwrap(), 0);
+        assert_eq!(empty.clear_streaming().unwrap(), 0);
+        let _ = fs::remove_dir_all(cache.dir());
     }
 
     fn temp_cache(name: &str, max_bytes: u64) -> AudioCache {

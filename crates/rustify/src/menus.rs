@@ -350,6 +350,7 @@ enum Do {
     DownloadTrack(Box<Track>),
     DownloadCancel(String),
     DownloadRemove(String),
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Export {
         tracks: Vec<Track>,
         source: String,
@@ -840,6 +841,9 @@ impl Desk {
                             Do::DownloadTrack(Box::new(track.clone())),
                         ));
                     }
+                    // Saving files outside the app is a desktop feature; Android downloads stay
+                    // in app storage through the offline download above.
+                    #[cfg(not(target_os = "android"))]
                     list.push(Entry::new(
                         Icon::FolderDown,
                         tr("Download to…"),
@@ -1160,24 +1164,27 @@ impl Desk {
                 }
                 if matches!(m, Details(..)) {
                     if let Some(tracks) = self.export_tracks_for(&u) {
-                        list.push(Entry::new(
-                            Icon::Download,
-                            tr("Download all tracks"),
-                            Do::Export {
-                                tracks: tracks.clone(),
-                                source: u.clone(),
-                                pick: false,
-                            },
-                        ));
-                        list.push(Entry::new(
-                            Icon::FolderDown,
-                            tr("Download all to…"),
-                            Do::Export {
-                                tracks: tracks.clone(),
-                                source: u.clone(),
-                                pick: true,
-                            },
-                        ));
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            list.push(Entry::new(
+                                Icon::Download,
+                                tr("Download all tracks"),
+                                Do::Export {
+                                    tracks: tracks.clone(),
+                                    source: u.clone(),
+                                    pick: false,
+                                },
+                            ));
+                            list.push(Entry::new(
+                                Icon::FolderDown,
+                                tr("Download all to…"),
+                                Do::Export {
+                                    tracks: tracks.clone(),
+                                    source: u.clone(),
+                                    pick: true,
+                                },
+                            ));
+                        }
                         if tracks.len() > 1 {
                             list.push(Entry::new(
                                 Icon::ListCheck,
@@ -1318,7 +1325,11 @@ impl Desk {
                         list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
                     }
                 }
-                for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Speaker, tr("Audio output"), Pane::AudioOutput)].into_iter().enumerate() {
+                #[cfg(not(target_os = "android"))]
+                let panes = [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Speaker, tr("Audio output"), Pane::AudioOutput)];
+                #[cfg(target_os = "android")]
+                let panes = [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Speaker, tr("Audio output"), Pane::AudioOutput)];
+                for (n, (icon, label, pane)) in panes.into_iter().enumerate() {
                     let entry = Entry::switch(icon, label, self.v.pane == pane, Do::Flip(pane));
                     list.push(if n == 0 { entry.divider() } else { entry })
                 }
@@ -1770,12 +1781,17 @@ impl Desk {
                                 tf("{name} will no longer be able to see your profile, follow you, or see your listening activity.", &[("name", &ellipsize(n, 30))]),
                                 tr("Block"),
                             ),
-                            _ => (
-                                tr("Clear audio cache?"),
-                                tr("Downloaded audio will be fetched again as needed. Local files are kept.")
-                                    .into(),
-                                tr("Clear"),
-                            ),
+                            _ => {
+                                let size = offline::size_text(self.v.cache_bytes.unwrap_or(0));
+                                (
+                                    tr("Clear audio cache?"),
+                                    tf(
+                                        "This removes {size} MB of cached covers, saved pages and streamed audio. Downloaded songs and local files are kept.",
+                                        &[("size", &size)],
+                                    ),
+                                    tr("Clear"),
+                                )
+                            }
                         };
                         heading(ui, label);
                         para(ui, &ellipsize(&body, if matches!(m, Block(..)) { 200 } else { 120 }));

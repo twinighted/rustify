@@ -330,15 +330,15 @@ pub fn set_frame(w: &Window, [x, y, width, height]: [f64; 4]) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_os = "android")))]
 pub fn frame_and_pointer(_w: &Window) -> Option<([f64; 4], [f64; 2])> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_os = "android")))]
 pub fn set_frame(_w: &Window, _frame: [f64; 4]) {}
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_os = "android")))]
 pub fn compact(_w: &Window, _on: bool) {}
 
 /// The mini player can always be moved, whatever the pointer was on when it opened. A double click on its
@@ -350,7 +350,7 @@ pub fn compact_controls(w: &Window, pulls: bool) {
     hide_zoom(w, true)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_os = "android")))]
 pub fn compact_controls(_w: &Window, _pulls: bool) {
     LINE.set(None)
 }

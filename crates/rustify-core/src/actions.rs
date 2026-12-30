@@ -25,7 +25,7 @@ fn now_ms() -> u64 {
 
 async fn web(api: &ApiClient, operation: &str, variables: Value) -> Result<Value, SpotifyError> {
     Pathfinder::new(api.clone())
-        .web(operation, variables)
+        .web_uncached(operation, variables)
         .await
 }
 

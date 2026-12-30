@@ -4,17 +4,23 @@
 //! `librustify.so` and enters through `android_main`.
 mod appearance;
 mod apple;
+#[cfg(not(target_os = "android"))]
 mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
 mod chrome;
+#[cfg(not(target_os = "android"))]
+mod connect;
+#[cfg(target_os = "android")]
+#[path = "connect_stub.rs"]
 mod connect;
 mod cover_cache;
 mod cover_view;
 mod credits;
 mod css;
 mod debug_info;
+#[cfg(not(target_os = "android"))]
 mod device_names;
 mod devices;
 mod dj;
@@ -22,13 +28,16 @@ mod equalizer;
 mod feed;
 mod friends;
 mod glass;
+#[cfg(not(target_os = "android"))]
 mod hotkeys;
 mod i18n;
 mod icons;
+#[cfg(not(target_os = "android"))]
 mod instance;
 #[cfg(feature = "lab")]
 mod lab;
 mod media;
+#[cfg(not(target_os = "android"))]
 mod mini;
 mod mixer;
 mod mix_ui;
@@ -56,6 +65,10 @@ mod shows;
 #[cfg(windows)]
 mod setup;
 mod shell;
+#[cfg(not(target_os = "android"))]
+mod shortcuts;
+#[cfg(target_os = "android")]
+#[path = "shortcuts_stub.rs"]
 mod shortcuts;
 mod sidebar;
 mod skin;
@@ -67,19 +80,178 @@ mod themes;
 mod toolbar;
 mod song_tempo;
 mod transpose;
+#[cfg(not(target_os = "android"))]
 mod tray;
 mod ui_kit;
+#[cfg(not(target_os = "android"))]
 mod updater;
 mod worker;
 
+// Android has no desktop tray, updater, global hotkeys, Discord IPC or mini window.
+// Keep only the names the shared modules call, so none of the desktop implementations
+// are compiled into the phone build.
+#[cfg(target_os = "android")]
+mod tray {
+    use rust_glass::context::Waker;
+    // A recreated activity has a new event-loop waker; the newest one must replace the old one.
+    static WAKER: std::sync::Mutex<Option<Waker>> = std::sync::Mutex::new(None);
+    pub fn set_waker(waker: Option<Waker>) {
+        if let Ok(mut slot) = WAKER.lock() {
+            *slot = waker;
+        }
+    }
+    pub fn wake() {
+        if let Ok(slot) = WAKER.lock() {
+            if let Some(waker) = slot.as_ref() {
+                waker.wake();
+            }
+        }
+    }
+    pub fn status(_tip: &str, _playing: bool) {}
+    pub fn liked(_liked: Option<bool>) {}
+    pub fn refresh_language() {}
+    pub fn refresh_icon() {}
+    pub fn shutdown() {}
+}
+
+#[cfg(target_os = "android")]
+mod hotkeys {
+    pub struct Hotkeys;
+}
+
+// Device renaming and Connect device rows are desktop UI; the shared back/modals still ask for these.
+#[cfg(target_os = "android")]
+impl Desk {
+    pub fn stop_renaming(&mut self, _ctx: &mut Context) -> bool {
+        false
+    }
+}
+#[cfg(target_os = "android")]
+impl Extras {
+    pub fn device_name<'a>(&'a self, device: &'a connect::DeviceView) -> &'a str {
+        &device.name
+    }
+}
+
+#[cfg(target_os = "android")]
+mod mini {
+    use super::*;
+    #[derive(Default)]
+    pub struct MiniArtwork;
+    impl MiniArtwork {
+        pub fn clear(&mut self, _ctx: &mut Context) {}
+    }
+    #[derive(Default)]
+    pub struct MiniWindow;
+    impl MiniWindow {
+        pub fn active(&self) -> bool {
+            false
+        }
+    }
+    impl Desk {
+        pub fn can_mini_player(&self) -> bool {
+            false
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+mod updater {
+    use super::*;
+
+    pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+    fn parse_version(raw: &str) -> ((u32, u32, u32), bool, Vec<(bool, u64, String)>) {
+        let raw = raw.trim().trim_start_matches(['v', 'V']);
+        let raw = raw.split('+').next().unwrap_or("");
+        let (core, preview) = raw.split_once('-').map_or((raw, None), |(core, p)| (core, Some(p)));
+        let mut parts = core.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+        let mut part = || parts.next().unwrap_or(0);
+        let names = preview.into_iter().flat_map(|p| p.split('.')).map(|name| match name.parse() {
+            Ok(n) => (false, n, String::new()),
+            Err(_) => (true, 0, name.to_string()),
+        });
+        ((part(), part(), part()), preview.is_none(), names.collect())
+    }
+
+    pub(super) fn version_newer(latest: &str, current: &str) -> bool {
+        parse_version(latest) > parse_version(current)
+    }
+
+    /// Used by the theme gallery; it is not an update check.
+    pub(super) fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
+        reqwest::blocking::ClientBuilder::from(rustify_core::proxy::client_builder())
+            .user_agent(format!("Rustify/{CURRENT_VERSION}"))
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(seconds))
+            .build()
+            .map_err(|e| format!("network client: {e}"))
+    }
+
+    /// Self-update does not exist on Android; the APK is installed by the phone.
+    #[derive(Default)]
+    pub struct Updater;
+    impl Updater {
+        pub fn check(&mut self, _manual: bool) {}
+        #[cfg(any(test, feature = "lab"))]
+        pub fn preview_offer(&mut self, _version: &str, _size: u64) {}
+        pub fn visible(&self) -> bool {
+            false
+        }
+        pub fn dismiss(&mut self, _now: f64) {}
+        pub fn show(&mut self, _ctx: &mut Context, _reduce: bool) -> bool {
+            false
+        }
+    }
+
+    #[derive(Default)]
+    pub struct News;
+    impl News {
+        pub fn startup() -> Option<Self> {
+            None
+        }
+        #[cfg(any(test, feature = "lab"))]
+        pub fn preview() -> Self {
+            Self
+        }
+        pub fn visible(&self) -> bool {
+            false
+        }
+        pub fn show(&mut self, _ctx: &mut Context) -> bool {
+            false
+        }
+    }
+
+    pub(super) fn two_buttons(ui: &mut Ui, a: Rect, label: &str) -> (Rect, Rect) {
+        let w = (ui.ctx.measure(label, 17., Weight::Semibold).x + 30.).ceil().clamp(130., 196.);
+        (sub(a, 0., 306., w, 58.), sub(a, w + 12., 306., a.width() - w - 12., 58.))
+    }
+    pub(super) fn update_primary(
+        ui: &mut Ui,
+        slot: Rect,
+        label: &str,
+        _downloading: bool,
+        _progress: f32,
+        _paused: bool,
+    ) -> bool {
+        button(ui, "update-primary", slot, label, None, 17., Tone::Main, true)
+    }
+    pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
+        button(ui, "update-secondary", slot, label, None, 17., Tone::Main, false)
+    }
+}
+
 use motion::Move;
-use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
+use i18n::{format_count, format_duration_long, tf, tr};
 use model::*;
-use rust_glass::{context::HostCommand, input::Key, prelude::*, widgets::press::PressEffect};
+use rust_glass::{input::Key, prelude::*, widgets::press::PressEffect};
+#[cfg(not(target_os = "android"))]
+use rust_glass::context::HostCommand;
+#[cfg(not(target_os = "android"))]
+use rustify_core::discord;
 use rustify_core::{
     actions, canvas,
     catalog::*,
-    discord,
     downloads::{canonical_uri, OfflineKind, OfflineManifest, OfflinePlaylist},
     local_files, login, lyrics,
     podcast::{self, ShowPage},
@@ -160,12 +332,15 @@ impl Rustify {
         let display = display_scale(size.width.min(size.height) as f32 / w.scale_factor() as f32);
         self.display.replace(display) != Some(display)
     }
+    #[cfg(not(target_os = "android"))]
     fn on_screen(&self) -> bool {
         self.window.as_ref().is_some_and(|w| w.is_visible() != Some(false) && w.is_minimized() != Some(true))
     }
+    #[cfg(not(target_os = "android"))]
     fn sync_tray_visibility(&self) {
         tray::set_visible(self.on_screen());
     }
+    #[cfg(not(target_os = "android"))]
     fn pump_tray(&mut self, ctx: &mut Context) {
         let mut show = false;
         let mut hide = false;
@@ -226,11 +401,14 @@ impl Rustify {
             tray::set_visible(false);
         }
     }
+    #[cfg(target_os = "android")]
+    fn pump_tray(&mut self, _ctx: &mut Context) {}
     /// Everything that is quick. The slow rest is in `closed`, once the window is gone.
     fn shutdown(&mut self) {
         if let Some(d) = self.desk.as_mut() {
             d.save();
             d.player.stop();
+            #[cfg(not(target_os = "android"))]
             if let Some(r) = &d.presence {
                 r.clear()
             }
@@ -269,6 +447,17 @@ impl Rustify {
         css::set_colors(d.extra.palette().copied().unwrap_or_default());
         css::set_backdrop(d.extra.theme_choice("background") == "From the theme", false);
         rustify_core::spclient::set_audio_quality(d.extra.audio_quality);
+        // Desktop integrations do not exist on the phone: keep their shared state off and the
+        // Connect receiver idle so none of them starts work on Android.
+        #[cfg(target_os = "android")]
+        {
+            d.extra.no_connect = true;
+            d.extra.no_keys = false;
+            d.extra.hotkeys = false;
+            d.extra.discord = false;
+            d.hotkeys = None;
+            d.connect.enable(false);
+        }
         let skin = d.extra.skin.unwrap_or_default();
         #[cfg(not(feature = "lab"))]
         {
@@ -322,6 +511,7 @@ impl Rustify {
                 Self::pair(&tx).await
             };
             let _ = tx.send(event);
+            tray::wake();
         }));
     }
     async fn pair(tx: &mpsc::Sender<Auth>) -> Auth {
@@ -339,6 +529,7 @@ impl Rustify {
             base: d.verification_uri,
             end,
         });
+        tray::wake();
         let mut wait = Duration::from_secs(d.interval.clamp(1, 60));
         loop {
             tokio::time::sleep(wait).await;
@@ -589,8 +780,18 @@ impl App for Rustify {
         }
     }
     fn minimized_interval(&self) -> Option<Duration> {
-        Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))
+        // The phone pauses the activity in the background; the audio engine and media
+        // service keep playback alive without waking the UI thread.
+        #[cfg(target_os = "android")]
+        {
+            None
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))
+        }
     }
+    #[cfg(not(target_os = "android"))]
     fn minimized_update(&mut self) {
         self.poll_auth();
         self.sync_tray_visibility();
@@ -615,6 +816,8 @@ impl App for Rustify {
             d.drop_pictures()
         }
     }
+    #[cfg(target_os = "android")]
+    fn minimized_update(&mut self) {}
     fn rest(&mut self, ctx: &mut Context) {
         if let Some(d) = &mut self.desk {
             d.movie.release_video(ctx);
@@ -627,6 +830,8 @@ impl App for Rustify {
             d.v.app_icons = None;
             d.movie.release_video(ctx);
             d.v.mini_artwork.clear(ctx);
+            #[cfg(target_os = "android")]
+            d.save();
             d.art.sleep();
         }
         memory::give_back()
@@ -646,8 +851,11 @@ impl App for Rustify {
         chrome::follow_screen(&w);
         chrome::window_menu();
         icons::follow(&w);
-        tray::init(w.clone());
-        tray::set_visible(true);
+        #[cfg(not(target_os = "android"))]
+        {
+            tray::init(w.clone());
+            tray::set_visible(true);
+        }
         #[cfg(windows)]
         if self.start_minimized {
             chrome::show_minimized(&w);
@@ -663,10 +871,15 @@ impl App for Rustify {
     fn window_dropped(&mut self) {
         self.window = None;
         self.css.clear_window();
-        self.mini = mini::MiniWindow::default();
-        tray::set_visible(false);
+        #[cfg(not(target_os = "android"))]
+        {
+            self.mini = mini::MiniWindow::default();
+            tray::set_visible(false);
+        }
         #[cfg(target_os = "android")]
         if let Some(d) = self.desk.as_mut() {
+            // Save the position before the phone may freeze or kill the background process.
+            d.save();
             d.player.set_foreground(false);
         }
     }
@@ -705,6 +918,97 @@ impl App for Rustify {
             self.connect(false)
         }
     }
+    /// Android draws only when something happens: input, a player change, a worker reply or
+    /// an animation. The desktop builds keep their idle poll below.
+    #[cfg(target_os = "android")]
+    fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
+        ctx.text.set_locale(i18n::current().glyphs());
+        if self.measure_display() {
+            ctx.request_repaint()
+        }
+        self.poll_auth();
+        // A Spotify link from the launcher, browser or another app opens once the desk exists.
+        // Before sign-in it stays pending until the desk is built.
+        #[cfg(target_os = "android")]
+        if self.desk.is_some() {
+            if let Some(uri) = media::take_intent_uri() {
+                if let Some(d) = self.desk.as_mut() {
+                    d.open(ctx, &uri);
+                }
+            }
+        }
+        if let Some(d) = self.desk.as_mut() {
+            let limit = chosen_limit(d);
+            d.pace.feed(info, limit, ctx.time);
+        }
+        self.css
+            .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
+        self.css.poll();
+        css::apply_to_context(ctx, ACCENT);
+        ctx.clear_color = ctx.clear_color.alpha(1.);
+        ctx.set(Id::new("apple-sheet-right"), 0.0f32);
+        if let Some(w) = self.window.as_deref() {
+            icons::follow(w);
+            chrome::match_skin(w)
+        }
+        let window_active = self.window.as_ref().is_some_and(|w| w.has_focus());
+        if let Some(d) = self.desk.as_mut() {
+            d.friends.focused = window_active;
+        }
+        if self.skin().is_none() {
+            if let Some(d) = self.desk.as_mut() {
+                d.tick(ctx)
+            }
+            background(ctx, self.glow.unwrap(), 0x8056fa);
+            if let Some(skin) = skin::choose(ctx) {
+                self.stored_skin = Some(skin);
+                match self.desk.as_mut() {
+                    Some(d) => d.set_skin(ctx, skin),
+                    None => skin::store(skin),
+                }
+            }
+        } else if let Some(d) = self.desk.as_mut() {
+            d.tick(ctx);
+            d.sync_android_media();
+            d.shell(ctx, self.glow.unwrap());
+            d.windows(self.window.as_deref());
+            d.copy_debug_info(ctx, self.window.as_deref(), info);
+            d.share(ctx, self.window.as_deref());
+            if d.v.logout {
+                if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
+                    let _ = rustify_core::catalog_cache::clear();
+                    self.stored_zoom = d.extra.zoom;
+                    self.stored_reduce = d.extra.reduce;
+                    self.stored_skin = d.extra.skin;
+                    d.extra.local_recent.clear();
+                    d.extra.hidden_recent.clear();
+                    d.shutdown(ctx);
+                    self.desk = None;
+                    self.auth = Auth::Start(tr("Sign in to listen on this device."));
+                } else {
+                    d.v.logout = false;
+                    let _ = std::fs::remove_file(signed_out());
+                    ctx.toast(Some(Icon::Warning), tr("Couldn’t sign out. Try again."))
+                }
+            }
+            if let Some(d) = self.desk.as_mut().filter(|d| d.v.reconnect) {
+                self.stored_zoom = d.extra.zoom;
+                self.stored_reduce = d.extra.reduce;
+                self.stored_skin = d.extra.skin;
+                d.shutdown(ctx);
+                self.desk = None;
+                self.connect(false);
+            }
+        } else {
+            self.apply_skin(ctx);
+            background(ctx, self.glow.unwrap(), 0x8056fa);
+            self.login_screen(ctx)
+        }
+        if let Some(w) = &self.window {
+            chrome::controls(ctx, w)
+        }
+    }
+    #[cfg(not(target_os = "android"))]
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
         // While the player is not built yet, wake more often so sign-in and setup finish promptly.
         ctx.request_repaint_after(Duration::from_millis(if self.desk.is_none() { 80 } else { 400 }));
@@ -805,6 +1109,7 @@ impl App for Rustify {
             d.share(ctx, self.window.as_deref());
             if d.v.logout {
                 if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
+                    let _ = rustify_core::catalog_cache::clear();
                     if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
                     d.v.mini_artwork.clear(ctx);
                     d.v.mini_lyrics.clear();
@@ -860,6 +1165,13 @@ impl App for Rustify {
             }
         }
     }
+    #[cfg(target_os = "android")]
+    fn close_requested(&mut self, _ctx: &mut Context) -> bool {
+        // No tray or mini window: closing the activity leaves the audio service in charge.
+        self.shutdown();
+        true
+    }
+    #[cfg(not(target_os = "android"))]
     fn close_requested(&mut self, ctx: &mut Context) -> bool {
         if self.mini.active()
             && !tray::exiting()
@@ -898,6 +1210,8 @@ fn run_app(#[cfg(target_os = "android")] android: rust_glass::winit::platform::a
     if let Some(result) = setup::startup() {
         return result;
     }
+    // Desktop only: a second launch hands over to the running window.
+    #[cfg(not(target_os = "android"))]
     let handoff = std::env::args_os()
         .skip(1)
         .any(|arg| arg.to_str() == Some("--replace-instance"));
@@ -912,18 +1226,28 @@ fn run_app(#[cfg(target_os = "android")] android: rust_glass::winit::platform::a
     );
     #[cfg(windows)]
     let background = startup != autostart::Mode::Off;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "android")))]
     let background = false;
     #[cfg(not(target_os = "android"))]
     let instance = match instance::acquire(handoff, background) {
         instance::Start::First(guard) => guard,
         instance::Start::Existing => return Ok(()),
     };
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    runtime.enable_all();
+    // The Poco X8 has four big and four small cores. Four network workers and at most six
+    // blocking decoders use the big cores for latency and let image decoding spread over the
+    // rest without an unbounded thread pool. Desktop keeps its existing runtime.
+    #[cfg(target_os = "android")]
+    {
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        runtime
+            .worker_threads((cores / 2).clamp(2, 4))
+            .max_blocking_threads(6);
+    }
+    #[cfg(not(target_os = "android"))]
+    runtime.worker_threads(4);
+    let rt = runtime.build().map_err(|e| e.to_string())?;
     let entered = rt.enter();
     log::info!("startup: tokio runtime ready in {} ms", started.elapsed().as_millis());
     let read_at = Instant::now();
@@ -1096,6 +1420,9 @@ struct Desk {
     dj_access: Option<bool>,
     connect: connect::Receiver,
     media: Option<media::Media>,
+    /// Cover URL already handed to the background prefetch for the lock-screen artwork.
+    #[cfg(target_os = "android")]
+    media_art: Option<String>,
     /// What the window title last said, so it only changes when the song does.
     window_title: String,
     hotkeys: Option<hotkeys::Hotkeys>,
@@ -1111,6 +1438,7 @@ struct Desk {
     extra: Extras,
     downloads: OfflineManifest,
     download: Option<offline::ActiveDownload>,
+    #[cfg(not(target_os = "android"))]
     presence: Option<discord::DiscordPresence>,
     route: Route,
     pages: Pages,

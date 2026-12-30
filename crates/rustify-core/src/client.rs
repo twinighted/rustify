@@ -59,6 +59,28 @@ impl ApiClient {
         }
     }
 
+    /// Stable cache namespace for the signed-in listener, so cached pages never cross accounts.
+    /// `None` disables the catalog cache when the account has no stable name or token.
+    pub fn cache_scope(&self) -> Option<String> {
+        if let Some(session) = &self.session {
+            let user = session.username()?;
+            let user = user.trim();
+            if user.is_empty() {
+                return None;
+            }
+            return Some(format!("user:{}", user.to_ascii_lowercase()));
+        }
+        if self.token.is_empty() {
+            return None;
+        }
+        let mut hash = 0xcbf29ce484222325u64;
+        for byte in self.token.bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        Some(format!("token:{hash:016x}"))
+    }
+
     async fn bearer(&self) -> Result<String, SpotifyError> {
         if let Some(session) = &self.session {
             return session.token().await;

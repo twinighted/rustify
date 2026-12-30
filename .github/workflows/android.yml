@@ -39,6 +39,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Kotlin
+        run: |
+          KOTLIN_VERSION=2.0.21
+          curl -fsSL -o "$RUNNER_TEMP/kotlin.zip" \
+            "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip"
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
+          echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/kotlin/kotlinc/bin" >> "$GITHUB_PATH"
+
       - name: Install Android platform, build-tools and NDK
         run: |
           # GitHub's Ubuntu runners ship the Android SDK and its command line tools.

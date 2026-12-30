@@ -6,7 +6,9 @@ pub mod auth;
 pub mod cache;
 pub mod canvas;
 pub mod catalog;
+pub mod catalog_cache;
 pub mod client;
+#[cfg(not(target_os = "android"))]
 pub mod discord;
 pub mod dj;
 pub mod downloads;

@@ -244,7 +244,7 @@ pub fn playlist_cover_art(path: &str) -> ImageSet {
 }
 
 pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) {
-    let mut card = |c: &mut Card| {
+    let card = |c: &mut Card| {
         if let Some(path) = covers.get(&c.uri) {
             c.art = playlist_cover_art(path);
         }
@@ -955,6 +955,7 @@ impl Extras {
     /// application. Existing configs predate the marker and migrate once;
     /// turning the toggle off afterwards is preserved.
     /// Whether Rustify sends its own activity to Discord.
+    #[cfg(not(target_os = "android"))]
     pub fn own_presence(&self) -> bool {
         self.discord && self.discord_source == DiscordSource::Rustify
     }
@@ -962,6 +963,7 @@ impl Extras {
     pub fn private_session(&self) -> bool {
         !self.discord || self.discord_source == DiscordSource::Rustify
     }
+    #[cfg(not(target_os = "android"))]
     pub fn migrate_discord_default(&mut self) -> bool {
         if self.discord_migrated {
             return false;
@@ -1021,6 +1023,7 @@ pub struct View {
     pub remote_ab: connect::RemoteAbRepeat,
     pub mini_requested: bool,
     pub mini_artwork: mini::MiniArtwork,
+    #[cfg(not(target_os = "android"))]
     pub mini_lyrics: mini::MiniLyricsCache,
     /// The song or list that was started last, and when. A double press does not pause it.
     pub recent_start: Option<(String, f64)>,
@@ -1185,11 +1188,15 @@ pub struct View {
     pub finished: u64,
     pub saved_at: f64,
     pub snapshot_ready: bool,
+    #[cfg(not(target_os = "android"))]
     pub last_presence: Option<(String, i64)>,
     /// Whether Discord gets Rustify's own activity. The settings can be ahead of it, see
     /// `Desk::discord_changed`.
+    #[cfg(not(target_os = "android"))]
     pub own_presence: bool,
+    #[cfg(not(target_os = "android"))]
     pub discord_changed: Option<std::time::Instant>,
+    #[cfg(not(target_os = "android"))]
     pub discord_due: Option<std::time::Instant>,
     pub pending_play: Option<Route>,
     /// What was asked to play a moment ago, see [`session::Starts`].
@@ -1211,6 +1218,7 @@ pub struct View {
     pub look_from: Option<(Skin, [Option<f32>; crate::css::SIZES.len()])>,
     pub media_tried: bool,
     /// The keys that other windows were asked for last, or `None` while they are off.
+    #[cfg(not(target_os = "android"))]
     pub hotkeys_for: Option<hotkeys::Keys>,
     pub media_error: bool,
     pub stage: stage::Stage,
@@ -1224,6 +1232,7 @@ pub struct View {
     pub morph_back: Option<MorphBack>,
     pub flight: Option<Flight>,
     /// The action that waits for its new keys.
+    #[cfg(not(target_os = "android"))]
     pub recording: Option<shortcuts::Action>,
     pub hero_current: Option<(Route, Rect)>,
     /// The picture that flew to the head of a page, and until when. It stays there until the page
@@ -1242,8 +1251,6 @@ pub struct View {
     pub history_searches: Vec<RecentItem>,
     pub history_loading: bool,
     pub history_at: f64,
-    /// Kind of results the search page is narrowed to.
-    pub search_kind: &'static str,
     pub search_filter: usize,
     /// The filter that was shown before, and when it was left.
     pub filter_swap: Option<(usize, f64)>,
@@ -1275,6 +1282,7 @@ pub struct View {
     pub stream_note: Option<(String, Option<&'static str>)>,
     pub stream_note_prev: Option<(String, Option<&'static str>)>,
     pub stream_note_at: f64,
+    #[cfg(not(target_os = "android"))]
     pub player_more: Option<Rect>,
     pub connect: connect::ConnectState,
     pub remote_tracks: HashMap<String, Track>,
@@ -1287,11 +1295,16 @@ pub struct View {
     pub connect_volume: Option<RemoteVolume>,
     /// The last message about Spotify Connect, and when it was shown.
     pub connect_said: Option<(String, f64)>,
+    #[cfg(not(target_os = "android"))]
     pub connect_active: Option<connect::DeviceView>,
+    #[cfg(not(target_os = "android"))]
     pub renaming: Option<crate::device_names::Renaming>,
+    #[cfg(not(target_os = "android"))]
     pub connect_prev_active: Option<connect::DeviceView>,
     /// The devices that do not play, as they were seen last.
+    #[cfg(not(target_os = "android"))]
     pub connect_others: Vec<connect::DeviceView>,
+    #[cfg(not(target_os = "android"))]
     pub connect_switch_at: f64,
     /// Track export to a folder the listener can open in any player.
     pub export: Option<offline::ActiveExport>,

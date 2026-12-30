@@ -5,6 +5,41 @@ use serde_json::{json, Value};
 use rustify_proto::endpoints::*;
 use rustify_proto::graphql;
 
+/// Only these read operations may enter the on-disk catalog cache. Mutations and account actions
+/// always go to Spotify.
+fn cacheable(operation: &str) -> bool {
+    matches!(
+        operation,
+        "browseAll"
+            | "browsePage"
+            | "browseSection"
+            | "canvas"
+            | "fetchLibraryTracks"
+            | "fetchPlaylist"
+            | "getAlbum"
+            | "getAlbumPage"
+            | "getAudiobooksMetadata"
+            | "getEpisodeOrChapter"
+            | "getTrack"
+            | "home"
+            | "homeSection"
+            | "libraryV3"
+            | "queryArtistDiscographyAll"
+            | "queryArtistOverview"
+            | "queryPodcastEpisodes"
+            | "queryShowMetadataV2"
+            | "queryWhatsNewFeed"
+            | "recentSearches"
+            | "recents"
+            | "searchDesktop"
+            | "searchGroup"
+            | "searchSuggestions"
+            | "userTopContent"
+            | "watchFeedEntity"
+            | "watchFeedView"
+    )
+}
+
 #[derive(Clone)]
 pub struct Pathfinder {
     api: ApiClient,
@@ -22,6 +57,16 @@ impl Pathfinder {
         sha256_hash: &str,
         variables: Value,
     ) -> Result<Value, SpotifyError> {
+        self.query_with_cache(operation_name, sha256_hash, variables, true).await
+    }
+
+    async fn query_with_cache(
+        &self,
+        operation_name: &str,
+        sha256_hash: &str,
+        variables: Value,
+        cache: bool,
+    ) -> Result<Value, SpotifyError> {
         let url = format!("{API_PARTNER_BASE}{PATH_PATHFINDER_V2_QUERY}");
         let body = json!({
             "variables": variables,
@@ -30,7 +75,62 @@ impl Pathfinder {
                 "persistedQuery": { "version": 1, "sha256Hash": sha256_hash }
             }
         });
-        self.api.post_json(&url, &body).await
+        // Catalog reads are cached on disk so pages reopen without a network round trip, and an
+        // older copy is used when offline. Only allowlisted read operations and the signed-in
+        // listener's own namespace are cached; disk work stays off the async workers.
+        let scope = self.api.cache_scope();
+        let cache = cache && cacheable(operation_name) && scope.is_some();
+        let key = format!(
+            "{}:{operation_name}:{sha256_hash}:{variables}",
+            scope.as_deref().unwrap_or_default()
+        );
+        let max_age = if matches!(
+            operation_name,
+            "home" | "homeSection" | "queryWhatsNewFeed" | "searchDesktop" | "searchSuggestions"
+                | "searchGroup" | "recentSearches" | "libraryV3"
+        ) {
+            std::time::Duration::from_secs(5 * 60)
+        } else {
+            std::time::Duration::from_secs(30 * 60)
+        };
+        if cache {
+            let load_key = key.clone();
+            let cached = tokio::task::spawn_blocking(move || crate::catalog_cache::load(&load_key, max_age))
+                .await
+                .ok()
+                .flatten();
+            if let Some(cached) = cached {
+                return Ok(cached);
+            }
+        }
+        match self.api.post_json(&url, &body).await {
+            Ok(value) => {
+                let failed = value
+                    .get("errors")
+                    .and_then(Value::as_array)
+                    .is_some_and(|e| !e.is_empty());
+                if cache && !failed {
+                    let store_key = key.clone();
+                    let store_value = value.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::catalog_cache::store(&store_key, &store_value)
+                    })
+                    .await;
+                }
+                Ok(value)
+            }
+            Err(error) if cache => {
+                let stale_key = key.clone();
+                let stale = tokio::task::spawn_blocking(move || {
+                    crate::catalog_cache::load_stale(&stale_key)
+                })
+                .await
+                .ok()
+                .flatten();
+                stale.ok_or(error)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Runs a persisted operation from the extracted web-player definitions.
@@ -41,6 +141,18 @@ impl Pathfinder {
             body: format!("unknown web GraphQL operation: {name}"),
         })?;
         let v = self.query(def.name, def.hash, variables).await?;
+        ensure_no_errors(&v)?;
+        Ok(v)
+    }
+
+    /// Runs a GraphQL account operation (mutation or read) without reading or filling the catalog
+    /// cache. Account changes must always reach Spotify.
+    pub async fn web_uncached(&self, name: &str, variables: Value) -> Result<Value, SpotifyError> {
+        let def = rustify_proto::web_graphql::find(name).ok_or_else(|| SpotifyError::Status {
+            status: 0,
+            body: format!("unknown web GraphQL operation: {name}"),
+        })?;
+        let v = self.query_with_cache(def.name, def.hash, variables, false).await?;
         ensure_no_errors(&v)?;
         Ok(v)
     }

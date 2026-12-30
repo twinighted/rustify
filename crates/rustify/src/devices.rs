@@ -1,20 +1,27 @@
 //! The devices in the column on the right: those of Spotify Connect, the switch that links Rustify
 //! to them, and what this computer plays the sound on.
 use super::*;
+#[cfg(not(target_os = "android"))]
 use connect::{DeviceKind, DeviceView};
+#[cfg(not(target_os = "android"))]
 use device_names::Aside;
+#[cfg(not(target_os = "android"))]
 use rust_glass::geometry::smoothstep;
 
 /// Height of the device that plays, of the others, and of the switch below them.
 const ACTIVE: f32 = 82.;
+#[cfg(not(target_os = "android"))]
 const LINE: f32 = 60.;
+#[cfg(not(target_os = "android"))]
 const SWITCH: f32 = 78.;
 /// How round their glass is, and the mark of a line inside of it.
 const ROUND: f32 = 22.;
 const INSIDE: f32 = 17.;
 /// Where the words begin.
+#[cfg(not(target_os = "android"))]
 const WORDS: f32 = 66.;
 
+#[cfg(not(target_os = "android"))]
 pub fn icon_of(kind: DeviceKind) -> Icon {
     use DeviceKind as K;
     match kind {
@@ -28,10 +35,12 @@ pub fn icon_of(kind: DeviceKind) -> Icon {
     }
 }
 /// Whether the music can go to `dev`.
+#[cfg(not(target_os = "android"))]
 pub fn ready(snap: &connect::ConnectState, dev: &DeviceView) -> bool {
     snap.connected && dev.can_play && !dev.is_offline && dev.can_transfer
 }
 /// The same for one that was clicked, and says why not.
+#[cfg(not(target_os = "android"))]
 pub fn can_go(ui: &mut Ui, snap: &connect::ConnectState, dev: &DeviceView) -> bool {
     if !snap.connected {
         ui.ctx.toast(Some(Icon::Warning), tr("Spotify Connect is offline."))
@@ -70,6 +79,7 @@ fn mark(ui: &mut Ui, b: Rect, hover: f32, down: f32, on: f32) {
 impl Desk {
     /// Links Rustify to the other devices of the account, or lets it play on its own while they
     /// play something else.
+    #[cfg(not(target_os = "android"))]
     pub fn sync_devices(&mut self, on: bool) {
         self.extra.no_connect = !on;
         self.v.connect_pending = None;
@@ -78,6 +88,7 @@ impl Desk {
         self.save()
     }
     pub fn devices(&mut self, ui: &mut Ui) {
+        #[cfg(not(target_os = "android"))]
         if css::apple() {
             return self.outputs_apple(ui);
         }
@@ -129,6 +140,7 @@ impl Desk {
         self.player.send(PlayerCommand::SetOutput(self.extra.output.clone()));
         self.save()
     }
+    #[cfg(not(target_os = "android"))]
     pub fn connect_pane(&mut self, ui: &mut Ui) {
         self.renaming_began(ui.ctx);
         let (on, snap) = (!self.extra.no_connect, self.v.connect.clone());
@@ -207,6 +219,7 @@ impl Desk {
         }
     }
     /// What the music plays on. Another device takes its place with the words of the old one going up.
+    #[cfg(not(target_os = "android"))]
     fn active_device(&mut self, ui: &mut Ui, dev: &DeviceView) {
         if self.v.connect_active.as_ref().is_none_or(|d| d.id != dev.id) {
             self.v.connect_prev_active = self.v.connect_active.take();
@@ -238,6 +251,7 @@ impl Desk {
             ui.opacity = opacity
         }
     }
+    #[cfg(not(target_os = "android"))]
     fn active_words(&self, ui: &mut Ui, a: Rect, dev: &DeviceView, shown: f32, dy: f32) {
         if shown <= 0.002 {
             return;
@@ -253,6 +267,7 @@ impl Desk {
         ui.opacity = opacity
     }
     /// What Connect is doing until the devices are there.
+    #[cfg(not(target_os = "android"))]
     fn connect_status(&mut self, ui: &mut Ui, snap: &connect::ConnectState) {
         let busy = ui.ctx.animate_bool(ui.make_id("connecting"), !snap.connected && !self.extra.no_connect, Tuning::new(0.36, 1.)).clamp(0., 1.);
         if busy <= 0.001 {
@@ -277,6 +292,7 @@ impl Desk {
         ui.opacity = opacity
     }
     /// The devices that do not play. Returns the one that was chosen to.
+    #[cfg(not(target_os = "android"))]
     fn other_devices(&mut self, ui: &mut Ui, snap: &connect::ConnectState) -> Option<String> {
         let others = self.v.connect_others.clone();
         if others.is_empty() {
@@ -319,6 +335,7 @@ impl Desk {
         target
     }
     /// The right end of a line: an arrow, or that the device is about to play.
+    #[cfg(not(target_os = "android"))]
     fn line_end(&self, ui: &mut Ui, b: Rect, wait: f32, hover: f32, aside: Aside) {
         if wait > 0.01 {
             spinner(ui, vec2(b.right() - 28., b.center().y), 0.9 * wait)
@@ -330,6 +347,7 @@ impl Desk {
         }
         ui.opacity = opacity
     }
+    #[cfg(not(target_os = "android"))]
     fn connect_help(&mut self, ui: &mut Ui, a: Rect) {
         let label = tr("Don't see your device?");
         let (r, h) = hit(ui, "connect-help", a, label);
@@ -341,6 +359,7 @@ impl Desk {
         }
     }
     /// The switch stays in its place, whatever is above it. `t` is how far it is on.
+    #[cfg(not(target_os = "android"))]
     fn sync_switch(&mut self, ui: &mut Ui, a: Rect, t: f32) {
         if css::apple() {
             apple_devices::plate(ui, a, 0.)

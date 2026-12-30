@@ -171,8 +171,8 @@ pub fn playable_ogg(data: &[u8]) -> &[u8] {
         (payload + body <= data.len()).then_some((payload, off + header + body))
     };
     let mut off = 0;
-    let mut start = 0;
-    let mut end = 0;
+    let start;
+    let mut end;
     while let Some((payload, next)) = page_end(off) {
         if data.get(payload..payload + 7).is_some_and(|p| p[0] == 1 && &p[1..7] == b"vorbis") {
             start = off;

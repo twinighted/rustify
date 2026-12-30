@@ -869,7 +869,7 @@ impl Desk {
                 if let Some(kind) = e.editing_curve {
                     let handles = handles_for(kind, b, lane_i == 1);
                     if let Some(&p) = handles.points().get(idx) {
-                        let pos = vec2(
+                        let _pos = vec2(
                             inners[lane_i].left() + p.position * inners[lane_i].width(),
                             inners[lane_i].bottom() - p.value * inners[lane_i].height(),
                         );

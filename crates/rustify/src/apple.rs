@@ -872,6 +872,9 @@ impl Desk {
             ctx.set(Id::new("expand"), rust_glass::animation::Spring::new(self.v.expanded as u8 as f32))
         }
         let expand = shell::player_slide(ctx, self.v.expanded);
+        if !self.v.expanded {
+            self.stage_idle();
+        }
         let rests = (expand - self.v.expanded as u8 as f32).abs() < 0.001;
         self.v.player_rests = if rests { self.v.player_rests.saturating_add(1) } else { 0 };
         if self.v.player_rests < 3 {
@@ -2020,7 +2023,11 @@ impl Desk {
         if loud < 0.5 {
             let opacity = ui.opacity;
             ui.opacity = opacity * (1. - loud * 2.);
-            for (n, z, i, label, pane) in [(139., 22., Icon::Quote, "Lyrics", Pane::Lyrics), (101., 21., Icon::ListBullet, "Queue", Pane::Queue), (63., 20., Icon::Speaker, "Connect", Pane::Connect)] {
+            #[cfg(not(target_os = "android"))]
+            let buttons = [(139., 22., Icon::Quote, "Lyrics", Pane::Lyrics), (101., 21., Icon::ListBullet, "Queue", Pane::Queue), (63., 20., Icon::Speaker, "Connect", Pane::Connect)];
+            #[cfg(target_os = "android")]
+            let buttons = [(139., 22., Icon::Quote, "Lyrics", Pane::Lyrics), (101., 21., Icon::ListBullet, "Queue", Pane::Queue)];
+            for (n, z, i, label, pane) in buttons {
                 if glyph(ui, label, at(w - n), z, i, tr(label), 0.92, self.v.pane == pane).clicked() {
                     self.flip(pane)
                 }
@@ -2186,6 +2193,7 @@ impl Desk {
         }
         let title = match pane {
             Pane::Details => tr("Song details"),
+            #[cfg(not(target_os = "android"))]
             Pane::Connect => tr("Devices"),
             Pane::AudioOutput => tr("Audio output"),
             _ => "",
@@ -2203,6 +2211,7 @@ impl Desk {
             ui.spacing = 10.;
             match pane {
                 Pane::Details => self.details(ui),
+                #[cfg(not(target_os = "android"))]
                 Pane::Connect => self.connect_pane(ui),
                 Pane::AudioOutput => self.devices(ui),
                 _ => match self.audio.now_playing.clone() {
@@ -2410,15 +2419,21 @@ impl Desk {
 
     /// The big player, `t` of the way up from the lower edge of the window.
     fn stage_apple(&mut self, ctx: &mut Context, t: f32) {
+        self.stage_open_begin(ctx);
         let s = ctx.screen.translate(vec2(0., (ctx.screen.height() * (1. - t) * ctx.pixels_per_point).round() / ctx.pixels_per_point));
         let song = self.audio.now_playing.clone();
         let color = self.cover_color(song.as_ref().map(|t| (&t.art, t.color)));
         let id = Id::new("stage");
         let layer = ctx.layer(id, Order::Window);
-        ctx.interact(id.with("block"), s, Rect::EVERYTHING, layer, Sense::Hover);
-        let far = ctx.screen.expand(64.);
-        // On to where the window is not seen any more, which the glass blurs as well.
-        let face = Rect { min: vec2(far.left(), if t < 1. { s.top() } else { far.top() }), max: far.max };
+        // The whole window is blocked, also during the slide, so a touch outside the moving panel
+        // cannot reach the page underneath. Controls drawn later on this layer win the pointer,
+        // and the hover blocker keeps lyrics and sliders free to scroll and drag.
+        let full = ctx.screen;
+        ctx.interact(id.with("block"), full, Rect::EVERYTHING, layer, Sense::Hover);
+        let far = full.expand(64.);
+        // On to where the window is not seen any more, which the glass blurs as well. It covers
+        // the page from the first frame of the opening, so the player is a real full-screen modal.
+        let face = Rect { min: vec2(far.left(), far.top()), max: far.max };
         ctx.painter(layer, far).gradient(face, 0., color.lerp(Color::BLACK, 0.3), color.lerp(Color::BLACK, 0.72), vec2(0.3, 1.));
         if let Some(song) = &song {
             self.haze_on(ctx, layer, face, &song.art, 1., self.audio.is_playing())
