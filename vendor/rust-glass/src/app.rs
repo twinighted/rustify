@@ -466,6 +466,24 @@ struct Host<A: App> {
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
+    /// The first window and graphics were built and `App::setup` ran.
+    #[cfg(target_os = "android")]
+    startup_done: bool,
+    /// At least one frame reached the screen since the process started.
+    #[cfg(target_os = "android")]
+    presented: bool,
+    #[cfg(target_os = "android")]
+    create_failures: u32,
+    #[cfg(target_os = "android")]
+    retry_at: Option<Instant>,
+    #[cfg(target_os = "android")]
+    surface_failures: u32,
+    #[cfg(target_os = "android")]
+    rebuild_requested: bool,
+    #[cfg(target_os = "android")]
+    watchdog_at: Option<Instant>,
+    #[cfg(target_os = "android")]
+    error_shown: bool,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -504,6 +522,83 @@ static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::Andr
 
 #[cfg(target_os = "android")]
 static ANDROID_PROXY: std::sync::Mutex<Option<EventLoopProxy<HostEvent>>> = std::sync::Mutex::new(None);
+
+/// Milliseconds since `android_main` started, shared by every startup log line.
+#[cfg(target_os = "android")]
+static ANDROID_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// Marks the start of the Android startup, so later stage logs can show total time.
+#[cfg(target_os = "android")]
+pub fn android_mark_start() {
+    let _ = ANDROID_START.set(Instant::now());
+}
+
+#[cfg(target_os = "android")]
+fn android_ms() -> u128 {
+    ANDROID_START.get().map_or(0, |t| t.elapsed().as_millis())
+}
+
+/// Real window insets in physical pixels: left, top, right, bottom (system bars and cutout), ime.
+/// An `ime` below zero means the window already fits between the system bars (Android 8-10, no padding).
+#[cfg(target_os = "android")]
+static ANDROID_INSETS: [std::sync::atomic::AtomicI32; 5] = [
+    std::sync::atomic::AtomicI32::new(0),
+    std::sync::atomic::AtomicI32::new(0),
+    std::sync::atomic::AtomicI32::new(0),
+    std::sync::atomic::AtomicI32::new(0),
+    std::sync::atomic::AtomicI32::new(0),
+];
+
+/// Called from Java with the insets of the current window.
+#[cfg(target_os = "android")]
+pub fn android_set_insets(left: i32, top: i32, right: i32, bottom: i32, ime: i32) {
+    use std::sync::atomic::Ordering;
+    let now = [left, top, right, bottom, ime];
+    let mut changed = false;
+    for (slot, v) in ANDROID_INSETS.iter().zip(now) {
+        if slot.swap(v, Ordering::Relaxed) != v {
+            changed = true;
+        }
+    }
+    if changed {
+        log::info!("insets: left={left} top={top} right={right} bottom={bottom} ime={ime} px");
+        if let Ok(proxy) = ANDROID_PROXY.lock()
+            && let Some(proxy) = proxy.as_ref()
+        {
+            let _ = proxy.send_event(HostEvent::Wake);
+        }
+    }
+}
+
+/// The last insets reported by Java, in physical pixels.
+#[cfg(target_os = "android")]
+pub fn android_insets_physical() -> [i32; 5] {
+    use std::sync::atomic::Ordering;
+    let mut out = [0; 5];
+    for (i, slot) in ANDROID_INSETS.iter().enumerate() {
+        out[i] = slot.load(Ordering::Relaxed);
+    }
+    out
+}
+
+/// Shows a short message on the Android activity, such as a startup problem.
+#[cfg(target_os = "android")]
+pub fn android_show_error(message: &str) {
+    use jni::jni_str;
+    use jni::objects::JValue;
+    let Some(app) = ANDROID_APP.get() else { return };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        let text = env.new_string(message)?;
+        env.call_static_method(
+            jni_str!("io/github/twinighted/rustifymobile/RustifyActivity"),
+            jni_str!("showMessage"),
+            jni::jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&text)],
+        )?;
+        Ok(())
+    });
+}
 
 /// The Android system back gesture or button was pressed. The app receives it as a back event.
 #[cfg(target_os = "android")]
@@ -590,6 +685,22 @@ fn run_host(el: EventLoop<HostEvent>, options: Options, app: impl App + 'static)
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
+        #[cfg(target_os = "android")]
+        startup_done: false,
+        #[cfg(target_os = "android")]
+        presented: false,
+        #[cfg(target_os = "android")]
+        create_failures: 0,
+        #[cfg(target_os = "android")]
+        retry_at: None,
+        #[cfg(target_os = "android")]
+        surface_failures: 0,
+        #[cfg(target_os = "android")]
+        rebuild_requested: false,
+        #[cfg(target_os = "android")]
+        watchdog_at: Some(start + Duration::from_secs(12)),
+        #[cfg(target_os = "android")]
+        error_shown: false,
     };
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
@@ -693,6 +804,20 @@ impl<A: App> Host<A> {
                                 "no usable Windows graphics adapter (DX12/Vulkan/WARP failed)"
                                     .to_string()
                             })?,
+                    }
+                }
+            }
+        } else if cfg!(target_os = "android") {
+            match open(Gpu::instance(), false) {
+                Ok(gpu) => gpu,
+                Err(e) => {
+                    log::warn!("startup: Vulkan graphics failed ({e}); trying OpenGL ES");
+                    match open(Gpu::instance_for(wgpu::Backends::GL), false) {
+                        Ok(gpu) => gpu,
+                        Err(e2) => {
+                            log::warn!("startup: OpenGL ES failed too ({e2})");
+                            return Err(format!("no usable graphics backend (Vulkan: {e}; OpenGL ES: {e2})"));
+                        }
                     }
                 }
             }
@@ -917,7 +1042,18 @@ impl<A: App> Host<A> {
     fn frame(&mut self) {
         let Some(live) = self.live.as_mut().filter(|_| !self.asleep) else { return };
         let PhysicalSize { width, height } = live.window.inner_size();
-        if width == 0 || height == 0 || live.gpu.lost() && !self.restore() {
+        if width == 0 || height == 0 {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if live.gpu.lost() {
+            log::warn!("startup: graphics device lost; scheduling a rebuild");
+            self.rebuild_requested = true;
+            self.wake_at = Some(Instant::now() + Duration::from_millis(120));
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        if live.gpu.lost() && !self.restore() {
             return;
         }
         let Some(live) = &mut self.live else { return };
@@ -1045,6 +1181,8 @@ impl<A: App> Host<A> {
         };
 
         let mut enc = Instant::now();
+        #[cfg(target_os = "android")]
+        let mut presented_now = false;
         let same = live.renderer.as_mut().is_some_and(|r| !r.changed(&self.ctx.paint.data, width, height)) && !self.exposed;
         if same {
             self.info.gpu = live.renderer.as_ref().map(|r| r.frame_stats).unwrap_or_default();
@@ -1144,6 +1282,17 @@ impl<A: App> Host<A> {
                     renderer.forget();
                     self.exposed = true;
                     self.redraw = true;
+                    #[cfg(target_os = "android")]
+                    {
+                        self.surface_failures += 1;
+                        log::warn!("startup: surface outdated or lost ({} in a row); reconfiguring", self.surface_failures);
+                        if self.surface_failures >= 5 {
+                            self.surface_failures = 0;
+                            self.rebuild_requested = true;
+                        } else {
+                            self.wake_at = Some(now + Duration::from_millis(120));
+                        }
+                    }
                     return;
                 }
                 // Other windows cover all of it. The app goes on at the pace of a minimized one, and
@@ -1152,10 +1301,21 @@ impl<A: App> Host<A> {
                     self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
                     return;
                 }
-                _ => {
+                other => {
                     renderer.forget();
                     self.exposed = true;
                     self.redraw = !live.window.is_minimized().unwrap_or(false);
+                    #[cfg(target_os = "android")]
+                    {
+                        self.surface_failures += 1;
+                        log::warn!("startup: surface acquire failed ({other:?}, {} in a row)", self.surface_failures);
+                        if self.surface_failures >= 5 {
+                            self.surface_failures = 0;
+                            self.rebuild_requested = true;
+                        } else {
+                            self.wake_at = Some(now + Duration::from_millis(150));
+                        }
+                    }
                     return;
                 }
             };
@@ -1172,6 +1332,10 @@ impl<A: App> Host<A> {
             live.gpu.queue.present(frame);
             self.paced = Paced::Display;
             self.exposed = false;
+            #[cfg(target_os = "android")]
+            {
+                presented_now = true;
+            }
             }
         } else {
             #[cfg(windows)]
@@ -1220,6 +1384,10 @@ impl<A: App> Host<A> {
                 Cursor::ResizeNeSw => CursorIcon::NeswResize,
                 Cursor::NotAllowed => CursorIcon::NotAllowed,
             });
+        }
+        #[cfg(target_os = "android")]
+        if presented_now {
+            self.android_note_presented();
         }
         self.was_animating = self.ctx.wants_repaint();
         self.redraw |= self.was_animating;
@@ -1469,28 +1637,43 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.live.is_some() || self.parked.is_some() {
-            return;
+        #[cfg(target_os = "android")]
+        {
+            self.android_resumed(el);
         }
-        match self.create(el) {
-            Ok(l) => {
-                self.clipboard = Clipboard::new(el);
-                self.app.host_window(l.window.clone());
-                self.live = Some(l);
-                self.app.setup(&mut self.ctx);
-                self.frame();
-                if let Some(l) = &self.live
-                    && self.options.visible
-                {
-                    l.window.set_visible(true);
+        #[cfg(not(target_os = "android"))]
+        {
+            if self.live.is_some() || self.parked.is_some() {
+                return;
+            }
+            match self.create(el) {
+                Ok(l) => {
+                    self.clipboard = Clipboard::new(el);
+                    self.app.host_window(l.window.clone());
+                    self.live = Some(l);
+                    self.app.setup(&mut self.ctx);
+                    self.frame();
+                    if let Some(l) = &self.live
+                        && self.options.visible
+                    {
+                        l.window.set_visible(true);
+                    }
+                    self.redraw = true;
+                    self.run_commands(el);
                 }
-                self.redraw = true;
-                self.run_commands(el);
+                Err(e) => {
+                    self.error = Some(e);
+                    el.exit();
+                }
             }
-            Err(e) => {
-                self.error = Some(e);
-                el.exit();
-            }
+        }
+    }
+
+    fn suspended(&mut self, _el: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        {
+            log::info!("lifecycle: paused at {} ms (live={}, parked={})", android_ms(), self.live.is_some(), self.parked.is_some());
+            self.android_park();
         }
     }
 
@@ -1654,6 +1837,43 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             return;
         }
         let now = Instant::now();
+        #[cfg(target_os = "android")]
+        {
+            if self.live.is_none() && self.parked.is_none() {
+                if let Some(at) = self.retry_at {
+                    if now >= at {
+                        self.android_create(el);
+                    }
+                    if self.live.is_none() {
+                        let next = self.retry_at.unwrap_or_else(|| now + Duration::from_millis(400));
+                        el.set_control_flow(ControlFlow::WaitUntil(next));
+                        return;
+                    }
+                } else {
+                    el.set_control_flow(ControlFlow::Wait);
+                    return;
+                }
+            }
+            if self.rebuild_requested {
+                self.rebuild_requested = false;
+                log::warn!("startup: rebuilding window and graphics at {} ms", android_ms());
+                if let Some(l) = self.live.take() {
+                    drop(l);
+                    self.app.window_dropped();
+                }
+                self.parked = None;
+                self.events = abandoned_input();
+                self.create_failures = 0;
+                self.surface_failures = 0;
+                self.watchdog_at = Some(now + Duration::from_secs(12));
+                self.android_create(el);
+                if self.live.is_none() {
+                    let next = self.retry_at.unwrap_or_else(|| now + Duration::from_millis(400));
+                    el.set_control_flow(ControlFlow::WaitUntil(next));
+                    return;
+                }
+            }
+        }
         let hidden = match &self.live {
             Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
             None => self.parked.is_some(),
@@ -1686,6 +1906,24 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             return;
         }
         let Some(live) = &mut self.live else { return el.set_control_flow(ControlFlow::Wait) };
+        #[cfg(target_os = "android")]
+        if let Some(at) = self.watchdog_at {
+            if now >= at {
+                self.watchdog_at = Some(now + Duration::from_secs(12));
+                log::error!("startup: no frame reached the screen after 12 s; showing a message and rebuilding");
+                if !self.error_shown {
+                    self.error_shown = true;
+                    android_show_error("Rustify is starting slowly. Rebuilding the window…");
+                }
+                self.rebuild_requested = true;
+                self.wake_at = Some(now + Duration::from_millis(100));
+                el.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(100)));
+                return;
+            }
+            if self.wake_at.is_none_or(|w| at < w) {
+                self.wake_at = Some(at);
+            }
+        }
         if self.wake_at.is_some_and(|at| at <= now) {
             self.wake_at = None;
             self.redraw = true;
@@ -1723,6 +1961,123 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });
+    }
+}
+
+#[cfg(target_os = "android")]
+impl<A: App> Host<A> {
+    fn android_log(&self, text: &str) {
+        log::info!("startup: {text} (at {} ms)", android_ms());
+    }
+
+    /// Keeps the GPU, renderer and app alive while Android destroys the native window.
+    fn android_park(&mut self) {
+        let Some(Live { window, gpu, config, renderer, .. }) = self.live.take() else { return };
+        drop(window);
+        self.app.window_dropped();
+        self.parked = Some(Parked { gpu, config, renderer, maximized: false, fullscreen: false });
+        self.events = abandoned_input();
+        self.ctx.set_accessibility(false);
+        self.window_dark = None;
+        self.was_animating = false;
+        (self.asked, self.unseen) = (None, false);
+        self.exposed = true;
+        self.redraw = true;
+        self.android_log("window parked");
+    }
+
+    fn android_note_presented(&mut self) {
+        self.surface_failures = 0;
+        self.watchdog_at = None;
+        if !self.presented {
+            self.presented = true;
+            self.android_log("first frame on screen");
+        }
+    }
+
+    fn android_resumed(&mut self, el: &ActiveEventLoop) {
+        log::info!("lifecycle: resumed at {} ms (live={}, parked={})", android_ms(), self.live.is_some(), self.parked.is_some());
+        if self.live.is_some() {
+            // The window is still there: draw it again and let playback catch up.
+            self.exposed = true;
+            self.redraw = true;
+            self.surface_failures = 0;
+            self.app.woken(&mut self.ctx);
+            if let Some(l) = &self.live {
+                l.window.request_redraw();
+            }
+            return;
+        }
+        if self.parked.is_some() {
+            let t = Instant::now();
+            self.reopen(el);
+            if self.live.is_some() {
+                log::info!("startup: window reopened in {} ms", t.elapsed().as_millis());
+                self.exposed = true;
+                self.redraw = true;
+                self.surface_failures = 0;
+                self.create_failures = 0;
+                self.retry_at = None;
+                self.app.woken(&mut self.ctx);
+                self.frame();
+                if let Some(l) = &self.live {
+                    l.window.request_redraw();
+                }
+                self.run_commands(el);
+                return;
+            }
+            log::warn!("startup: reopening the parked window failed; rebuilding graphics");
+            self.parked = None;
+        }
+        self.android_create(el);
+    }
+
+    fn android_create(&mut self, el: &ActiveEventLoop) {
+        self.retry_at = None;
+        let t = Instant::now();
+        log::info!("startup: creating window and graphics (attempt {}) at {} ms", self.create_failures + 1, android_ms());
+        match self.create(el) {
+            Ok(l) => {
+                self.create_failures = 0;
+                self.surface_failures = 0;
+                log::info!("startup: window and graphics ready in {} ms", t.elapsed().as_millis());
+                self.clipboard = Clipboard::new(el);
+                self.app.host_window(l.window.clone());
+                self.live = Some(l);
+                if !self.startup_done {
+                    self.startup_done = true;
+                    let s = Instant::now();
+                    self.app.setup(&mut self.ctx);
+                    log::info!("startup: app setup in {} ms", s.elapsed().as_millis());
+                } else {
+                    // A rebuilt window has a new graphics device: let the app add its images again.
+                    self.ctx.forget_drawing();
+                    self.app.sleep(&mut self.ctx);
+                    self.app.awake(&mut self.ctx);
+                    self.exposed = true;
+                }
+                let f = Instant::now();
+                self.frame();
+                log::info!("startup: first frame drawn in {} ms (total {} ms)", f.elapsed().as_millis(), android_ms());
+                if let Some(l) = &self.live {
+                    l.window.set_visible(true);
+                    l.window.request_redraw();
+                }
+                self.redraw = true;
+                self.run_commands(el);
+            }
+            Err(e) => {
+                self.create_failures += 1;
+                let factor = 1.6f32.powi(self.create_failures.min(6) as i32 - 1);
+                let delay = Duration::from_millis(300).mul_f32(factor).min(Duration::from_secs(3));
+                log::error!("startup: window/graphics creation failed (attempt {}): {e}; retry in {} ms", self.create_failures, delay.as_millis());
+                if self.create_failures >= 2 && !self.error_shown {
+                    self.error_shown = true;
+                    android_show_error("Rustify could not start its window. Retrying…");
+                }
+                self.retry_at = Some(Instant::now() + delay);
+            }
+        }
     }
 }
 

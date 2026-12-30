@@ -361,7 +361,11 @@ impl Desk {
         let (t, s) = (self.look, ctx.screen);
         let gap = t.gap;
         self.v.library_typing = false;
-        let top = if self.v.fullscreen { gap } else { chrome::top_inset(42.) };
+        let safe = chrome::insets(ctx);
+        let top = if self.v.fullscreen { gap } else { chrome::top_inset(42.) + safe.top };
+        let left = gap + safe.left;
+        let right_edge = gap + safe.right;
+        let floor = s.bottom() - safe.floor();
         let side_open = self.v.pane != Pane::None;
         if side_open {
             self.v.last_pane = self.v.pane;
@@ -384,9 +388,10 @@ impl Desk {
         let lang_slide = lang_ease.map_or(0., |e| 8. * (1. - e));
 
         let bar_h = 104.;
-        let bar = rect(gap, s.bottom() - gap - bar_h, s.width() - 2. * gap, bar_h);
-        let h = lerp(bar.top(), s.bottom(), expand) - gap - top;
-        let page = rect(gap, top, s.width() - 2. * gap, h);
+        let width = (s.width() - left - right_edge).max(1.);
+        let bar = rect(left, floor - gap - bar_h, width, bar_h);
+        let h = (lerp(bar.top(), floor, expand) - gap - top).max(1.);
+        let page = rect(left, top, width, h);
         self.v.floating = Default::default();
         self.v.floating[0] = bar;
         if editing {
@@ -418,7 +423,7 @@ impl Desk {
             });
         }
         if expand > 0.001 {
-            let outer = Rect { min: vec2(page.left(), top), max: vec2(page.right(), s.bottom() - gap) };
+            let outer = Rect { min: vec2(page.left(), top), max: vec2(page.right(), floor - gap) };
             self.stage(ctx, outer, outer.shrink2(vec2(gap, 0.)), expand);
         }
         if pane > 0.001 {
@@ -434,9 +439,9 @@ impl Desk {
         let drawer = slide(ctx, "mobile-library", self.v.mobile_library);
         if drawer > 0.001 {
             let drawer_w = (s.width() * 0.84).min(332.);
-            let panel = rect(gap - (drawer_w + gap) * (1. - drawer), top, drawer_w, (bar.top() - gap - top).max(120.));
+            let panel = rect(left - (drawer_w + gap) * (1. - drawer), top, drawer_w, (bar.top() - gap - top).max(120.));
             let layer = ctx.layer(Id::new("mobile-library-scrim"), Order::Bar);
-            let scrim = Rect { min: vec2(panel.right(), top), max: vec2(s.right(), bar.top()) };
+            let scrim = Rect { min: vec2(panel.right(), top), max: vec2(s.right(), bar.top() - gap) };
             let r = ctx.interact(Id::new("mobile-library-scrim-hit"), scrim, Rect::EVERYTHING, layer, Sense::Click);
             ctx.painter(layer, scrim).fill(scrim, 0., Color::black(0.45 * drawer));
             if r.clicked() {

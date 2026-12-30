@@ -457,41 +457,41 @@ pub struct TextEngine {
     /// shows from the last frame is no longer valid.
     pub(crate) atlas_reset: bool,
     grown: bool,
+    /// Android system fonts are read on a background thread and applied here when ready.
+    #[cfg(target_os = "android")]
+    fallback_rx: Option<std::sync::mpsc::Receiver<Vec<Vec<u8>>>>,
+    /// The CJK font of Android is large and read on a background thread when a CJK locale is chosen.
+    #[cfg(target_os = "android")]
+    cjk_rx: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
 }
 
 /// Android keeps its fonts in `/system/fonts`, which `fontdb` does not scan.
 /// The app's own fonts cover Latin and Cyrillic. These system fonts add the
 /// other common scripts and emoji.
 #[cfg(target_os = "android")]
-fn load_android_fallbacks(db: &mut fontdb::Database) {
-    for path in [
-        "/system/fonts/Roboto-Regular.ttf",
-        "/system/fonts/NotoSans-Regular.ttf",
-        "/system/fonts/NotoSansSymbols-Regular.ttf",
-        "/system/fonts/NotoSansSymbols2-Regular.ttf",
-        "/system/fonts/NotoSansMath-Regular.ttf",
-        "/system/fonts/NotoColorEmoji.ttf",
-        "/system/fonts/NotoSansArabic-Regular.ttf",
-        "/system/fonts/NotoSansHebrew-Regular.ttf",
-        "/system/fonts/NotoSansDevanagari-Regular.ttf",
-        "/system/fonts/NotoSansBengali-Regular.ttf",
-        "/system/fonts/NotoSansThai-Regular.ttf",
-        "/system/fonts/NotoSansTamil-Regular.ttf",
-        "/system/fonts/NotoSansTelugu-Regular.ttf",
-        "/system/fonts/NotoSansKannada-Regular.ttf",
-        "/system/fonts/NotoSansMalayalam-Regular.ttf",
-        "/system/fonts/NotoSansGujarati-Regular.ttf",
-        "/system/fonts/NotoSansGurmukhi-Regular.ttf",
-        "/system/fonts/NotoSansSinhala-Regular.ttf",
-        "/system/fonts/NotoSansKhmer-Regular.ttf",
-        "/system/fonts/NotoSansLao-Regular.ttf",
-        "/system/fonts/NotoSansMyanmar-Regular.ttf",
-    ] {
-        if let Ok(bytes) = std::fs::read(path) {
-            db.load_font_data(bytes);
-        }
-    }
-}
+const ANDROID_FALLBACK_FONTS: [&str; 21] = [
+    "/system/fonts/Roboto-Regular.ttf",
+    "/system/fonts/NotoSans-Regular.ttf",
+    "/system/fonts/NotoSansSymbols-Regular.ttf",
+    "/system/fonts/NotoSansSymbols2-Regular.ttf",
+    "/system/fonts/NotoSansMath-Regular.ttf",
+    "/system/fonts/NotoColorEmoji.ttf",
+    "/system/fonts/NotoSansArabic-Regular.ttf",
+    "/system/fonts/NotoSansHebrew-Regular.ttf",
+    "/system/fonts/NotoSansDevanagari-Regular.ttf",
+    "/system/fonts/NotoSansBengali-Regular.ttf",
+    "/system/fonts/NotoSansThai-Regular.ttf",
+    "/system/fonts/NotoSansTamil-Regular.ttf",
+    "/system/fonts/NotoSansTelugu-Regular.ttf",
+    "/system/fonts/NotoSansKannada-Regular.ttf",
+    "/system/fonts/NotoSansMalayalam-Regular.ttf",
+    "/system/fonts/NotoSansGujarati-Regular.ttf",
+    "/system/fonts/NotoSansGurmukhi-Regular.ttf",
+    "/system/fonts/NotoSansSinhala-Regular.ttf",
+    "/system/fonts/NotoSansKhmer-Regular.ttf",
+    "/system/fonts/NotoSansLao-Regular.ttf",
+    "/system/fonts/NotoSansMyanmar-Regular.ttf",
+];
 
 impl Default for TextEngine {
     fn default() -> Self {
@@ -504,8 +504,6 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
-        #[cfg(target_os = "android")]
-        load_android_fallbacks(&mut db);
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =
@@ -533,6 +531,33 @@ impl TextEngine {
         .unwrap_or_else(|| "monospace".into());
         let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
         let buffer = Buffer::new(&mut fonts, Metrics::new(16.0, 20.0));
+        // Reading the system fonts is tens of megabytes of disk work on a cold start.
+        // Do it beside the window setup and apply the result on the UI thread later.
+        #[cfg(target_os = "android")]
+        let fallback_rx = {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("rustify-fonts".into())
+                .spawn(move || {
+                    let t = std::time::Instant::now();
+                    let mut files = Vec::new();
+                    for path in ANDROID_FALLBACK_FONTS {
+                        if let Ok(bytes) = std::fs::read(path) {
+                            files.push(bytes);
+                        }
+                    }
+                    log::info!(
+                        "startup: system fallback fonts read in {} ms ({} files)",
+                        t.elapsed().as_millis(),
+                        files.len()
+                    );
+                    let _ = tx.send(files);
+                });
+            if let Err(e) = spawned {
+                log::warn!("startup: could not start the font thread: {e}");
+            }
+            Some(rx)
+        };
         Self {
             fonts,
             swash: SwashCache::new(),
@@ -557,6 +582,10 @@ impl TextEngine {
             atlas_size: ATLAS_SIZE,
             atlas_reset: false,
             grown: false,
+            #[cfg(target_os = "android")]
+            fallback_rx,
+            #[cfg(target_os = "android")]
+            cjk_rx: None,
         }
     }
 
@@ -577,10 +606,25 @@ impl TextEngine {
         let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
         let (_, mut db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
         #[cfg(target_os = "android")]
-        if locale.starts_with("zh") || locale.starts_with("ja") || locale.starts_with("ko") {
-            // The CJK fonts are large, so they load only when the interface needs them.
-            if let Ok(bytes) = std::fs::read("/system/fonts/NotoSansCJK-Regular.ttc") {
-                db.load_font_data(bytes);
+        if (locale.starts_with("zh") || locale.starts_with("ja") || locale.starts_with("ko"))
+            && self.cjk_rx.is_none()
+        {
+            // The CJK font is large, so read it beside the UI and apply it when it is there.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("rustify-cjk-font".into())
+                .spawn(move || {
+                    let t = std::time::Instant::now();
+                    match std::fs::read("/system/fonts/NotoSansCJK-Regular.ttc") {
+                        Ok(bytes) => {
+                            log::info!("startup: CJK system font read in {} ms ({} bytes)", t.elapsed().as_millis(), bytes.len());
+                            let _ = tx.send(bytes);
+                        }
+                        Err(e) => log::warn!("startup: no CJK system font: {e}"),
+                    }
+                });
+            if spawned.is_ok() {
+                self.cjk_rx = Some(rx);
             }
         }
         self.fonts = FontSystem::new_with_locale_and_db(locale.into(), db);
@@ -652,6 +696,38 @@ impl TextEngine {
     }
 
     pub(crate) fn begin_frame(&mut self, ppp: f32, time: f64) {
+        #[cfg(target_os = "android")]
+        {
+            let received = self.fallback_rx.as_ref().map(|rx| rx.try_recv());
+            match received {
+                Some(Ok(files)) => {
+                    let t = std::time::Instant::now();
+                    let count = files.len();
+                    for bytes in files {
+                        self.fonts.db_mut().load_font_data(bytes);
+                    }
+                    self.others.clear();
+                    self.layouts.clear();
+                    self.fallback_rx = None;
+                    log::info!("startup: system fallback fonts applied in {} ms ({count} files)", t.elapsed().as_millis());
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => self.fallback_rx = None,
+                _ => {}
+            }
+            let cjk = self.cjk_rx.as_ref().map(|rx| rx.try_recv());
+            match cjk {
+                Some(Ok(bytes)) => {
+                    let t = std::time::Instant::now();
+                    self.fonts.db_mut().load_font_data(bytes);
+                    self.others.clear();
+                    self.layouts.clear();
+                    self.cjk_rx = None;
+                    log::info!("startup: CJK system font applied in {} ms", t.elapsed().as_millis());
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => self.cjk_rx = None,
+                _ => {}
+            }
+        }
         self.frame += 1;
         self.time = time;
         if ppp != self.ppp {

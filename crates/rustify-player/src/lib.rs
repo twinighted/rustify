@@ -327,6 +327,8 @@ pub enum PlayerCommand {
     StopClip,
     SetBlockedArtists(Vec<String>),
     SetOutput(Option<String>),
+    /// Whether the app is in the foreground (Android keeps a lost output until it returns).
+    SetForeground(bool),
     ClearQueue,
     PlayNext(Track),
     AddToQueue(Track),
@@ -427,6 +429,10 @@ impl Player {
     /// Changes racing with that read can therefore wake it again.
     pub fn acknowledge_playback_change(&self) {
         self.playback_wake.acknowledge();
+    }
+    /// Tells the player whether the app is in the foreground.
+    pub fn set_foreground(&self, foreground: bool) {
+        self.send(PlayerCommand::SetForeground(foreground));
     }
 
     /// Cheap snapshot of the full player state.
@@ -1375,6 +1381,8 @@ struct Engine {
     auto_skips: u8,
     dj_levels: Vec<f32>,
     device_losses: Vec<Instant>,
+    /// False while the app is in the background on Android.
+    foreground: bool,
     coming: Option<ComingSong>,
     bypassed_from: Option<String>,
     preview: Option<preview::Preview>,
@@ -1443,6 +1451,7 @@ impl Engine {
             auto_skips: 0,
             dj_levels: Vec::new(),
             device_losses: Vec::new(),
+            foreground: true,
             coming: None,
             bypassed_from: None,
             preview: None,
@@ -2243,6 +2252,7 @@ impl Engine {
         let player = match output {
             Ok(p) => p,
             Err(e) => {
+                log::error!("audio: output open failed: {e}");
                 self.fail(format!("Audio output error: {e}"));
                 return;
             }
@@ -2291,6 +2301,7 @@ impl Engine {
             let target = ms.min(duration_ms);
             let _ = self.accept_seek(target, player.seek_ms(target), notify_seek);
         }
+        log::info!("audio: output started ({} ms, {} Hz, format {format}, backend {})", duration_ms, sample_rate, player.backend());
         self.publish();
         self.player = Some(player);
         self.run_active(duration_ms);
@@ -2667,6 +2678,27 @@ impl Engine {
                     self.publish();
                 }
             }
+            PlayerCommand::SetForeground(on) => {
+                let was = self.foreground;
+                self.foreground = on;
+                if on && !was {
+                    log::info!("audio: app returned to the foreground (player={}, playing={})", self.player.is_some(), self.state.playing);
+                    // Also recover if the output had already failed while the app was away.
+                    let audio_error = self.state.error.as_deref().is_some_and(|e| e.starts_with("Audio output error"));
+                    if self.player.is_none() && self.state.now_playing.is_some() && (self.state.playing || audio_error) {
+                        if audio_error {
+                            self.state.error = None;
+                            self.state.playing = true;
+                        }
+                        self.device_losses.clear();
+                        self.pending = self.state.now_playing.clone();
+                        self.pending_auto = false;
+                        return true;
+                    }
+                } else if !on && was {
+                    log::info!("audio: app went to the background (player={}, playing={})", self.player.is_some(), self.state.playing);
+                }
+            }
             PlayerCommand::Stop => {
                 self.pending = None;
                 self.defer_seek(None, false);
@@ -2961,6 +2993,16 @@ impl Engine {
             };
             // Open the output again at the same place: now, or on the next press of play.
             if player.is_lost() {
+                #[cfg(target_os = "android")]
+                if !self.foreground {
+                    // Android can take the audio device away while the app is not visible.
+                    // Keep the song and its place; it opens again when the app returns.
+                    log::warn!("audio: output lost in the background at {pos} ms; waiting for the foreground");
+                    self.player = None;
+                    self.defer_seek(Some(pos), false);
+                    return;
+                }
+                log::warn!("audio: output lost at {pos} ms; reopening");
                 self.reopen_output(pos);
                 return;
             }
@@ -3115,6 +3157,7 @@ impl Engine {
     /// or reconfigured, while refusing to loop on a device that keeps vanishing.
     fn reopen_output(&mut self, position_ms: u64) {
         const WINDOW: Duration = Duration::from_secs(15);
+        log::info!("audio: reopening output at {position_ms} ms");
         self.player = None;
         self.defer_seek(Some(position_ms), false);
         self.device_losses.retain(|at| at.elapsed() < WINDOW);
@@ -3124,6 +3167,7 @@ impl Engine {
             return;
         }
         if self.device_losses.len() > 4 {
+            log::error!("audio: output lost more than 4 times in 15 s");
             self.fail("Audio output error: the output device keeps disconnecting".into());
             return;
         }

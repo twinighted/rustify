@@ -301,6 +301,10 @@ This branch (`android-mobile`) adds a phone port of Rustify. It uses the same Ru
 - Drag to scroll with your finger. A short flick keeps the list moving.
 - The system back gesture closes the top panel, goes back to the previous page, then sends the app to the background. Playback keeps running in the background while Android allows it.
 - On Android the data folder is the app's private storage. The `RUSTIFY_DATA_DIR` environment variable overrides it.
+- The app draws edge to edge and pads its content with the real window insets from Android: status bar, display cutout, navigation bar and the keyboard. The top bar stays below the status bar, the player bar stays above the navigation bar, and Search moves above the keyboard.
+- The launcher icon is the Spotify mark on a pure black `#000000` background, with legacy and adaptive layers at every density. Android 12 and newer show the same icon on a black splash screen.
+- Startup reads settings, the offline cache and the system fallback fonts off the UI thread. Every stage is logged to logcat with the tag `Rustify` and a time in milliseconds; filter with `adb logcat -s Rustify`.
+- The window, surface and graphics device are rebuilt if Android destroys them or the first frame does not arrive. The player keeps the song and its place while the app is in the background and reopens the audio output when the app returns.
 
 ### Install the APK
 
@@ -325,9 +329,9 @@ The APK is written to `dist/android/Rustify-Mobile-0.2.2-arm64.apk`. The build s
 
 ### Limits of the Android port
 
-- It is tested by compilation and packaging only. It has not run on a phone yet.
-- There is no Android media notification or lock-screen control yet. Android may stop playback after the app stays in the background for some time. Use the in-app setting to keep the screen on if needed.
-- The Android status bar stays visible. The app is locked to portrait.
+- It is tested by compilation, packaging and the Poco X8 (Snapdragon 6 Gen 4). Layout details still need a check on other phones and Android versions.
+- There is no Android media notification or lock-screen control yet. Android may pause or stop playback when the app stays in the background for a long time; when you return, the app opens the audio output again at the same place.
+- The Android status bar stays visible, and the app is locked to portrait.
 - Desktop-only parts stay desktop-only: Discord Rich Presence, tray icon, self-update, Spotify Connect device list, global hotkeys, multi-window handoff.
 
 ## Building from source

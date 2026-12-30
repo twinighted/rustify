@@ -78,6 +78,7 @@ mkdir -p "$OUT/classes" "$OUT/dex" "$DIST"
     -I "$ANDROID_JAR" \
     --manifest android/AndroidManifest.xml \
     -R "$OUT/res.zip" \
+    --auto-add-overlay \
     --min-sdk-version 26 \
     --target-sdk-version 34 \
     --version-code "$VCODE" \

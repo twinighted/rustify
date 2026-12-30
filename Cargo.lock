@@ -3357,6 +3357,7 @@ dependencies = [
 name = "rustify-player"
 version = "0.2.2"
 dependencies = [
+ "log",
  "rustify-audio",
  "rustify-core",
  "serde",

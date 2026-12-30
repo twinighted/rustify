@@ -19,7 +19,7 @@
         android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="false"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/RustifyTheme">
 
         <activity
             android:name="io.github.twinighted.rustifymobile.RustifyActivity"
@@ -29,7 +29,7 @@
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode|navigation"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            android:theme="@style/RustifyTheme">
             <meta-data android:name="android.app.lib_name" android:value="rustify" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

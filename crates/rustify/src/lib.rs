@@ -105,7 +105,7 @@ enum Auth {
         base: String,
         end: Instant,
     },
-    Ready(AuthSession),
+    Ready(AuthSession, Box<session::DeskPreload>),
     Approved(login::StoredSession),
 }
 struct Rustify {
@@ -242,11 +242,10 @@ impl Rustify {
     fn poll_auth(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                Auth::Ready(s) => {
-                    self.desk = Some(Desk::new(s));
-                    self.login_since = None;
-                    self.proxy = None;
-                    self.auth = Auth::Checking;
+                Auth::Ready(s, preload) => {
+                    let t = Instant::now();
+                    self.adopt_desk(Desk::new_preloaded(s, *preload));
+                    log::info!("startup: desk built on the UI thread in {} ms", t.elapsed().as_millis());
                 }
                 Auth::Approved(s) => {
                     if login::save_stored_session(&s).is_ok() {
@@ -261,6 +260,29 @@ impl Rustify {
             }
         }
     }
+    /// Applies the parts of a new [`Desk`] that are thread-local to the UI thread.
+    fn adopt_desk(&mut self, mut d: Desk) {
+        // `Desk::new_preloaded` runs the small JSON and player setup on the UI thread,
+        // but disk data came from a worker thread. CSS colours are thread-local, so set
+        // them again here and rebuild the look that depends on them.
+        i18n::set(d.extra.language.unwrap_or_default());
+        css::set_colors(d.extra.palette().copied().unwrap_or_default());
+        css::set_backdrop(d.extra.theme_choice("background") == "From the theme", false);
+        rustify_core::spclient::set_audio_quality(d.extra.audio_quality);
+        let skin = d.extra.skin.unwrap_or_default();
+        #[cfg(not(feature = "lab"))]
+        {
+            d.look = Look::of(skin);
+        }
+        #[cfg(feature = "lab")]
+        {
+            d.look = if skin == Skin::Glass { lab::look() } else { Look::of(skin) };
+        }
+        self.desk = Some(d);
+        self.login_since = None;
+        self.proxy = None;
+        self.auth = Auth::Checking;
+    }
     fn connect(&mut self, device: bool) {
         // Only pairing is cut off. A check of the saved login may be about to store a new token,
         // and the old one is worth nothing then.
@@ -272,9 +294,20 @@ impl Rustify {
         self.rx = rx;
         self.auth = Auth::Checking;
         self.task = Some(tokio::spawn(async move {
+            let t = Instant::now();
             let event = if !device {
-                match AuthSession::from_default().await {
-                    Ok(s) => Auth::Ready(s),
+                // Read settings and the offline manifest beside the network check, off the UI thread.
+                let preload = tokio::task::spawn_blocking(session::preload_desk_data);
+                let session = AuthSession::from_default().await;
+                let preload = match preload.await {
+                    Ok(p) => p,
+                    Err(_) => session::preload_desk_data(),
+                };
+                let event = match session {
+                    Ok(s) => {
+                        log::info!("startup: sign-in restored in {} ms", t.elapsed().as_millis());
+                        Auth::Ready(s, Box::new(preload))
+                    }
                     // A saved login that merely couldn't be checked is still good.
                     Err(e)
                         if login::poll_retryable(&e)
@@ -283,7 +316,8 @@ impl Rustify {
                         Auth::Start(tr("Couldn't reach Spotify. Check your connection."))
                     }
                     Err(_) => Auth::Start(tr("Connect your Spotify account to get started.")),
-                }
+                };
+                event
             } else {
                 Self::pair(&tx).await
             };
@@ -341,7 +375,13 @@ impl Rustify {
         if t < 1. {
             ctx.request_repaint();
         }
-        welcome_panel("sign", ctx.screen, t, 0.).show(ctx, |ui| {
+        // Stay clear of the status bar, cutout and keyboard on a phone.
+        let safe = chrome::insets(ctx);
+        let usable = Rect {
+            min: vec2(ctx.screen.min.x + safe.left, ctx.screen.min.y + safe.top),
+            max: vec2(ctx.screen.max.x - safe.right, ctx.screen.max.y - safe.floor()),
+        };
+        welcome_panel("sign", usable, t, 0.).show(ctx, |ui| {
             let a = ui.available();
             let w = a.width();
             // The sign-in panel is narrower on a phone. Its form stacks in one column then.
@@ -615,12 +655,20 @@ impl App for Rustify {
         self.css.set_window(w.clone());
         self.window = Some(w);
         self.measure_display();
+        #[cfg(target_os = "android")]
+        if let Some(d) = self.desk.as_mut() {
+            d.player.set_foreground(true);
+        }
     }
     fn window_dropped(&mut self) {
         self.window = None;
         self.css.clear_window();
         self.mini = mini::MiniWindow::default();
         tray::set_visible(false);
+        #[cfg(target_os = "android")]
+        if let Some(d) = self.desk.as_mut() {
+            d.player.set_foreground(false);
+        }
     }
     fn woken(&mut self, ctx: &mut Context) {
         self.pump_tray(ctx);
@@ -644,7 +692,9 @@ impl App for Rustify {
         ctx.theme.accent = ACCENT;
         ctx.theme.body_size = 15.;
         ctx.theme.scroll_bars = true;
+        let fonts_at = Instant::now();
         load_fonts(ctx);
+        log::info!("startup: bundled fonts loaded in {} ms", fonts_at.elapsed().as_millis());
         self.apply_skin(ctx);
         ctx.theme.reduce_motion = self.stored_reduce;
         ctx.quality = Quality::Reduced;
@@ -656,7 +706,8 @@ impl App for Rustify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
-        ctx.request_repaint_after(Duration::from_millis(400));
+        // While the player is not built yet, wake more often so sign-in and setup finish promptly.
+        ctx.request_repaint_after(Duration::from_millis(if self.desk.is_none() { 80 } else { 400 }));
         ctx.text.set_locale(i18n::current().glyphs());
         if self.measure_display() {
             ctx.request_repaint()
@@ -842,6 +893,7 @@ impl App for Rustify {
 const APP_ID: &str = "io.github.davidonchik.Rustify";
 
 fn run_app(#[cfg(target_os = "android")] android: rust_glass::winit::platform::android::activity::AndroidApp) -> Result<(), String> {
+    let started = Instant::now();
     #[cfg(windows)]
     if let Some(result) = setup::startup() {
         return result;
@@ -873,9 +925,12 @@ fn run_app(#[cfg(target_os = "android")] android: rust_glass::winit::platform::a
         .build()
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
+    log::info!("startup: tokio runtime ready in {} ms", started.elapsed().as_millis());
+    let read_at = Instant::now();
     let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
+    log::info!("startup: interface settings read in {} ms", read_at.elapsed().as_millis());
     icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
     if let Some(e) = &mut stored {
         themes::convert(e);
@@ -949,7 +1004,12 @@ fn report_startup_error(error: &str) {
             );
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    {
+        log::error!("startup: Rustify couldn't start: {error}");
+        rust_glass::android_show_error(&format!("Rustify couldn't start: {error}"));
+    }
+    #[cfg(all(not(windows), not(target_os = "android")))]
     eprintln!("Rustify couldn’t start: {error}");
 }
 
@@ -986,24 +1046,45 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyActivity_o
 
 #[cfg(target_os = "android")]
 #[no_mangle]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_RustifyActivity_onNativeInsets(
+    _env: *mut core::ffi::c_void,
+    _this: *mut core::ffi::c_void,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    ime: i32,
+) {
+    rust_glass::android_set_insets(left, top, right, bottom, ime);
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
 pub extern "Rust" fn android_main(app: rust_glass::winit::platform::android::activity::AndroidApp) {
     use std::path::PathBuf;
+    rust_glass::android_mark_start();
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
             .with_tag("Rustify"),
     );
+    let t = Instant::now();
+    log::info!("startup: android_main entered");
     if let Some(files) = app.internal_data_path() {
         std::env::set_var("RUSTIFY_DATA_DIR", &files);
         let tmp = PathBuf::from(&files).join("tmp");
         let _ = std::fs::create_dir_all(&tmp);
         std::env::set_var("TMPDIR", tmp);
     }
+    log::info!("startup: data directory ready in {} ms", t.elapsed().as_millis());
     native::tune_allocator();
+    let lang_at = Instant::now();
     let _ = i18n::init_for_launch();
+    log::info!("startup: language loaded in {} ms", lang_at.elapsed().as_millis());
     if let Err(error) = run_app(app) {
         report_startup_error(&error);
     }
+    log::info!("startup: event loop returned after {} ms", t.elapsed().as_millis());
 }
 
 struct Desk {

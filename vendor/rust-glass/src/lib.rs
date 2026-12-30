@@ -63,7 +63,10 @@ pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIc
 #[cfg(not(target_os = "android"))]
 pub use app::run;
 #[cfg(target_os = "android")]
-pub use app::{android_finish, android_move_to_back, android_system_back, run_android};
+pub use app::{
+    android_finish, android_insets_physical, android_mark_start, android_move_to_back, android_set_insets,
+    android_show_error, android_system_back, run_android,
+};
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};
 pub use geometry::{Rect, Vec2, rect, vec2};

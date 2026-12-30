@@ -146,6 +146,47 @@ thread_local! {
     static LINE: RefCell<Option<Line>> = const { RefCell::new(None) };
 }
 
+/// Safe area between the app content and the screen edges, in points.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Insets {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    /// Height of the on-screen keyboard from the bottom edge; 0 when it is closed.
+    pub ime: f32,
+}
+
+impl Insets {
+    /// Space the content must stay above at the bottom: the keyboard when open, else the nav bar.
+    pub fn floor(self) -> f32 {
+        self.bottom.max(self.ime)
+    }
+}
+
+/// Real window insets from Android (status bar, cutout, navigation bar, keyboard).
+/// Before Android reports them, use a sensible fallback so the top bar is never under the status bar.
+#[cfg(target_os = "android")]
+pub fn insets(ctx: &Context) -> Insets {
+    let ppp = ctx.pixels_per_point.max(0.5);
+    let [l, t, r, b, ime] = rust_glass::android_insets_physical();
+    if ime < 0 {
+        // Android 8-10: the native window already fits between the system bars.
+        return Insets::default();
+    }
+    let (l, r, b, ime) = (l.max(0) as f32 / ppp, r.max(0) as f32 / ppp, b.max(0) as f32 / ppp, ime.max(0) as f32 / ppp);
+    // Fallback only until the first WindowInsets callback arrives: the status bar is
+    // always there, so a top of zero means the real value is not known yet.
+    let top = if t > 0 { t as f32 / ppp } else { 28. };
+    let bottom = if b > 0.5 || ime > 0.5 { b } else { 20. };
+    Insets { left: l, top, right: r, bottom, ime }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn insets(_ctx: &Context) -> Insets {
+    Insets::default()
+}
+
 /// How far a page stays below the top of the window. `own` is the room for the controls Rustify
 /// draws itself. macOS lays its title bar over the page instead, equally tall at any zoom.
 #[cfg(all(not(target_os = "macos"), not(target_os = "android")))]

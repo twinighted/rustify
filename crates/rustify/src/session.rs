@@ -278,6 +278,41 @@ fn what_was_asked_for_is_on_until_the_player_tells_of_it() {
 fn usual_sort(liked: bool) -> PlaylistSortSetting {
     if liked { PlaylistSortSetting::new(PlaylistSort::Added) } else { PlaylistSortSetting::default() }
 }
+/// Disk data for [`Desk::new_preloaded`], read ahead on a background thread so the UI does not wait.
+pub struct DeskPreload {
+    prefs: Preferences,
+    settings: Option<Vec<u8>>,
+    downloads: OfflineManifest,
+}
+
+/// Reads preferences, settings and the offline manifest (with its cache sweep) off the UI thread.
+pub fn preload_desk_data() -> DeskPreload {
+    let t = std::time::Instant::now();
+    let prefs = user_data::load_preferences();
+    let settings = user_data::read_settings(&extras_path());
+    let cache = AudioCache::new(
+        AudioCache::default_dir().dir(),
+        prefs.audio_cache_limit_mb.clamp(64, 16384) * 1024 * 1024,
+    );
+    let manifest = OfflineManifest::default_path();
+    let downloads = match OfflineManifest::try_load(&manifest) {
+        Ok(mut downloads) => {
+            if downloads.prune_missing(&cache) {
+                let _ = downloads.save_default();
+            }
+            downloads.cleanup_orphans(&cache);
+            downloads
+        }
+        // Keep the audio, it is reused if the playlist is downloaded again.
+        Err(_) => {
+            let _ = std::fs::copy(&manifest, manifest.with_extension("json.bak"));
+            OfflineManifest::default()
+        }
+    };
+    log::info!("startup: settings, preferences and offline cache read in {} ms", t.elapsed().as_millis());
+    DeskPreload { prefs, settings, downloads }
+}
+
 impl Desk {
     pub fn playlist_sort_for(&self, uri: &str, liked: bool) -> PlaylistSortSetting {
         if css::spotify() && self.mixes(uri) {
@@ -339,8 +374,14 @@ impl Desk {
         }
     }
     pub fn new(s: AuthSession) -> Self {
-        let mut prefs = user_data::load_preferences();
-        let mut extra: Extras = match user_data::read_settings(&extras_path()) {
+        Self::new_preloaded(s, preload_desk_data())
+    }
+
+    /// Like [`Desk::new`], using disk data that another thread already read.
+    pub fn new_preloaded(s: AuthSession, preload: DeskPreload) -> Self {
+        let t = std::time::Instant::now();
+        let DeskPreload { mut prefs, settings, mut downloads } = preload;
+        let mut extra: Extras = match settings {
             Some(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(extra) => extra,
                 Err(_) => {
@@ -404,21 +445,6 @@ impl Desk {
             AudioCache::default_dir().dir(),
             prefs.audio_cache_limit_mb.clamp(64, 16384) * 1024 * 1024,
         );
-        let manifest = OfflineManifest::default_path();
-        let downloads = match OfflineManifest::try_load(&manifest) {
-            Ok(mut downloads) => {
-                if downloads.prune_missing(&cache) {
-                    let _ = downloads.save_default();
-                }
-                downloads.cleanup_orphans(&cache);
-                downloads
-            }
-            // Keep the audio, it is reused if the playlist is downloaded again.
-            Err(_) => {
-                let _ = std::fs::copy(&manifest, manifest.with_extension("json.bak"));
-                OfflineManifest::default()
-            }
-        };
         let player = Player::spawn_with(s.clone(), cache);
         player.on_playback_change(tray::wake);
         let audio = player.snapshot();
@@ -546,6 +572,7 @@ impl Desk {
         if user_data::OWN_NAME.is_none() {
             d.updater.check(false)
         }
+        log::info!("startup: desk ready in {} ms", t.elapsed().as_millis());
         d
     }
     pub fn history_items(&self) -> Vec<RecentItem> {
