@@ -35,7 +35,7 @@ pub(super) fn settings_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Loo
                     glass_at(ui, ui.make_id(("set-g", g as u8)), rr, Corner::Capsule, mat, 1.0);
                     stroke(ui, rr.shrink(0.7), Corner::Capsule, 1.2, Color::white(0.3));
                     ui.painter().icon(vec2(rr.left() + 18.0, rr.center().y), 14.0, g.icon(), Color::white(0.7));
-                    text_l(ui, rr.left() + 28.0, rr.center().y, label, 12.5, Weight::Semibold, Color::white(0.86));
+                    text_l(ui, rr.left() + 28.0, rr.center().y, label, 12.5, Weight::Semibold, muted(0.86));
                 }
                 if resp.clicked() {
                     picked = Some(g);
@@ -81,7 +81,7 @@ pub(super) fn toggle_row(ui: &mut Ui, _look: Look, key: &'static str, title: &st
     let room = (w - 80.0).max(60.0);
     text_l(ui, tx, if desc.is_empty() { cy } else { cy - 10.0 }, &fit(title, ((room / 8.0) as usize).max(8)), 15.5, Weight::Semibold, ink());
     if !desc.is_empty() {
-        text_l(ui, tx, cy + 11.0, &fit(desc, ((room / 6.2) as usize).max(14)), 12.0, Weight::Regular, Color::white(0.58));
+        text_l(ui, tx, cy + 11.0, &fit(desc, ((room / 6.2) as usize).max(14)), 12.0, Weight::Regular, muted(0.58));
     }
     let track = rect(r.right() - 60.0, cy - 15.0, 52.0, 30.0);
     let t = ui.ctx.animate_bool(ui.make_id(("sw", key)), on, Tuning::SMOOTH).clamp(0.0, 1.0);
@@ -138,7 +138,6 @@ fn percent(v: f32) -> String {
 // ----- groups -----
 
 fn playback_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
-    let _ = look;
     section(ui, "PLAYBACK");
     if toggle_row(ui, look, "autoplay", "Autoplay", "Similar songs go on after the last one.", d.audio.autoplay) {
         d.player.set_autoplay(!d.audio.autoplay);
@@ -290,7 +289,7 @@ fn shortcut_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u
     stroke(ui, card.shrink(0.7), Corner::Radius(23.5), 1.2, Color::white(0.34));
     text_l(ui, card.left() + 16.0, card.top() + 22.0, "SHOWN ON HOME", 10.5, Weight::Semibold, accent());
     text_l(ui, card.left() + 16.0, card.top() + 46.0, &fit(&name, ((w - 40.0) / 10.0) as usize), 20.0, Weight::Bold, ink());
-    text_l(ui, card.left() + 16.0, card.top() + 68.0, &fit(&uri, ((w - 40.0) / 6.4) as usize), 11.5, Weight::Medium, Color::white(0.55));
+    text_l(ui, card.left() + 16.0, card.top() + 68.0, &fit(&uri, ((w - 40.0) / 6.4) as usize), 11.5, Weight::Medium, muted(0.55));
     ui.space(8.0);
     if action_row(ui, look, song_rgb(d), "pin-choose", "Change playlist", Icon::Pin) {
         m.pending_dest = Some(Dest::PickPinned);
@@ -505,7 +504,7 @@ pub(super) fn css_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     });
     ui.space(10.0);
 
-    let (_, unknown) = crate::css::parse_css_with_stats(&m.css_draft);
+    let unknown = crate::css::unknown(&m.css_draft).len();
     if unknown > 0 {
         note(ui, w - 8.0, &format!("{unknown} line(s) use names this version does not know. They are kept but not applied."));
         ui.space(4.0);

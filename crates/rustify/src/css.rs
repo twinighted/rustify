@@ -265,8 +265,58 @@ impl CustomTheme {
     }
 }
 
+/// The fields the phone reads from the listener's own CSS, kept small so it
+/// costs one cheap copy per lookup.
+#[derive(Clone, Copy)]
+pub struct PhoneCss {
+    pub accent: Option<Color>,
+    pub text: Option<Color>,
+    pub muted: Option<Color>,
+    pub faint: Option<Color>,
+    pub bg_top: Option<Color>,
+    pub bg_bottom: Option<Color>,
+    pub bg_glow: Option<Color>,
+    pub radius: Option<f32>,
+    pub cover_radius: Option<f32>,
+    pub button_radius: Option<f32>,
+    pub blur: Option<f32>,
+}
+
+impl PhoneCss {
+    const NONE: Self = Self {
+        accent: None,
+        text: None,
+        muted: None,
+        faint: None,
+        bg_top: None,
+        bg_bottom: None,
+        bg_glow: None,
+        radius: None,
+        cover_radius: None,
+        button_radius: None,
+        blur: None,
+    };
+
+    fn of(t: &CustomTheme) -> Self {
+        Self {
+            accent: t.accent,
+            text: t.text,
+            muted: t.muted,
+            faint: t.faint,
+            bg_top: t.bg_top,
+            bg_bottom: t.bg_bottom,
+            bg_glow: t.bg_glow,
+            radius: t.radius,
+            cover_radius: t.cover_radius,
+            button_radius: t.button_radius,
+            blur: t.blur,
+        }
+    }
+}
+
 thread_local! {
     static ACTIVE_THEME: RefCell<CustomTheme> = RefCell::new(CustomTheme::default());
+    static PHONE_CSS: Cell<PhoneCss> = const { Cell::new(PhoneCss::NONE) };
     /// What the listener's own file says, without the colors of the version below it.
     static OWN: Cell<CustomTheme> = Cell::new(CustomTheme::default());
     /// The chosen theme, below that file.
@@ -290,6 +340,11 @@ pub fn active() -> CustomTheme {
 /// What the listener's own CSS sets, with none of the colors of the version below it.
 pub fn own() -> CustomTheme {
     OWN.get()
+}
+
+/// The cached fields of the listener's own CSS that the phone draws with.
+pub fn phone_css() -> PhoneCss {
+    PHONE_CSS.with(Cell::get)
 }
 
 /// `own` colors over those of the version that is shown.
@@ -404,6 +459,7 @@ pub fn base_active() -> CustomTheme {
 
 pub fn set_active(theme: CustomTheme) {
     OWN.set(theme);
+    PHONE_CSS.set(PhoneCss::of(&theme));
     refresh_active();
 }
 

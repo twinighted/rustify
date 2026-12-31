@@ -17,8 +17,8 @@ mod settings;
 pub(super) const GREEN: u32 = 0x1ED760;
 
 /// The custom CSS theme the phone is using (empty when custom CSS is off).
-fn css_theme() -> crate::css::CustomTheme {
-    crate::css::own()
+fn css_theme() -> crate::css::PhoneCss {
+    crate::css::phone_css()
 }
 
 /// Accent colour from custom CSS, or the Spotify green.
@@ -56,6 +56,19 @@ pub(super) fn accent_grad(held: bool) -> (Color, Color) {
 /// Main text colour from custom CSS, or white.
 pub(super) fn ink() -> Color {
     css_theme().text.unwrap_or(Color::WHITE)
+}
+
+/// Secondary text colour: CSS --muted lifted enough to stay readable, or white at `alpha`.
+pub(super) fn muted(alpha: f32) -> Color {
+    match css_theme().muted {
+        Some(c) => c.alpha((alpha + (1.0 - alpha) * 0.45).clamp(0.6, 1.0)),
+        None => Color::white(alpha),
+    }
+}
+
+/// Corner for pill buttons: CSS --button-radius when set, else a full capsule.
+pub(super) fn pill_corner() -> Corner {
+    css_theme().button_radius.map_or(Corner::Capsule, |r| Corner::Radius(r.clamp(0.0, 64.0)))
 }
 
 /// Card and panel corner radius from custom CSS, or the given default.
@@ -835,10 +848,10 @@ pub(super) fn pill_button(
         PillKind::Accent => {
             let (a, b) = accent_grad(held);
             if held {
-                glow(ui, r, Corner::Capsule, 22.0, accent().alpha(0.7));
+                glow(ui, r, pill_corner(), 22.0, accent().alpha(0.7));
             }
-            grad(ui, r, Corner::Capsule, a, b, vec2(0., 1.));
-            stroke(ui, r.shrink(0.6), Corner::Capsule, 1.4, Color::white(0.6));
+            grad(ui, r, pill_corner(), a, b, vec2(0., 1.));
+            stroke(ui, r.shrink(0.6), pill_corner(), 1.4, Color::white(0.6));
             draw_label(ui, r, label, icon, 16.0, Weight::Bold, accent_ink());
         }
         PillKind::Glass | PillKind::Quiet => {
@@ -847,11 +860,11 @@ pub(super) fn pill_button(
             let alpha = if quiet { 0.8 } else { 0.9 };
             let tint_c = Color::hex(tint).alpha(if quiet { 0.14 } else { 0.24 });
             let mat = glass_mat(look, base, Some(tint_c), alpha);
-            glass_at(ui, ui.make_id(("pill", id)), r, Corner::Capsule, mat, alpha);
+            glass_at(ui, ui.make_id(("pill", id)), r, pill_corner(), mat, alpha);
             if held {
-                fill(ui, r, Corner::Capsule, Color::white(0.14));
+                fill(ui, r, pill_corner(), Color::white(0.14));
             }
-            stroke(ui, r.shrink(0.75), Corner::Capsule, 1.3, Color::white(if held { 0.62 } else { 0.38 }));
+            stroke(ui, r.shrink(0.75), pill_corner(), 1.3, Color::white(if held { 0.62 } else { 0.38 }));
             draw_label(ui, r, label, icon, 15.5, Weight::Semibold, ink());
         }
     }
@@ -948,9 +961,9 @@ pub(super) fn small_pill(
     match kind {
         PillKind::Accent => {
             let (a, b) = accent_grad(held);
-            glow(ui, r, Corner::Capsule, 18.0, accent().alpha(if held { 0.5 } else { 0.66 }));
-            grad(ui, r, Corner::Capsule, a, b, vec2(0.0, 1.0));
-            stroke(ui, r.shrink(0.7), Corner::Capsule, 1.4, Color::white(if held { 0.5 } else { 0.72 }));
+            glow(ui, r, pill_corner(), 18.0, accent().alpha(if held { 0.5 } else { 0.66 }));
+            grad(ui, r, pill_corner(), a, b, vec2(0.0, 1.0));
+            stroke(ui, r.shrink(0.7), pill_corner(), 1.4, Color::white(if held { 0.5 } else { 0.72 }));
             draw_label(ui, r, label, icon, 13.0, Weight::Bold, accent_ink());
         }
         PillKind::Glass | PillKind::Quiet => {
@@ -959,13 +972,13 @@ pub(super) fn small_pill(
             let alpha = if quiet { 0.8 } else { 0.9 };
             let tint = Color::hex(song).alpha(if quiet { 0.12 } else { 0.24 });
             let mat = glass_mat(look, base, Some(tint), alpha);
-            glow(ui, r, Corner::Capsule, 12.0, Color::hex(song).alpha(if held { 0.34 } else { 0.16 }));
-            glass_at(ui, ui.make_id(("spill", id)), r, Corner::Capsule, mat, alpha);
+            glow(ui, r, pill_corner(), 12.0, Color::hex(song).alpha(if held { 0.34 } else { 0.16 }));
+            glass_at(ui, ui.make_id(("spill", id)), r, pill_corner(), mat, alpha);
             if held {
-                fill(ui, r, Corner::Capsule, Color::white(0.14));
+                fill(ui, r, pill_corner(), Color::white(0.14));
             }
-            stroke(ui, r.shrink(0.75), Corner::Capsule, 1.3, Color::white(if held { 0.62 } else { 0.4 }));
-            draw_label(ui, r, label, icon, 13.0, Weight::Semibold, if quiet { Color::white(0.86) } else { ink() });
+            stroke(ui, r.shrink(0.75), pill_corner(), 1.3, Color::white(if held { 0.62 } else { 0.4 }));
+            draw_label(ui, r, label, icon, 13.0, Weight::Semibold, if quiet { muted(0.86) } else { ink() });
         }
     }
     resp.clicked()
@@ -1022,7 +1035,7 @@ pub(super) fn chips(ui: &mut Ui, look: Look, song: u32, key: &'static str, label
                 let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.12)), 0.8);
                 glass_at(ui, ui.make_id(("chip", key, i)), rr, Corner::Capsule, mat, 1.0);
                 stroke(ui, rr.shrink(0.65), Corner::Capsule, 1.1, Color::white(0.3));
-                text_c(ui, rr, &fit(labels[i], 16), 13.0, Weight::Medium, Color::white(0.82));
+                text_c(ui, rr, &fit(labels[i], 16), 13.0, Weight::Medium, muted(0.82));
             }
             if resp.clicked() && !on {
                 out = Some(i);
@@ -1546,7 +1559,7 @@ fn draw_mini(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, r: Rect) -> 
     let room = (r.right() - 96.0 - text_x).max(40.0);
     let max_chars = ((room / 8.6) as usize).max(6);
     text_l(ui, text_x, cy - 9.0, &fit(&title, max_chars), 15.5, Weight::Semibold, ink());
-    text_l(ui, text_x, cy + 10.0, &fit(&artist, max_chars + 3), 12.5, Weight::Regular, Color::white(0.68));
+    text_l(ui, text_x, cy + 10.0, &fit(&artist, max_chars + 3), 12.5, Weight::Regular, muted(0.68));
 
     // Like, then the round glass play button, both at the right.
     let pp_r = rect(r.right() - 50.0, r.center().y - 21.0, 42.0, 42.0);
@@ -1730,8 +1743,8 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
         action = Some(if sheet.is_some() { PlayerAction::CloseSheet } else { PlayerAction::ClosePlayer });
     }
     let from = if a.context_label.is_empty() { "Your queue".to_owned() } else { a.context_label.clone() };
-    text_cx(ui, cx, top + 13.0, "PLAYING FROM", 10.5, Weight::Semibold, Color::white(0.5));
-    text_cx(ui, cx, top + 29.0, &fit(&from, 24), 13.5, Weight::Semibold, Color::white(0.86));
+    text_cx(ui, cx, top + 13.0, "PLAYING FROM", 10.5, Weight::Semibold, muted(0.5));
+    text_cx(ui, cx, top + 29.0, &fit(&from, 24), 13.5, Weight::Semibold, muted(0.86));
     let liked = is_liked(d, &track.uri);
     if icon_button(ui, ui.make_id("pl-like"), rect(screen.right() - pad - 44.0, top, 44.0, 44.0), if liked { Icon::Heart } else { Icon::HeartOutline }, 22.0, liked, Some(song), look) {
         d.like(ui.ctx, &track);
@@ -1770,7 +1783,7 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
     };
     let max_chars = ((w / 11.5) as usize).max(10);
     text_l(ui, pad + 4.0, art_r.bottom() + 25.0, &fit(&title, max_chars), 24.0, Weight::Bold, ink());
-    text_l(ui, pad + 4.0, art_r.bottom() + 50.0, &fit(&artist, max_chars + 6), 15.0, Weight::Medium, Color::white(0.76));
+    text_l(ui, pad + 4.0, art_r.bottom() + 50.0, &fit(&artist, max_chars + 6), 15.0, Weight::Medium, muted(0.76));
 
     // Progress: slim bar, drag anywhere on it to seek.
     let dur = a.duration_ms.max(track.duration_ms);
@@ -1806,8 +1819,8 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
         fill(ui, Rect::from_center_size(knob, vec2(11.0, 11.0)), Corner::Capsule, Color::WHITE);
     }
     let ty = bar_y + 22.0;
-    text_l(ui, bar.left() + 2.0, ty, &mmss(pos), 12.5, Weight::Medium, Color::white(0.72));
-    text_r(ui, bar.right() - 2.0, ty, &mmss(dur), 12.5, Weight::Medium, Color::white(0.72));
+    text_l(ui, bar.left() + 2.0, ty, &mmss(pos), 12.5, Weight::Medium, muted(0.72));
+    text_r(ui, bar.right() - 2.0, ty, &mmss(dur), 12.5, Weight::Medium, muted(0.72));
 
     // Transport: round liquid-glass pills with glow and bright rims.
     let ctl_y = ty + 56.0;
@@ -1952,7 +1965,7 @@ fn draw_sheet(
             grad(ui, tr, Corner::Capsule, Color::white(0.30), Color::hex(song).alpha(0.42), vec2(0.0, 1.0));
             stroke(ui, tr.shrink(0.6), Corner::Capsule, 1.3, Color::white(0.6));
         }
-        text_c(ui, tr, t.label(), 14.5, if active { Weight::Bold } else { Weight::Medium }, if active { ink() } else { Color::white(0.62) });
+        text_c(ui, tr, t.label(), 14.5, if active { Weight::Bold } else { Weight::Medium }, if active { ink() } else { muted(0.62) });
         if resp.clicked() && !active {
             switch_to = Some(*t);
         }
@@ -1978,7 +1991,7 @@ fn draw_sheet(
             ui.in_rect("sheet-lyrics", body, |ui| match page.as_deref() {
                 Some(Page::Lyrics(l)) => {
                     if l.lines.is_empty() {
-                        text_cx(ui, body.center().x, body.top() + 40.0, "No lyrics for this song.", 15.0, Weight::Medium, Color::white(0.62));
+                        text_cx(ui, body.center().x, body.top() + 40.0, "No lyrics for this song.", 15.0, Weight::Medium, muted(0.62));
                     } else {
                         let active = playback::active_line(l, pos);
                         ScrollArea::new().id("lyrics-scroll").show(ui, |ui| {
@@ -2008,9 +2021,9 @@ fn draw_sheet(
                 Some(_) => {}
                 None => {
                     if let Some(e) = err {
-                        text_cx(ui, body.center().x, body.top() + 40.0, friendly(e), 14.0, Weight::Medium, Color::white(0.66));
+                        text_cx(ui, body.center().x, body.top() + 40.0, friendly(e), 14.0, Weight::Medium, muted(0.66));
                     } else {
-                        text_cx(ui, body.center().x, body.top() + 40.0, "Loading lyrics…", 14.5, Weight::Medium, Color::white(0.66));
+                        text_cx(ui, body.center().x, body.top() + 40.0, "Loading lyrics…", 14.5, Weight::Medium, muted(0.66));
                     }
                 }
             });
@@ -2043,8 +2056,8 @@ fn draw_sheet(
                     text_l(ui, 2.0, 16.0, "Next up", 17.0, Weight::Bold, ink());
                     ui.space(26.0);
                     if upcoming.is_empty() {
-                        text_l(ui, 2.0, 24.0, "Nothing is next.", 14.0, Weight::Medium, Color::white(0.62));
-                        text_l(ui, 2.0, 46.0, if autoplay { "Autoplay will pick similar songs." } else { "Turn on autoplay in Audio settings." }, 13.0, Weight::Regular, Color::white(0.5));
+                        text_l(ui, 2.0, 24.0, "Nothing is next.", 14.0, Weight::Medium, muted(0.62));
+                        text_l(ui, 2.0, 46.0, if autoplay { "Autoplay will pick similar songs." } else { "Turn on autoplay in Audio settings." }, 13.0, Weight::Regular, muted(0.5));
                         ui.space(50.0);
                     }
                     for (i, item) in upcoming.iter().enumerate() {
@@ -2066,8 +2079,8 @@ fn draw_sheet(
                         d.cover(ui, ar, &art, true, Icon::Music);
                         let max_chars = (((rr.width() - 110.0) / 8.0) as usize).max(6);
                         text_l(ui, ar.right() + 10.0, rr.center().y - 9.0, &fit(&title, max_chars), 14.5, Weight::Semibold, ink());
-                        text_l(ui, ar.right() + 10.0, rr.center().y + 9.0, &fit(&artist, max_chars + 3), 12.0, Weight::Regular, Color::white(0.62));
-                        text_r(ui, rr.right() - 4.0, rr.center().y, &mmss(dur), 12.0, Weight::Regular, Color::white(0.55));
+                        text_l(ui, ar.right() + 10.0, rr.center().y + 9.0, &fit(&artist, max_chars + 3), 12.0, Weight::Regular, muted(0.62));
+                        text_r(ui, rr.right() - 4.0, rr.center().y, &mmss(dur), 12.0, Weight::Regular, muted(0.55));
                         if resp.clicked() {
                             play_index = Some(i);
                         }
@@ -2104,7 +2117,7 @@ fn draw_sheet(
                                 &TextStyle::new(13.5).weight(Weight::Regular).wrap(full_w - 8.0),
                             );
                             let row = ui.allocate_response(vec2(full_w, l.size.y + 6.0), Sense::Hover).rect;
-                            ui.painter().text(vec2(row.left() + 4.0, row.top()), &l, Color::white(0.62));
+                            ui.painter().text(vec2(row.left() + 4.0, row.top()), &l, muted(0.62));
                             ui.space(6.0);
                         }
                         for (who, text) in &messages {
@@ -2228,11 +2241,11 @@ fn draw_sheet(
                         text_l(ui, 4.0, 18.0, &format!("Stops in {s}"), 15.0, Weight::Semibold, accent());
                         ui.space(28.0);
                     } else {
-                        text_l(ui, 4.0, 16.0, "Stops playback after the chosen time.", 13.5, Weight::Regular, Color::white(0.62));
+                        text_l(ui, 4.0, 16.0, "Stops playback after the chosen time.", 13.5, Weight::Regular, muted(0.62));
                         ui.space(26.0);
                     }
                     if !playing {
-                        text_l(ui, 4.0, 14.0, "Start a song first. The timer is never armed while paused.", 13.0, Weight::Medium, Color::white(0.64));
+                        text_l(ui, 4.0, 14.0, "Start a song first. The timer is never armed while paused.", 13.0, Weight::Medium, muted(0.64));
                         ui.space(28.0);
                     }
                     let full_w = ui.available_width();
@@ -2354,7 +2367,7 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
             );
         }
         text_cx(ui, cx, cy0 + 78.0, "Rustify", 42.0, Weight::Bold, ink());
-        text_cx(ui, cx, cy0 + 110.0, "Spotify in liquid glass", 14.0, Weight::Medium, Color::white(0.62));
+        text_cx(ui, cx, cy0 + 110.0, "Spotify in liquid glass", 14.0, Weight::Medium, muted(0.62));
         let y = cy0 + 160.0;
 
         if proxy.is_none() {
@@ -2366,14 +2379,14 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
                 }
                 Auth::Waiting { code, url, base, end } => {
                     text_cx(ui, cx, y, "Connect Spotify", 24.0, Weight::Bold, ink());
-                    text_cx(ui, cx, y + 30.0, "Enter this code on the pairing page.", 13.5, Weight::Regular, Color::white(0.66));
+                    text_cx(ui, cx, y + 30.0, "Enter this code on the pairing page.", 13.5, Weight::Regular, muted(0.66));
                     let box_r = rect(x, y + 52.0, w, 86.0);
                     let mat = glass_mat(look, Material::REGULAR, Some(accent().alpha(0.22)), 0.9);
                     let br = card_radius(26.0);
                     glass_at(ui, ui.make_id("login-code"), box_r, Corner::Radius(br), mat, 1.0);
                     stroke(ui, box_r.shrink(0.8), Corner::Radius((br - 0.5).max(1.0)), 1.2, Color::white(0.34));
                     text_cx(ui, cx, box_r.center().y, code, 38.0, Weight::Bold, accent());
-                    text_cx(ui, cx, box_r.bottom() + 22.0, base, 12.5, Weight::Medium, Color::white(0.58));
+                    text_cx(ui, cx, box_r.bottom() + 22.0, base, 12.5, Weight::Medium, muted(0.58));
                     let open_r = rect(x, box_r.bottom() + 46.0, w, 54.0);
                     if pill_button(ui, ui.make_id("login-open"), open_r, "Open in browser", Some(Icon::Link), PillKind::Accent, None, look) {
                         if url.starts_with("https://") {
@@ -2403,7 +2416,7 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
                     text_cx(ui, cx, y, "Welcome", 26.0, Weight::Bold, ink());
                     let l = ui.layout_text(msg, &TextStyle::new(14.0).wrap(w));
                     let py = y + 28.0;
-                    ui.painter().text(vec2((cx - l.size.x * 0.5).round(), py), &l, Color::white(0.7));
+                    ui.painter().text(vec2((cx - l.size.x * 0.5).round(), py), &l, muted(0.7));
                     let sign_r = rect(x, py + l.size.y + 22.0, w, 56.0);
                     if pill_button(ui, ui.make_id("login-signin"), sign_r, "Sign in with Spotify", Some(Icon::Play), PillKind::Accent, None, look) {
                         action = LoginAction::SignIn;
@@ -2454,15 +2467,20 @@ mod tests {
         assert!(accent_ink().r < 0.1 && accent_ink().g < 0.1);
         let (top, bottom) = accent_grad(false);
         assert!(top.r > accent().r && bottom.r < accent().r);
-        let (theme, _) =
-            crate::css::parse_css_with_stats(":root { --accent: #ff0000; --text: #00ff00; --radius: 0; }");
+        let (theme, _) = crate::css::parse_css_with_stats(
+            ":root { --accent: #ff0000; --text: #00ff00; --radius: 0; --muted: #aabbcc; --button-radius: 12; }",
+        );
         crate::css::set_active(theme);
         assert_eq!(accent_rgb(), 0xff0000);
         let t = ink();
         assert!(t.g > 0.99 && t.r < 0.01 && t.b < 0.01);
         assert!(accent_ink().r > 0.9 && accent_ink().g > 0.9, "red accent needs light ink");
         assert!(card_radius(32.0) == 0.0);
+        let m = muted(0.6);
+        assert!((m.b - 0.8).abs() < 0.02 && m.a > 0.7);
+        assert!(matches!(pill_corner(), Corner::Radius(r) if (r - 12.0).abs() < 0.01));
         crate::css::set_active(crate::css::CustomTheme::default());
+        assert!(matches!(pill_corner(), Corner::Capsule));
         assert_eq!(accent_rgb(), GREEN);
     }
 
