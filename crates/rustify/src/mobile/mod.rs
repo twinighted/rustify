@@ -457,6 +457,7 @@ impl Rustify {
             if signed_out {
                 platform_media_stop();
                 self.mobile.media_key = None;
+                reset_login_look();
                 self.desk = None;
                 self.auth = Auth::Start(tr("Sign in to listen on this device."));
             }
@@ -663,7 +664,12 @@ impl Rustify {
 /// loads at a track boundary, so the service and wake lock hold across it.
 /// A paused song keeps its notification so the lock screen and a headset can
 /// resume it; a stopped or finished song removes it.
-fn media_key(a: &PlayerState) -> Option<(String, bool, u64, u64, u64)> {
+fn media_key(a: &PlayerState, remote: bool) -> Option<(String, bool, u64, u64, u64)> {
+    // Another Connect device drives playback: the phone shows no local
+    // notification, neither playing nor paused.
+    if remote {
+        return None;
+    }
     let on = a.is_on();
     if !on && !a.paused {
         return None;
@@ -677,7 +683,8 @@ fn media_sync(m: &mut Mobile, d: &mut Desk) {
     // The notification and foreground service belong to the phone's own
     // player only. Music playing on another Connect device needs neither a
     // wake lock nor audio focus here.
-    let Some(key) = media_key(&d.local) else {
+    let remote = !d.v.connect_remote.is_empty();
+    let Some(key) = media_key(&d.local, remote) else {
         if m.media_key.take().is_some() {
             platform_media_stop();
         }
@@ -2349,9 +2356,18 @@ fn proxy_panel(ui: &mut Ui, form: &mut proxy::Form, panel: Rect, look: Look) -> 
 
 /// The saved interface switches (reduce motion, blur, blend) for the sign-in
 /// screen, read once before a desk exists.
+static LOGIN_SAVED: std::sync::Mutex<Option<Look>> = std::sync::Mutex::new(None);
+
 fn login_look() -> Look {
-    static SAVED: std::sync::OnceLock<Extras> = std::sync::OnceLock::new();
-    Look::of(SAVED.get_or_init(crate::session::read_saved_extras))
+    let mut slot = LOGIN_SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    *slot.get_or_insert_with(|| Look::of(&crate::session::read_saved_extras()))
+}
+
+/// The next sign-in screen reads the saved switches again.
+fn reset_login_look() {
+    if let Ok(mut slot) = LOGIN_SAVED.lock() {
+        *slot = None;
+    }
 }
 
 fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -> LoginAction {
@@ -2486,29 +2502,32 @@ mod tests {
     #[test]
     fn media_key_follows_local_state_boundaries_and_seeks() {
         let mut a = PlayerState::default();
-        assert_eq!(media_key(&a), None);
+        assert_eq!(media_key(&a, false), None);
         a.now_playing = Some(Track { uri: "spotify:track:x".to_owned(), ..Track::default() });
         a.playing = true;
-        let playing = media_key(&a).expect("playing track has a key");
+        let playing = media_key(&a, false).expect("playing track has a key");
         assert!(playing.1);
+        // Another Connect device drives playback: no local notification.
+        assert_eq!(media_key(&a, true), None);
         // Pausing keeps the notification (paused session) so it can resume.
         a.playing = false;
-        assert_eq!(media_key(&a), None);
+        assert_eq!(media_key(&a, false), None);
         a.paused = true;
-        let paused = media_key(&a).expect("paused song keeps its notification");
+        let paused = media_key(&a, false).expect("paused song keeps its notification");
         assert!(!paused.1);
+        assert_eq!(media_key(&a, true), None, "remote device hides paused local session");
         // Resuming flips the key back to playing.
         a.paused = false;
         a.playing = true;
-        assert_eq!(media_key(&a), Some(playing.clone()));
+        assert_eq!(media_key(&a, false), Some(playing.clone()));
         // Loading the next song at a boundary keeps the key on.
         a.audio_loading = true;
-        let loading = media_key(&a).expect("loading boundary keeps the key");
+        let loading = media_key(&a, false).expect("loading boundary keeps the key");
         assert!(loading.1);
         // A seek bumps the key so the notification position is pushed again.
         a.audio_loading = false;
         a.seek_serial = a.seek_serial.wrapping_add(1);
-        assert_ne!(media_key(&a), Some(playing));
+        assert_ne!(media_key(&a, false), Some(playing));
     }
 
     #[test]

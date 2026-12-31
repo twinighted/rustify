@@ -64,9 +64,14 @@ class PlaybackService : Service() {
             positionMs: Long
         ): Boolean {
             if (!playing && !running) {
-                // Nothing is active: make sure no stale notification is left.
+                // Nothing is active: make sure no stale notification is left
+                // and cancel a startForegroundService that is still queued.
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 nm?.cancel(NOTIF_ID)
+                try {
+                    context.stopService(Intent(context, PlaybackService::class.java))
+                } catch (_: Throwable) {
+                }
                 return true
             }
             val i = Intent(context, PlaybackService::class.java).setAction(ACTION_UPDATE)
