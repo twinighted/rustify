@@ -400,7 +400,10 @@ fn audio_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32)
     if action_row(ui, look, song_rgb(d), "a-connect", "Spotify Connect", Icon::Devices) {
         m.pending_dest = Some(Dest::Connect);
     }
-    if toggle_row(ui, look, "a-discord", "Discord status", "Shows the song you play on Discord.", d.extra.discord) {
+    // Discord has no local socket on a phone, so the switch is desktop only.
+    if !cfg!(target_os = "android")
+        && toggle_row(ui, look, "a-discord", "Discord status", "Shows the song you play on Discord.", d.extra.discord)
+    {
         d.extra.discord ^= true;
         d.discord_changed();
         d.save();

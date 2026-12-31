@@ -634,7 +634,7 @@ impl Desk {
         if !cfg!(test) {
             d.jobs.dj_access();
         }
-        if d.extra.own_presence() && !cfg!(test) {
+        if d.extra.own_presence() && !cfg!(test) && !cfg!(target_os = "android") {
             d.presence = discord::spawn();
             d.v.own_presence = true;
         }
@@ -1789,6 +1789,14 @@ impl Desk {
     /// Saves a change of the Discord settings. The first one counts at once, more of them in a row
     /// only when the listener has decided: Discord passes on five changes in 20 seconds.
     pub fn discord_changed(&mut self) {
+        // No Discord socket on a phone: nothing to schedule, nothing to poll.
+        if cfg!(target_os = "android") {
+            self.v.discord_due = None;
+            self.v.own_presence = false;
+            self.presence = None;
+            self.save();
+            return;
+        }
         let now = Instant::now();
         let last = self.v.discord_changed.replace(now);
         let more = last.is_some_and(|at| now - at < DISCORD_SETTLES);
@@ -1818,6 +1826,7 @@ impl Desk {
     }
     pub fn sync_discord(&mut self) {
         if cfg!(target_os = "android") {
+            self.v.discord_due = None;
             return;
         }
         if self.v.discord_due.is_some_and(|at| at <= Instant::now()) {
@@ -2768,7 +2777,8 @@ impl Desk {
         if ctx.time > 0.5 {
             self.v.snapshot_ready = true
         }
-        if ctx.time - self.v.saved_at > 6. && self.local.is_playing() {
+        // Phones save when playback pauses or the app sleeps, not every few seconds.
+        if ctx.time - self.v.saved_at > 6. && self.local.is_playing() && !cfg!(target_os = "android") {
             self.save();
             self.v.saved_at = ctx.time
         }

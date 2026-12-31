@@ -7,6 +7,68 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// No request is waited for longer than this. A stalled network never answers by itself.
 const PATIENCE: Duration = Duration::from_secs(40);
+/// Largest Canvas file kept, and the whole disk cache it lives in.
+const CANVAS_MAX: usize = 24 * 1024 * 1024;
+const CANVAS_DISK_CAP: u64 = 64 * 1024 * 1024;
+
+fn canvas_cache_file(info: &canvas::CanvasInfo) -> Option<std::path::PathBuf> {
+    let url = info.url.as_deref().filter(|u| !u.is_empty())?;
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in url.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    Some(
+        rustify_core::user_data::data_dir()
+            .join("cache")
+            .join("canvas")
+            .join(format!("{hash:016x}.bin")),
+    )
+}
+
+fn canvas_disk_load(info: &canvas::CanvasInfo) -> Option<Vec<u8>> {
+    let path = canvas_cache_file(info)?;
+    let data = std::fs::read(&path).ok()?;
+    if data.is_empty() || data.len() > CANVAS_MAX {
+        return None;
+    }
+    Some(data)
+}
+
+fn canvas_disk_save(info: &canvas::CanvasInfo, bytes: &[u8]) {
+    let Some(path) = canvas_cache_file(info) else { return };
+    if bytes.len() > CANVAS_MAX {
+        return;
+    }
+    let Some(dir) = path.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() || std::fs::write(&path, bytes).is_err() {
+        return;
+    }
+    // Keep the folder under its cap by dropping the oldest files first.
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            Some((meta.modified().ok()?, meta.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total > CANVAS_DISK_CAP {
+        files.sort_by_key(|f| f.0);
+        for (_, len, old) in files {
+            if total <= CANVAS_DISK_CAP {
+                break;
+            }
+            if old != path && std::fs::remove_file(&old).is_ok() {
+                total = total.saturating_sub(len);
+            }
+        }
+    }
+}
 
 /// The answer, or `None` when it failed or did not come in time.
 async fn in_time<T, E>(work: impl Future<Output = Result<T, E>>) -> Option<T> {
@@ -803,13 +865,28 @@ impl Jobs {
         let j = self.clone();
         tokio::spawn(async move {
             let frames = async {
-                let bytes = canvas::download_canvas(&j.api, &info).await.ok()?;
-                if bytes.len() > 24 * 1024 * 1024 {
+                // A Canvas already seen is read from the disk cache, so a
+                // pause, resume or app switch downloads it only once.
+                let cached = {
+                    let info = info.clone();
+                    tokio::task::spawn_blocking(move || canvas_disk_load(&info)).await.ok().flatten()
+                };
+                let (bytes, fetch) = match cached {
+                    Some(bytes) => (bytes, false),
+                    None => (canvas::download_canvas(&j.api, &info).await.ok()?, true),
+                };
+                if bytes.len() > CANVAS_MAX {
                     return None;
                 }
-                tokio::task::spawn_blocking(move || decode_canvas(bytes))
-                    .await
-                    .ok()?
+                let info = fetch.then(|| info.clone());
+                tokio::task::spawn_blocking(move || {
+                    if let Some(info) = &info {
+                        canvas_disk_save(info, &bytes);
+                    }
+                    decode_canvas(bytes)
+                })
+                .await
+                .ok()?
             }
             .await
             .unwrap_or_default();

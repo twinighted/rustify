@@ -455,7 +455,7 @@ impl Rustify {
             // the notification, the sleep timer and the session stay right
             // without a background timer.
             d.sleep_poll(None);
-            if d.v.sleep.is_some() && !d.audio.is_playing() {
+            if d.v.sleep.is_some() && !d.audio.is_on() {
                 d.clear_sleep(None);
             }
             if d.audio.is_playing() && d.audio.now_playing.is_some() {
@@ -482,7 +482,7 @@ impl Rustify {
             d.mix_tick();
             d.audio = a;
             d.sleep_poll(None);
-            if d.v.sleep.is_some() && !d.audio.is_playing() {
+            if d.v.sleep.is_some() && !d.audio.is_on() {
                 d.clear_sleep(None);
             }
             if d.audio.is_playing() && d.audio.now_playing.is_some() {
@@ -1138,8 +1138,9 @@ fn before(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, back: bool) -> bool {
 }
 
 fn after(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, delay: Option<u64>) {
-    // A sleep timer is never armed while playback is paused or stopped.
-    if d.v.sleep.is_some() && !d.audio.is_playing() {
+    // A sleep timer is never armed while playback is paused or stopped;
+    // loading the next song still counts as playing.
+    if d.v.sleep.is_some() && !d.audio.is_on() {
         d.clear_sleep(None);
     }
     media_sync(m, d);
