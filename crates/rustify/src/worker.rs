@@ -1182,14 +1182,14 @@ fn download_error(e: &SpotifyError) -> String {
 
 // Only short public Canvas clips. No audio, network protocols or persistent files.
 // Native NV12 uploads reuse one GPU texture for the whole loop. The phone
-// decodes at 216x384 so a full 8 second Canvas stays under 20 MB of frames,
+// decodes at 192x340 so a full 8 second Canvas stays near 15 MB of frames,
 // inside the phone's memory budget; desktop keeps 288x512.
 #[cfg(target_os = "android")]
-pub const VW: u32 = 216;
+pub const VW: u32 = 192;
 #[cfg(not(target_os = "android"))]
 pub const VW: u32 = 288;
 #[cfg(target_os = "android")]
-pub const VH: u32 = 384;
+pub const VH: u32 = 340;
 #[cfg(not(target_os = "android"))]
 pub const VH: u32 = 512;
 pub const FPS: f64 = 20.;

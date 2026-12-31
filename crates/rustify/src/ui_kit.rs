@@ -1708,8 +1708,8 @@ struct ImageEntry {
 // Base RGBA surfaces, before GPU mipmaps, which add a third. Keep the memory
 // cache small; older covers reload quickly from the on-disk cover cache.
 /// Phones keep a tighter cover cache than desktops.
-const ART_BUDGET: usize = if cfg!(target_os = "android") { 20 * 1024 * 1024 } else { 64 * 1024 * 1024 };
-const MAX_ART_IMAGES: usize = if cfg!(target_os = "android") { 32 } else { 96 };
+const ART_BUDGET: usize = if cfg!(target_os = "android") { 16 * 1024 * 1024 } else { 64 * 1024 * 1024 };
+const MAX_ART_IMAGES: usize = if cfg!(target_os = "android") { 28 } else { 96 };
 const MAX_PENDING_ART: usize = 16;
 /// Covers are kept no larger than this until one is shown larger. A power of two, because older
 /// GPUs round textures with mipmaps up to one: 640 pixels take as much memory as 1024.

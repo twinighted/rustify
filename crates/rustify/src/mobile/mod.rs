@@ -661,9 +661,14 @@ impl Rustify {
 /// What the phone's media notification depends on: track, on state, track
 /// start, seek serial and duration. `is_on` stays true while the next song
 /// loads at a track boundary, so the service and wake lock hold across it.
+/// A paused song keeps its notification so the lock screen and a headset can
+/// resume it; a stopped or finished song removes it.
 fn media_key(a: &PlayerState) -> Option<(String, bool, u64, u64, u64)> {
     let on = a.is_on();
-    let t = a.now_playing.as_ref().filter(|_| on)?;
+    if !on && !a.paused {
+        return None;
+    }
+    let t = a.now_playing.as_ref()?;
     let dur = if a.duration_ms > 0 { a.duration_ms } else { t.duration_ms };
     Some((t.uri.clone(), on, a.playback_generation, a.seek_serial, dur))
 }
@@ -672,14 +677,14 @@ fn media_sync(m: &mut Mobile, d: &mut Desk) {
     // The notification and foreground service belong to the phone's own
     // player only. Music playing on another Connect device needs neither a
     // wake lock nor audio focus here.
-    let a = d.local.clone();
-    let Some(key) = media_key(&a) else {
+    let Some(key) = media_key(&d.local) else {
         if m.media_key.take().is_some() {
             platform_media_stop();
         }
         return;
     };
-    let on = true;
+    let a = &d.local;
+    let on = key.1;
     let t = a.now_playing.as_ref().expect("media_key has a track");
     let dur = key.4;
     if m.media_key.as_ref() == Some(&key) {
@@ -2486,16 +2491,22 @@ mod tests {
         a.playing = true;
         let playing = media_key(&a).expect("playing track has a key");
         assert!(playing.1);
-        // Paused stops the notification.
+        // Pausing keeps the notification (paused session) so it can resume.
         a.playing = false;
         assert_eq!(media_key(&a), None);
+        a.paused = true;
+        let paused = media_key(&a).expect("paused song keeps its notification");
+        assert!(!paused.1);
+        // Resuming flips the key back to playing.
+        a.paused = false;
+        a.playing = true;
+        assert_eq!(media_key(&a), Some(playing.clone()));
         // Loading the next song at a boundary keeps the key on.
         a.audio_loading = true;
         let loading = media_key(&a).expect("loading boundary keeps the key");
         assert!(loading.1);
         // A seek bumps the key so the notification position is pushed again.
         a.audio_loading = false;
-        a.playing = true;
         a.seek_serial = a.seek_serial.wrapping_add(1);
         assert_ne!(media_key(&a), Some(playing));
     }
