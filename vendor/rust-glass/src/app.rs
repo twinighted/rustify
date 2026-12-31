@@ -1231,9 +1231,12 @@ impl<A: App> Host<A> {
             // Back closes the keyboard before it reaches the app. The insets
             // tell us it is gone; drop the focus so the next tap opens it
             // again instead of leaving the field focused with no keyboard.
+            // A keyboard that hides itself on Done/Enter is not a dismissal:
+            // that frame's Enter still submits the field.
+            let enter = events.iter().any(|e| matches!(e, Event::Key(Key::Enter)));
             if android::ime_visible() {
                 live.ime_seen = true;
-            } else if live.ime_seen && self.ctx.ime_area.is_some() {
+            } else if live.ime_seen && self.ctx.ime_area.is_some() && !enter {
                 live.ime_seen = false;
                 self.ctx.set_focus(None);
                 self.ctx.request_repaint();

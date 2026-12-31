@@ -361,6 +361,8 @@ impl Rustify {
             if back {
                 if self.proxy.is_some() {
                     self.proxy = None;
+                    ctx.set_focus(None);
+                    ctx.request_repaint();
                 } else {
                     rust_glass::move_to_back();
                 }

@@ -243,11 +243,17 @@ internal object Shell {
                 imeMulti = multi
                 (v as? ImeView)?.multi = multi
                 val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                v.requestFocus()
                 // A fresh connection starts with no composing text, so a word
                 // left half composed in one field never touches the next one.
-                imm?.restartInput(v)
-                v.requestFocus()
-                imm?.showSoftInput(v, 0)
+                try {
+                    imm?.restartInput(v)
+                } catch (_: Throwable) {
+                }
+                try {
+                    imm?.showSoftInput(v, 0)
+                } catch (_: Throwable) {
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "showIme", t)
             }
