@@ -489,3 +489,51 @@ pub fn artwork(ui: &mut Ui, a: Rect, audio: &PlayerState) {
     };
     mark::logo(ui, a.center(), size * 0.74, time, level);
 }
+
+impl Desk {
+    /// Phone: what the DJ sheet lists as ideas, after "Let DJ pick".
+    pub(crate) fn dj_phone_ideas() -> &'static [&'static str] {
+        SUGGESTIONS
+    }
+
+    /// Phone: asks DJ for a set. `prompt` is a suggestion or the listener's
+    /// words; `None` lets DJ pick. Does nothing when DJ is busy.
+    pub(crate) fn dj_phone_ask(&mut self, ctx: &mut Context, prompt: Option<String>) {
+        if self.dj_access != Some(true) {
+            if self.dj_access.is_none() {
+                self.jobs.dj_access();
+            }
+            ctx.toast(Some(Icon::Warning), tr(rustify_core::dj::UNAVAILABLE));
+            return;
+        }
+        if self.dj.busy() {
+            return;
+        }
+        self.dj_load(ctx, false, prompt);
+    }
+
+    /// Phone: (thinking, last messages, DJ speaking now). Messages are
+    /// `(who, text)`: 0 the listener, 1 DJ, 2 a note.
+    pub(crate) fn dj_phone_state(&self) -> (bool, Vec<(u8, String)>, bool) {
+        let thinking = self.dj.busy() || self.dj.thread.thinking.is_some();
+        let messages = self
+            .dj
+            .thread
+            .list
+            .iter()
+            .rev()
+            .take(6)
+            .rev()
+            .map(|m| {
+                let who = match m.who {
+                    thread::Who::You => 0u8,
+                    thread::Who::Dj => 1,
+                    thread::Who::Note => 2,
+                };
+                (who, m.text.clone())
+            })
+            .collect();
+        let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
+        (thinking, messages, speaking)
+    }
+}

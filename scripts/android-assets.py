@@ -8,6 +8,7 @@ adaptive icon layers as VectorDrawables.
 
 Run from the repository root: python3 scripts/android-assets.py
 """
+import bisect
 import math
 import os
 import re
@@ -176,42 +177,68 @@ def write_png(path, width, height, rgba):
         f.write(data)
 
 
+def row_crossings(poly, y):
+    """Sorted x positions where the polygon's edges cross the scan line y."""
+    xs = []
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y):
+            xs.append(xi + (y - yi) * (xj - xi) / (yj - yi))
+        j = i
+    xs.sort()
+    return xs
+
+
+def inside_x(xs, x):
+    """Even-odd inside test from sorted crossings of one scan line."""
+    return (len(xs) - bisect.bisect_right(xs, x)) % 2 == 1
+
+
 def raster_logo(size, tile):
     """Rasterises the launcher icon. With `tile` the whole square is green and the
-    waves keep their place in the mark; without it the green disc touches the edges."""
+    waves keep their place in the mark; without it the green disc sits on a clear
+    background, so the launcher shows a circle and never a green square."""
     ss = 4
     out = bytearray(size * size * 4)
     scale = 168.0 / size
+    # Coverage per pixel: (green, black, alpha) accumulated over the sub-samples.
     for py in range(size):
-        for px in range(size):
-            r = g = b = a = 0
-            for sy in range(ss):
+        g = [0] * size
+        k = [0] * size
+        a = [0] * size
+        for sy in range(ss):
+            y = (py + (sy + 0.5) / ss) * scale
+            disc_xs = row_crossings(DISC, y)
+            wave_xs = [row_crossings(w, y) for w in ALL_WAVES]
+            for px in range(size):
                 for sx in range(ss):
                     x = (px + (sx + 0.5) / ss) * scale
-                    y = (py + (sy + 0.5) / ss) * scale
+                    waves = any(inside_x(xs, x) for xs in wave_xs if xs)
                     if tile:
-                        col = BLACK if in_waves(x, y) else GREEN
-                        al = 255
-                    else:
-                        if not inside(DISC, x, y):
-                            col, al = (0, 0, 0), 0
-                        elif in_waves(x, y):
-                            col, al = BLACK, 255
+                        a[px] += 1
+                        if waves:
+                            k[px] += 1
                         else:
-                            col, al = GREEN, 255
-                    r += col[0] * al
-                    g += col[1] * al
-                    b += col[2] * al
-                    a += al
-            n = ss * ss
+                            g[px] += 1
+                    elif inside_x(disc_xs, x):
+                        a[px] += 1
+                        if waves:
+                            k[px] += 1
+                        else:
+                            g[px] += 1
+        n = ss * ss
+        for px in range(size):
             idx = (py * size + px) * 4
-            if a == 0:
+            an = a[px]
+            if an == 0:
                 out[idx:idx + 4] = b"\x00\x00\x00\x00"
             else:
-                out[idx] = r // a
-                out[idx + 1] = g // a
-                out[idx + 2] = b // a
-                out[idx + 3] = a // n
+                out[idx] = (GREEN[0] * g[px]) // an
+                out[idx + 1] = (GREEN[1] * g[px]) // an
+                out[idx + 2] = (GREEN[2] * g[px]) // an
+                out[idx + 3] = (an * 255) // n
     return out
 
 
@@ -231,18 +258,23 @@ def main():
     os.makedirs(os.path.join(RES, "mipmap-anydpi-v33"), exist_ok=True)
     os.makedirs(ASSETS, exist_ok=True)
 
-    # Adaptive icon: the launcher shows a 72 dp circle of the 108 dp layers, so the waves
-    # are scaled to the mark's proportions inside a 72 dp disc (radius 36 = 84 * 3/7).
+    # Adaptive icon: the launcher shows a 72 dp circle of the 108 dp layers. The
+    # foreground holds the whole mark: a green disc (radius 36 dp) with the black
+    # waves, and a clear background outside the disc. The background layer is
+    # transparent, so the launcher draws the circle and never a green square.
     scale = 36.0 / 84.0
     off = 54.0 - 84.0 * scale
+    disc_path = (
+        '        <path android:fillColor="#1ED760" android:pathData="%s" />\n' % polygon_path(DISC)
+    )
     waves = "\n".join(
         '        <path android:fillColor="#000000" android:pathData="%s" />' % polygon_path(w)
         for w in WAVES
     )
     fg = (
         '    <group android:translateX="%.5f" android:translateY="%.5f"\n'
-        '        android:scaleX="%.7f" android:scaleY="%.7f">\n%s\n    </group>\n'
-        % (off, off, scale, scale, waves)
+        '        android:scaleX="%.7f" android:scaleY="%.7f">\n%s%s\n    </group>\n'
+        % (off, off, scale, scale, disc_path, waves)
     )
     with open(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), "w") as f:
         f.write(vector_drawable(108, 108, 108, 108, fg))
@@ -280,7 +312,7 @@ def main():
     for density, size in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):
         folder = os.path.join(RES, "mipmap-" + density)
         os.makedirs(folder, exist_ok=True)
-        write_png(os.path.join(folder, "ic_launcher.png"), size, size, raster_logo(size, tile=True))
+        write_png(os.path.join(folder, "ic_launcher.png"), size, size, raster_logo(size, tile=False))
 
     # Splash mask for the GPU shader: 512 x 512, white where the waves are.
     mask_size = 512
@@ -288,21 +320,33 @@ def main():
     mask = bytearray(mask_size * mask_size)
     scale = 168.0 / mask_size
     for py in range(mask_size):
-        for px in range(mask_size):
-            hit = 0
-            for sy in range(ss):
+        hits = [0] * mask_size
+        for sy in range(ss):
+            y = (py + (sy + 0.5) / ss) * scale
+            wave_xs = [row_crossings(w, y) for w in ALL_WAVES]
+            for px in range(mask_size):
                 for sx in range(ss):
                     x = (px + (sx + 0.5) / ss) * scale
-                    y = (py + (sy + 0.5) / ss) * scale
-                    if in_waves(x, y):
-                        hit += 1
-            mask[py * mask_size + px] = (hit * 255) // (ss * ss)
+                    if any(inside_x(xs, x) for xs in wave_xs if xs):
+                        hits[px] += 1
+        for px in range(mask_size):
+            mask[py * mask_size + px] = (hits[px] * 255) // (ss * ss)
     with open(os.path.join(ASSETS, "splash_waves.r8"), "wb") as f:
         f.write(mask)
 
     # Small preview of the mark for quick checks.
     preview = raster_logo(192, tile=False)
     write_png(os.path.join(ASSETS, "logo_preview.png"), 192, 192, preview)
+    # The adaptive icon as the launcher composes it: the whole 108 dp layer is shown at
+    # 4x (432 px); the green disc is the 72 dp visible circle in the middle.
+    layer = raster_logo(288, tile=False)
+    side = 432
+    composed = bytearray(side * side * 4)
+    ox = (side - 288) // 2
+    for y in range(288):
+        dst = ((y + ox) * side + ox) * 4
+        composed[dst:dst + 288 * 4] = layer[y * 288 * 4:(y + 1) * 288 * 4]
+    write_png(os.path.join(ASSETS, "launcher_adaptive_preview.png"), side, side, composed)
     print("wrote Android icons and splash mask")
 
 

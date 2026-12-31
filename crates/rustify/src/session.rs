@@ -611,6 +611,7 @@ impl Desk {
             pending: None,
             art: Art::default(),
             movie: Default::default(),
+            mobile_canvas: false,
             mixer: Default::default(),
             friends: Default::default(),
             themes: Default::default(),
@@ -2789,19 +2790,25 @@ impl Desk {
             .as_ref()
             .map(|t| t.uri.as_str())
             .unwrap_or_default();
+        let android = cfg!(target_os = "android");
         if uri != self.movie.uri {
             self.movie.clear(ctx);
             self.movie.uri = uri.to_owned();
-            if !cfg!(windows) || !uri.starts_with("spotify:track:") {
+            if !(cfg!(windows) || android) || !uri.starts_with("spotify:track:") {
                 self.movie.available = Some(false);
             }
         }
         let can_canvas =
-            cfg!(windows) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
+            (cfg!(windows) || android) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
         let song_sheet = self.v.pane == Pane::Queue && self.song_first();
-        let visible = (self.v.pane == Pane::Details || song_sheet || self.v.expanded && self.v.stage.mode == 0)
-            && !ctx.software_renderer()
-            && !uri.is_empty();
+        let visible = if android {
+            // The phone shows Canvas only in the full song player, with no sheet over it.
+            self.mobile_canvas && self.extra.canvas && !uri.is_empty()
+        } else {
+            (self.v.pane == Pane::Details || song_sheet || self.v.expanded && self.v.stage.mode == 0)
+                && !ctx.software_renderer()
+                && !uri.is_empty()
+        };
         // Look up Canvas metadata as soon as a track starts, so opening Now Playing does not
         // depend on the first request completing. Failures are retried instead of cached as
         // "unavailable", which used to last until the next track change.
@@ -2816,7 +2823,8 @@ impl Desk {
         }
         if !visible || !self.extra.canvas {
             // Let the closing animation finish and avoid decoding again on a quick reopen.
-            if !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
+            // The phone frees the frames at once when the player closes or the app hides.
+            if android || !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
                 self.movie.release_video(ctx);
             }
             return;

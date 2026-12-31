@@ -510,6 +510,11 @@ const TEMPLATE_CSS: &str = r#"/* Rustify Custom CSS — changes apply immediatel
  */
 "#;
 
+/// The example style sheet, for the phone's CSS editor.
+pub fn template() -> &'static str {
+    TEMPLATE_CSS
+}
+
 pub fn ensure_template(path: &Path) {
     if !path.exists() {
         if let Some(parent) = path.parent() {
@@ -666,6 +671,11 @@ impl CssWatcher {
             return;
         }
         self.started = true;
+        // Android: no polling thread. The file is read when custom CSS is turned
+        // on and again when the phone's CSS editor saves it (`reload`).
+        if cfg!(target_os = "android") {
+            return;
+        }
         let path = self.path.clone();
         let tx = self.tx.clone();
         let window = self.window.clone();
@@ -715,6 +725,11 @@ impl CssWatcher {
                     std::thread::sleep(Duration::from_millis(180));
                 }
             });
+    }
+
+    /// Makes the next `poll` read the file again, without a watcher thread.
+    pub fn reload(&mut self) {
+        self.loaded = false;
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {

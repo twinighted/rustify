@@ -56,24 +56,26 @@ impl Tab {
 pub(super) enum Dest {
     Route(Route),
     Downloads,
-    Equalizer,
     Connect,
     PickPinned,
+    Css,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SheetTab {
     Lyrics,
     Queue,
+    Dj,
     Timer,
 }
 
 impl SheetTab {
-    const ALL: [SheetTab; 3] = [SheetTab::Lyrics, SheetTab::Queue, SheetTab::Timer];
+    const ALL: [SheetTab; 4] = [SheetTab::Lyrics, SheetTab::Queue, SheetTab::Dj, SheetTab::Timer];
     fn label(self) -> &'static str {
         match self {
             SheetTab::Lyrics => "Lyrics",
             SheetTab::Queue => "Queue",
+            SheetTab::Dj => "DJ",
             SheetTab::Timer => "Timer",
         }
     }
@@ -186,6 +188,16 @@ pub(crate) struct Mobile {
     vol_last: f32,
     pos: PosSync,
     pulse_phase: f32,
+    pl_down: bool,
+    pl_start_y: f32,
+    pl_drag: bool,
+    pl_dy: f32,
+    pub(super) dj_draft: String,
+    // Phone-only pages.
+    pub(super) css_draft: String,
+    pub(super) css_loaded: bool,
+    pub(super) css_reload: bool,
+    pub(super) proxy_open: bool,
     // Service sync.
     media_key: Option<(String, bool)>,
     asked_notifications: bool,
@@ -223,6 +235,15 @@ impl Default for Mobile {
             vol_last: 0.0,
             pos: PosSync::default(),
             pulse_phase: 0.0,
+            pl_down: false,
+            pl_start_y: 0.0,
+            pl_drag: false,
+            pl_dy: 0.0,
+            dj_draft: String::new(),
+            css_draft: String::new(),
+            css_loaded: false,
+            css_reload: false,
+            proxy_open: false,
             media_key: None,
             asked_notifications: false,
             desk_ready: false,
@@ -288,6 +309,9 @@ impl Rustify {
         }
         let back = std::mem::take(&mut ctx.input.back);
         self.css.set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
+        if std::mem::take(&mut self.mobile.css_reload) {
+            self.css.reload();
+        }
         self.css.poll();
         css::apply_to_context(ctx, ACCENT);
 
@@ -295,7 +319,7 @@ impl Rustify {
             ctx.theme.reduce_motion = d.extra.reduce;
         }
         if self.desk.is_some() {
-            let Rustify { desk, mobile, .. } = self;
+            let Rustify { desk, mobile, proxy, .. } = self;
             let d = desk.as_mut().unwrap();
             if !mobile.desk_ready {
                 mobile.desk_ready = true;
@@ -304,7 +328,7 @@ impl Rustify {
             let handled_back = before(ctx, mobile, d, back);
             let _ = handled_back;
             d.tick(ctx);
-            let delay = draw(ctx, mobile, d);
+            let delay = draw(ctx, mobile, d, proxy);
             after(ctx, mobile, d, delay);
         } else {
             let action = draw_login(ctx, &self.auth, &mut self.proxy);
@@ -337,6 +361,17 @@ impl Rustify {
             if back {
                 rust_glass::move_to_back();
             }
+        }
+        if self.desk.as_ref().is_some_and(|d| d.v.reconnect) {
+            if let Some(d) = self.desk.as_mut() {
+                self.stored_zoom = d.extra.zoom;
+                self.stored_reduce = d.extra.reduce;
+                self.stored_skin = d.extra.skin;
+                d.shutdown(ctx);
+            }
+            self.desk = None;
+            self.auth = Auth::Start(tr("Connecting to Spotify…"));
+            self.connect(false);
         }
     }
 
@@ -414,11 +449,19 @@ impl Rustify {
         self.shutdown();
     }
 
-    pub(crate) fn mobile_sleep(&mut self, _ctx: &mut Context) {
+    pub(crate) fn mobile_sleep(&mut self, ctx: &mut Context) {
+        // Free the Canvas frames and the decoder while the screen is away.
+        if let Some(d) = self.desk.as_mut() {
+            d.mobile_canvas = false;
+            d.movie.release_video(ctx);
+        }
         // No finger is on the glass while the screen is away.
         self.mobile.bar_down = false;
         self.mobile.bar_drag = false;
         self.mobile.seek_frac = None;
+        self.mobile.pl_down = false;
+        self.mobile.pl_drag = false;
+        self.mobile.pl_dy = 0.0;
     }
 
     pub(crate) fn mobile_awake(&mut self, ctx: &mut Context) {
@@ -642,10 +685,6 @@ pub(super) fn glass_mat(look: Look, base: Material, tint: Option<Color>, _alpha:
 pub(super) fn glass_at(ui: &mut Ui, id: Id, r: Rect, corner: impl Into<Corner>, mat: Material, alpha: f32) {
     let corner: Corner = corner.into();
     let alpha = alpha.clamp(0.05, 1.0);
-    if alpha >= 0.999 {
-        glass_at(ui, id, r, corner, mat, 1.0);
-        return;
-    }
     let mut g = Glass::new(r, corner, mat).opacity(alpha);
     let _ = ui.ctx.prepare_glass(id, &mut g, false);
     ui.painter().glass(&g);
@@ -720,6 +759,103 @@ fn draw_label(ui: &mut Ui, r: Rect, label: &str, icon: Option<Icon>, size: f32, 
     }
     let y = (cy - l.size.y * 0.5).round();
     ui.painter().text(vec2((x + iw).round(), y), &l, color);
+}
+
+/// A round liquid-glass pill button with a glow and a bright rim. The accent
+/// kind is the main action (play or pause): green glass with a song-colour glow.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn round_glass_button(
+    ui: &mut Ui,
+    id: Id,
+    center: Vec2,
+    diameter: f32,
+    icon: Icon,
+    icon_size: f32,
+    kind: PillKind,
+    active: bool,
+    song: u32,
+    look: Look,
+) -> bool {
+    let r = Rect::from_center_size(center, vec2(diameter, diameter));
+    let resp = ui.interact(id, r, Sense::Click);
+    let held = resp.held || resp.pressed;
+    match kind {
+        PillKind::Accent => {
+            glow(ui, r.shrink(diameter * 0.06), Corner::Capsule, diameter * 0.3, Color::hex(song).alpha(if held { 0.5 } else { 0.72 }));
+            let (a, b) = if held {
+                (Color::hex(0x23CC68), Color::hex(0x0FA642))
+            } else {
+                (Color::hex(0x2BE477), Color::hex(0x12B24A))
+            };
+            grad(ui, r, Corner::Capsule, a, b, vec2(0.0, 1.0));
+            stroke(ui, r.shrink(1.0), Corner::Capsule, 2.0, Color::white(if held { 0.55 } else { 0.82 }));
+            ui.painter().icon(center, icon_size, icon, Color::black(0.92));
+        }
+        PillKind::Glass | PillKind::Quiet => {
+            let quiet = matches!(kind, PillKind::Quiet);
+            let base = if quiet { Material::CLEAR } else { Material::REGULAR };
+            let tint = Color::hex(song).alpha(if active { 0.44 } else if quiet { 0.14 } else { 0.22 });
+            let mat = glass_mat(look, base, Some(tint), 0.92);
+            let glow_a = if active { 0.5 } else if held { 0.36 } else { 0.2 };
+            glow(ui, r, Corner::Capsule, diameter * 0.16, Color::hex(song).alpha(glow_a));
+            glass_at(ui, ui.make_id(("rbtn", id)), r, Corner::Capsule, mat, 0.92);
+            if active {
+                grad(ui, r, Corner::Capsule, Color::white(0.26), Color::hex(song).alpha(0.36), vec2(0.0, 1.0));
+                glow(ui, r, Corner::Capsule, diameter * 0.14, Color::hex(song).alpha(0.45));
+            }
+            if held {
+                fill(ui, r, Corner::Capsule, Color::white(0.14));
+            }
+            stroke(
+                ui,
+                r.shrink(0.9),
+                Corner::Capsule,
+                if active { 1.9 } else { 1.4 },
+                Color::white(if active { 0.8 } else if held { 0.62 } else { 0.42 }),
+            );
+            ui.painter().icon(center, icon_size, icon, Color::WHITE);
+        }
+    }
+    resp.clicked()
+}
+
+/// A compact glass pill: an icon and a short label, for a row of four actions.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn small_pill(
+    ui: &mut Ui,
+    id: Id,
+    r: Rect,
+    label: &str,
+    icon: Option<Icon>,
+    kind: PillKind,
+    song: u32,
+    look: Look,
+) -> bool {
+    let resp = ui.interact(id, r, Sense::Click);
+    let held = resp.held || resp.pressed;
+    match kind {
+        PillKind::Accent => {
+            glow(ui, r, Corner::Capsule, 18.0, Color::hex(song).alpha(if held { 0.5 } else { 0.66 }));
+            grad(ui, r, Corner::Capsule, Color::hex(0x2BE477), Color::hex(0x12B24A), vec2(0.0, 1.0));
+            stroke(ui, r.shrink(0.7), Corner::Capsule, 1.4, Color::white(if held { 0.5 } else { 0.72 }));
+            draw_label(ui, r, label, icon, 13.0, Weight::Bold, Color::black(0.9));
+        }
+        PillKind::Glass | PillKind::Quiet => {
+            let quiet = matches!(kind, PillKind::Quiet);
+            let base = if quiet { Material::CLEAR } else { Material::REGULAR };
+            let alpha = if quiet { 0.8 } else { 0.9 };
+            let tint = Color::hex(song).alpha(if quiet { 0.12 } else { 0.24 });
+            let mat = glass_mat(look, base, Some(tint), alpha);
+            glow(ui, r, Corner::Capsule, 12.0, Color::hex(song).alpha(if held { 0.34 } else { 0.16 }));
+            glass_at(ui, ui.make_id(("spill", id)), r, Corner::Capsule, mat, alpha);
+            if held {
+                fill(ui, r, Corner::Capsule, Color::white(0.14));
+            }
+            stroke(ui, r.shrink(0.75), Corner::Capsule, 1.3, Color::white(if held { 0.62 } else { 0.4 }));
+            draw_label(ui, r, label, icon, 13.0, Weight::Semibold, if quiet { Color::white(0.86) } else { Color::WHITE });
+        }
+    }
+    resp.clicked()
 }
 
 /// A square or round icon button, optionally highlighted in the accent colour.
@@ -907,6 +1043,11 @@ fn before(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, back: bool) -> bool {
     if !back {
         return false;
     }
+    if m.proxy_open {
+        m.proxy_open = false;
+        ctx.request_repaint();
+        return true;
+    }
     if m.player_open {
         if m.sheet.is_some() {
             m.sheet = None;
@@ -963,7 +1104,7 @@ fn pulse_runs(d: &Desk) -> bool {
     d.extra.pulse_on && !d.extra.reduce && (!d.extra.freeze_paused || d.audio.is_playing())
 }
 
-fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk) -> Option<u64> {
+fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, proxy: &mut Option<proxy::Form>) -> Option<u64> {
     let screen = ctx.screen;
     let ins = ctx.insets;
     let (top_t, bot_t) = bg_targets(d);
@@ -981,7 +1122,15 @@ fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk) -> Option<u64> {
         m.player_open = false;
         m.sheet = None;
     }
-    let busy = d.audio.audio_loading || !d.loading.is_empty() || d.download.is_some() || m.pending_uri.is_some() || !d.art.settled();
+    d.mobile_canvas = full_player && m.sheet.is_none();
+    let canvas_busy = full_player && m.sheet.is_none() && d.extra.canvas && d.movie.busy();
+    let busy = d.audio.audio_loading
+        || !d.loading.is_empty()
+        || d.download.is_some()
+        || m.pending_uri.is_some()
+        || !d.art.settled()
+        || canvas_busy
+        || d.dj.busy();
     let look = Look::of(&d.extra);
     let bar_alpha = d.extra.bar_alpha();
     let pulse_on = d.extra.pulse_on && !d.extra.reduce && d.extra.pulse_speed > 0;
@@ -1081,7 +1230,7 @@ fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk) -> Option<u64> {
 
     let mut delay: Option<u64> = if busy { Some(40) } else { None };
     if playing {
-        let target = if full_player { 20 } else { 40 };
+        let target = if full_player { 33 } else { 40 };
         delay = Some(delay.map_or(target, |v| v.min(target)));
     }
     if pulse_on && pulse_runs(d) && !ctx.theme.reduce_motion {
@@ -1134,6 +1283,46 @@ fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk) -> Option<u64> {
             );
         }
     });
+    if m.proxy_open {
+        let mut close = false;
+        let mut applied = false;
+        region(ctx, "proxy-overlay", screen, |ui| {
+            fill(ui, screen, Corner::Radius(0.0), Color::black(0.72));
+            let pw = (screen.width() - 56.0).min(400.0);
+            let x = (screen.width() - pw) * 0.5;
+            let panel = rect(x, ins.top + 150.0, pw, 380.0);
+            let mat = glass_mat(look, Material::THICK, None, 0.96);
+            glass_at(ui, ui.make_id("mobile-proxy"), panel, Corner::Radius(28.0), mat, 1.0);
+            stroke(ui, panel.shrink(0.8), Corner::Radius(27.5), 1.2, Color::white(0.34));
+            text_l(ui, panel.left() + 18.0, panel.top() + 28.0, "Proxy settings", 20.0, Weight::Bold, Color::WHITE);
+            let form = proxy.get_or_insert_with(proxy::Form::default);
+            form.mode(ui, rect(panel.left() + 18.0, panel.top() + 52.0, panel.width() - 36.0, 38.0));
+            ui.in_rect(
+                "mproxy-fields",
+                rect(panel.left() + 18.0, panel.top() + 102.0, panel.width() - 36.0, 140.0),
+                |ui| form.fields(ui),
+            );
+            let apply_r = rect(panel.left() + 18.0, panel.top() + 256.0, panel.width() - 36.0, 48.0);
+            let ready = form.ready();
+            let did = ui.add_enabled(ready, |ui| {
+                pill_button(ui, ui.make_id("mproxy-apply"), apply_r, "Apply and reconnect", None, PillKind::Accent, None, look)
+            }) && form.apply(ui.ctx);
+            if did {
+                applied = true;
+                close = true;
+            }
+            let cancel_r = rect(panel.left() + 18.0, panel.top() + 310.0, panel.width() - 36.0, 42.0);
+            if pill_button(ui, ui.make_id("mproxy-cancel"), cancel_r, "Cancel", None, PillKind::Quiet, None, look) {
+                close = true;
+            }
+        });
+        if close {
+            m.proxy_open = false;
+            if applied {
+                d.v.reconnect = true;
+            }
+        }
+    }
     delay
 }
 
@@ -1355,9 +1544,59 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
     let pad = 22.0;
     let w = screen.width() - pad * 2.0;
     let cx = screen.center().x;
-    let top = ins.top + 14.0;
+    let base_top = ins.top + 14.0;
+    let base_header_bottom = base_top + 50.0;
+    let art_size = w.min((bottom - base_header_bottom - 280.0).max(180.0)).min(420.0);
 
-    // Header row: close chevron, where it plays from, like.
+    // Swipe down to the mini player: a drag that starts on the art or the top centre.
+    if sheet.is_none() {
+        let drag_zone = rect(
+            screen.left() + pad + 50.0,
+            base_top,
+            w - 100.0,
+            (base_header_bottom - base_top) + 6.0 + art_size,
+        );
+        if ui.ctx.input.pressed {
+            if let Some(p) = ui.ctx.input.pointer {
+                if drag_zone.contains(p) {
+                    m.pl_down = true;
+                    m.pl_start_y = p.y;
+                    m.pl_drag = false;
+                    m.pl_dy = 0.0;
+                }
+            }
+        }
+        if m.pl_down {
+            if let Some(p) = ui.ctx.input.pointer {
+                let dy = (p.y - m.pl_start_y).max(0.0);
+                if !m.pl_drag && dy > 10.0 {
+                    m.pl_drag = true;
+                }
+                if m.pl_drag {
+                    m.pl_dy = dy;
+                }
+            }
+            if !ui.ctx.input.down || ui.ctx.input.released {
+                m.pl_down = false;
+                let close = m.pl_drag && m.pl_dy > 96.0;
+                if close {
+                    action = Some(PlayerAction::ClosePlayer);
+                } else {
+                    m.pl_drag = false;
+                    m.pl_dy = 0.0;
+                }
+            }
+        }
+    } else {
+        m.pl_down = false;
+        m.pl_drag = false;
+        m.pl_dy = 0.0;
+    }
+    let shift = if m.pl_drag { m.pl_dy } else { 0.0 };
+    let top = base_top + shift;
+    let header_bottom = base_header_bottom + shift;
+
+    // Header row: close chevron, where it plays from, favourite.
     if icon_button(ui, ui.make_id("pl-close"), rect(pad, top, 44.0, 44.0), Icon::ChevronDown, 22.0, false, Some(song), look) {
         action = Some(if sheet.is_some() { PlayerAction::CloseSheet } else { PlayerAction::ClosePlayer });
     }
@@ -1369,36 +1608,45 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
         d.like(ui.ctx, &track);
     }
 
-    let header_bottom = top + 50.0;
     if let Some(tab) = sheet {
-        // The sheet takes the rest of the screen under the header.
-        let sheet_r = rect(screen.left(), header_bottom + 4.0, screen.width(), (bottom - header_bottom - 4.0).max(120.0));
+        let sheet_r = rect(screen.left(), header_bottom, screen.width(), (bottom - header_bottom).max(140.0));
         if let Some(a2) = draw_sheet(ui, m, d, look, sheet_r, tab, &a, song, time, ins) {
             action = Some(a2);
         }
         return action;
     }
 
-    // Art with a song coloured glow and the dark wash that carries the title.
-    let art_size = w.min((bottom - header_bottom) * 0.46).min(420.0);
-    let art_r = rect(cx - art_size * 0.5, header_bottom + 4.0, art_size, art_size);
-    glow(ui, art_r, Corner::Radius(30.0), 46.0, Color::hex(song).alpha(0.55));
-    d.cover(ui, art_r, &track.art, false, Icon::Music);
-    grad(ui, art_r, Corner::Radius(30.0), Color::black(0.0), Color::black(0.86), vec2(0.0, 1.0));
-    stroke(ui, art_r.shrink(0.75), Corner::Radius(30.0), 1.2, Color::white(0.22));
+    // Big art over the song colour glow; Canvas video plays in its place when on.
+    let art_r = rect(cx - art_size * 0.5, header_bottom + 6.0, art_size, art_size);
+    glow(ui, art_r, Corner::Radius(32.0), 48.0, Color::hex(song).alpha(0.62));
+    let canvas_on = d.extra.canvas && !d.movie.frames.is_empty() && d.movie.uri == track.uri;
+    if canvas_on {
+        d.movie.draw(ui, art_r, 32.0, a.is_playing());
+        stroke(ui, art_r.shrink(0.75), Corner::Radius(32.0), 1.4, Color::white(0.3));
+    } else {
+        d.cover(ui, art_r, &track.art, false, Icon::Music);
+        stroke(ui, art_r.shrink(0.75), Corner::Radius(32.0), 1.2, Color::white(0.22));
+    }
+    if m.pl_drag {
+        // The art dims a little while it is pulled down to the mini player.
+        let k = (m.pl_dy / 300.0).clamp(0.0, 1.0);
+        fill(ui, art_r, Corner::Radius(32.0), Color::black(0.32 * k));
+    }
+
+    // Title and artist under the art.
     let title = if track.title.is_empty() { "Unknown".to_owned() } else { track.title.clone() };
     let artist = if !track.artist_names.is_empty() {
         track.artist_names.clone()
     } else {
         track.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
     };
-    let max_chars = ((art_size / 13.0) as usize).max(8);
-    text_l(ui, art_r.left() + 20.0, art_r.bottom() - 58.0, &fit(&title, max_chars), 25.0, Weight::Bold, Color::WHITE);
-    text_l(ui, art_r.left() + 20.0, art_r.bottom() - 28.0, &fit(&artist, max_chars + 4), 15.0, Weight::Medium, Color::white(0.8));
+    let max_chars = ((w / 11.5) as usize).max(10);
+    text_l(ui, pad + 4.0, art_r.bottom() + 25.0, &fit(&title, max_chars), 24.0, Weight::Bold, Color::WHITE);
+    text_l(ui, pad + 4.0, art_r.bottom() + 50.0, &fit(&artist, max_chars + 6), 15.0, Weight::Medium, Color::white(0.76));
 
     // Progress: slim bar, drag anywhere on it to seek.
     let dur = a.duration_ms.max(track.duration_ms);
-    let bar_y = art_r.bottom() + 30.0;
+    let bar_y = art_r.bottom() + 74.0;
     let bar = rect(pad, bar_y, w, 5.0);
     let hit = rect(pad - 8.0, bar_y - 16.0, w + 16.0, 37.0);
     let resp = ui.interact(ui.make_id("pl-seek"), hit, Sense::Click);
@@ -1430,52 +1678,80 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
         fill(ui, Rect::from_center_size(knob, vec2(11.0, 11.0)), Corner::Capsule, Color::WHITE);
     }
     let ty = bar_y + 22.0;
-    text_l(ui, bar.left(), ty, &mmss(pos), 12.5, Weight::Medium, Color::white(0.70));
-    text_r(ui, bar.right(), ty, &mmss(dur.saturating_sub(pos)), 12.5, Weight::Medium, Color::white(0.70));
+    text_l(ui, bar.left() + 2.0, ty, &mmss(pos), 12.5, Weight::Medium, Color::white(0.72));
+    text_r(ui, bar.right() - 2.0, ty, &mmss(dur.saturating_sub(pos)), 12.5, Weight::Medium, Color::white(0.72));
 
-    // Transport: flat white controls.
-    let ctl_y = ty + 54.0;
+    // Transport: round liquid-glass pills with glow and bright rims.
+    let ctl_y = ty + 56.0;
     let playing = a.is_playing();
-    let shuffle_on = a.shuffle;
-    if icon_button(ui, ui.make_id("pl-shuffle"), rect(pad, ctl_y - 22.0, 46.0, 46.0), Icon::Shuffle, 21.0, shuffle_on, Some(song), look) {
-        d.set_shuffle_active(!shuffle_on);
+    let side_off = (w * 0.28).clamp(96.0, 112.0);
+    if round_glass_button(ui, ui.make_id("pl-shuffle"), vec2(pad + 24.0, ctl_y), 44.0, Icon::Shuffle, 19.0, PillKind::Glass, a.shuffle, song, look) {
+        d.set_shuffle_active(!a.shuffle);
     }
     let repeat_icon = if a.repeat == RepeatMode::Track { Icon::RepeatOne } else { Icon::Repeat };
-    if icon_button(ui, ui.make_id("pl-repeat"), rect(screen.right() - pad - 46.0, ctl_y - 22.0, 46.0, 46.0), repeat_icon, 21.0, a.repeat != RepeatMode::Off, Some(song), look) {
+    if round_glass_button(ui, ui.make_id("pl-repeat"), vec2(screen.right() - pad - 24.0, ctl_y), 44.0, repeat_icon, 19.0, PillKind::Glass, a.repeat != RepeatMode::Off, song, look) {
         d.cycle_repeat_active();
     }
-    let back_r = rect(cx - 118.0, ctl_y - 26.0, 52.0, 52.0);
-    let next_r = rect(cx + 66.0, ctl_y - 26.0, 52.0, 52.0);
-    let back = ui.interact(ui.make_id("pl-prev"), back_r, Sense::Click);
-    ui.painter().icon(back_r.center(), 32.0, Icon::SkipBack, if back.held { Color::white(0.6) } else { Color::WHITE });
-    if back.clicked() {
+    if round_glass_button(ui, ui.make_id("pl-prev"), vec2(cx - side_off, ctl_y + 2.0), 60.0, Icon::SkipBack, 27.0, PillKind::Glass, false, song, look) {
         d.player.send(PlayerCommand::Previous);
     }
-    let next = ui.interact(ui.make_id("pl-next"), next_r, Sense::Click);
-    ui.painter().icon(next_r.center(), 32.0, Icon::SkipForward, if next.held { Color::white(0.6) } else { Color::WHITE });
-    if next.clicked() {
-        d.player.send(PlayerCommand::Next);
-    }
-    // The big white play disc with a song coloured glow behind it.
-    let play_r = Rect::from_center_size(vec2(cx, ctl_y), vec2(72.0, 72.0));
-    let play = ui.interact(ui.make_id("pl-play"), play_r, Sense::Click);
-    glow(ui, play_r.shrink(2.0), Corner::Capsule, 18.0, Color::hex(song).alpha(0.6));
-    grad(
-        ui,
-        play_r,
-        Corner::Capsule,
-        if play.held { Color::white(0.84) } else { Color::WHITE },
-        Color::white(0.88),
-        vec2(0.0, 1.0),
-    );
-    stroke(ui, play_r.shrink(1.0), Corner::Capsule, 2.0, Color::white(0.95));
-    ui.painter().icon(play_r.center(), 32.0, if playing { Icon::Pause } else { Icon::Play }, Color::black(0.92));
-    if play.clicked() {
+    if round_glass_button(ui, ui.make_id("pl-play"), vec2(cx, ctl_y), 80.0, if playing { Icon::Pause } else { Icon::Play }, 32.0, PillKind::Accent, false, song, look) {
         d.toggle();
     }
+    if round_glass_button(ui, ui.make_id("pl-next"), vec2(cx + side_off, ctl_y + 2.0), 60.0, Icon::SkipForward, 27.0, PillKind::Glass, false, song, look) {
+        d.player.send(PlayerCommand::Next);
+    }
 
-    // Volume slider.
-    let vol_y = ctl_y + 58.0;
+    // Action row: Lyrics, Canvas, Download, DJ.
+    let row_y = ctl_y + 62.0;
+    let gap = 8.0;
+    let pw = (w - gap * 3.0) / 4.0;
+    let row_h = 44.0;
+    if small_pill(ui, ui.make_id("pl-lyrics"), rect(pad, row_y, pw, row_h), "Lyrics", Some(Icon::Lyrics), PillKind::Glass, song, look) {
+        action = Some(PlayerAction::Sheet(SheetTab::Lyrics));
+    }
+    if small_pill(ui, ui.make_id("pl-canvas"), rect(pad + pw + gap, row_y, pw, row_h), "Canvas", Some(Icon::Video), if d.extra.canvas { PillKind::Accent } else { PillKind::Glass }, song, look) {
+        d.extra.canvas = !d.extra.canvas;
+        d.save();
+        if d.extra.canvas && d.movie.available == Some(false) {
+            let _ = ui.ctx.toast(Some(Icon::Info), "No Canvas video for this song.");
+        }
+        ui.ctx.request_repaint();
+    }
+    let kept = d.kept(&track.uri);
+    let (dl_label, dl_icon) = match kept {
+        offline::Kept::Yes => ("Saved".to_owned(), Icon::Check),
+        offline::Kept::Loads(done, total) if total > 1 => (format!("{}%", done * 100 / total), Icon::Download),
+        offline::Kept::Loads(_, _) => ("…".to_owned(), Icon::Download),
+        offline::Kept::No => ("Download".to_owned(), Icon::Download),
+    };
+    let dl_kind = if matches!(kept, offline::Kept::Yes) {
+        PillKind::Accent
+    } else if matches!(kept, offline::Kept::No) && offline::can_download(&track) {
+        PillKind::Glass
+    } else {
+        PillKind::Quiet
+    };
+    if small_pill(ui, ui.make_id("pl-download"), rect(pad + (pw + gap) * 2.0, row_y, pw, row_h), &dl_label, Some(dl_icon), dl_kind, song, look) {
+        match kept {
+            offline::Kept::Yes => d.remove_download(ui.ctx, &track.uri),
+            offline::Kept::Loads(_, _) => d.cancel_download(ui.ctx, &track.uri),
+            offline::Kept::No => {
+                if offline::can_download(&track) {
+                    d.start_track_download(ui.ctx, &track);
+                } else {
+                    let _ = ui.ctx.toast(Some(Icon::Info), "This song can't be saved for offline use.");
+                }
+            }
+        }
+    }
+    if small_pill(ui, ui.make_id("pl-dj"), rect(pad + (pw + gap) * 3.0, row_y, pw, row_h), "DJ", Some(Icon::Sparkles), PillKind::Glass, song, look) {
+        action = Some(PlayerAction::Sheet(SheetTab::Dj));
+    }
+
+    // Volume slider above the bottom row.
+    let brow_y = (bottom - 44.0).max(row_y + row_h + 56.0);
+    let vol_y = (brow_y - 30.0).max(row_y + row_h + 22.0).min(brow_y - 26.0);
     let vol = d.audio.volume.clamp(0.0, 1.0);
     ui.painter().icon(vec2(pad + 10.0, vol_y), 19.0, if vol <= 0.001 { Icon::VolumeX } else { Icon::Volume }, Color::white(0.72));
     let vbar = rect(pad + 30.0, vol_y - 2.5, w - 34.0, 5.0);
@@ -1503,21 +1779,14 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
         fill(ui, Rect::from_center_size(vec2(vr.right(), vbar.center().y), vec2(11.0, 11.0)), Corner::Capsule, Color::WHITE);
     }
 
-    // Lyrics, device and queue pills along the bottom.
-    let row_y = (bottom - 48.0).max(vol_y + 40.0);
-    let row_h = 48.0;
-    let dev_w = (w - 92.0 - 92.0 - 16.0).max(100.0);
-    let lyr_r = rect(pad, row_y, 92.0, row_h);
-    let dev_r = rect(pad + 92.0 + 8.0, row_y, dev_w, row_h);
-    let q_r = rect(screen.right() - pad - 92.0, row_y, 92.0, row_h);
-    if pill_button(ui, ui.make_id("pl-lyrics"), lyr_r, "Lyrics", Some(Icon::Lyrics), PillKind::Glass, Some(song), look) {
-        action = Some(PlayerAction::Sheet(SheetTab::Lyrics));
-    }
-    if pill_button(ui, ui.make_id("pl-queue"), q_r, "Queue", Some(Icon::MusicQueue), PillKind::Glass, Some(song), look) {
+    // Queue and the device playing on, along the bottom.
+    let q_w = (w * 0.36).max(96.0);
+    if pill_button(ui, ui.make_id("pl-queue"), rect(pad, brow_y, q_w, 44.0), "Queue", Some(Icon::MusicQueue), PillKind::Glass, Some(song), look) {
         action = Some(PlayerAction::Sheet(SheetTab::Queue));
     }
+    let dev_w = w - q_w - 8.0;
     let dev = device_label();
-    if pill_button(ui, ui.make_id("pl-device"), dev_r, &fit(&dev, ((dev_w - 40.0) / 7.6).max(6.0) as usize), Some(Icon::Devices), PillKind::Quiet, Some(song), look) {
+    if pill_button(ui, ui.make_id("pl-device"), rect(pad + q_w + 8.0, brow_y, dev_w, 44.0), &fit(&dev, ((dev_w - 40.0) / 7.6).max(6.0) as usize), Some(Icon::Devices), PillKind::Quiet, Some(song), look) {
         action = Some(PlayerAction::Device);
     }
     action
@@ -1545,7 +1814,7 @@ fn draw_sheet(
 
     // Tabs inside the sheet.
     let tabs_r = rect(r.left() + 16.0, r.top() + 14.0, r.width() - 32.0, 44.0);
-    let tw = tabs_r.width() / 3.0;
+    let tw = tabs_r.width() / SheetTab::ALL.len() as f32;
     let mut switch_to: Option<SheetTab> = None;
     for (i, t) in SheetTab::ALL.iter().enumerate() {
         let tr = rect(tabs_r.left() + tw * i as f32 + 4.0, tabs_r.top(), tw - 8.0, tabs_r.height());
@@ -1681,6 +1950,140 @@ fn draw_sheet(
             if let Some(i) = play_index {
                 d.play_next_up(ui.ctx, i);
             }
+        }
+        SheetTab::Dj => {
+            ui.in_rect("sheet-dj", body, |ui| {
+                let ask_h = 50.0;
+                let list = rect(body.left(), body.top(), body.width(), (body.height() - ask_h).max(60.0));
+                ui.in_rect("dj-list", list, |ui| {
+                    ScrollArea::new().id("dj-scroll").show(ui, |ui| {
+                        let full_w = ui.available_width();
+                        let (thinking, messages, speaking) = d.dj_phone_state();
+                        text_l(ui, 4.0, 14.0, "Spotify DJ", 19.0, Weight::Bold, Color::WHITE);
+                        ui.space(24.0);
+                        if speaking {
+                            text_l(ui, 4.0, 12.0, "DJ is speaking.", 13.5, Weight::Semibold, Color::hex(0x19E68C));
+                            ui.space(24.0);
+                            let slot = ui.allocate_response(vec2(full_w, 44.0), Sense::Hover).rect;
+                            if pill_button(ui, ui.make_id("dj-skip"), slot, "Skip speech", Some(Icon::SkipForward), PillKind::Glass, Some(song), look) {
+                                d.dj_skip_speech(ui.ctx);
+                            }
+                            ui.space(8.0);
+                        }
+                        if messages.is_empty() && !thinking {
+                            let l = ui.layout_text(
+                                "Ask for a mood, an artist or a moment. DJ mixes the music and talks between songs.",
+                                &TextStyle::new(13.5).weight(Weight::Regular).wrap(full_w - 8.0),
+                            );
+                            let row = ui.allocate_response(vec2(full_w, l.size.y + 6.0), Sense::Hover).rect;
+                            ui.painter().text(vec2(row.left() + 4.0, row.top()), &l, Color::white(0.62));
+                            ui.space(6.0);
+                        }
+                        for (who, text) in &messages {
+                            let size = if *who == 2 { 12.5 } else { 14.0 };
+                            let weight = if *who == 1 { Weight::Semibold } else { Weight::Medium };
+                            let l = ui.layout_text(text, &TextStyle::new(size).weight(weight).wrap(full_w - 44.0));
+                            let bw = (l.size.x + 26.0).min(full_w);
+                            let bh = l.size.y + 16.0;
+                            let row = ui.allocate_response(vec2(full_w, bh + 6.0), Sense::Hover).rect;
+                            if *who == 2 {
+                                ui.painter().text(
+                                    vec2((row.center().x - l.size.x * 0.5).round(), row.top() + 3.0),
+                                    &l,
+                                    Color::white(0.6),
+                                );
+                            } else {
+                                let bubble = if *who == 0 {
+                                    rect(row.right() - bw, row.top() + 1.0, bw, bh)
+                                } else {
+                                    rect(row.left(), row.top() + 1.0, bw, bh)
+                                };
+                                let tint = if *who == 0 { Color::hex(song).alpha(0.34) } else { Color::hex(0x19E68C).alpha(0.24) };
+                                let mat = glass_mat(look, Material::CLEAR, Some(tint), 0.86);
+                                glass_at(ui, ui.make_id(("dj-msg", who, text.as_str())), bubble, Corner::Radius(17.0), mat, 0.86);
+                                stroke(ui, bubble.shrink(0.7), Corner::Radius(16.5), 1.2, Color::white(0.34));
+                                ui.painter().text(vec2(bubble.left() + 13.0, bubble.top() + 8.0), &l, Color::WHITE);
+                            }
+                        }
+                        if thinking {
+                            let dots = ".".repeat(1 + ((time * 2.0) as usize % 3));
+                            let row = ui.allocate_response(vec2(full_w, 28.0), Sense::Hover).rect;
+                            text_l(ui, 4.0, row.center().y, &format!("DJ is thinking{dots}"), 14.0, Weight::Semibold, Color::hex(0x19E68C));
+                        }
+                        ui.space(10.0);
+                        // Ideas: "Let DJ pick" and suggestions, wrapped into rows.
+                        let ideas: Vec<String> = std::iter::once("Let DJ pick".to_owned())
+                            .chain(Desk::dj_phone_ideas().iter().map(|x| (*x).to_owned()))
+                            .collect();
+                        let mut picked: Option<String> = None;
+                        let mut i = 0usize;
+                        while i < ideas.len() {
+                            let mut widths: Vec<f32> = Vec::new();
+                            let mut total = 0.0f32;
+                            let mut j = i;
+                            while j < ideas.len() {
+                                let tw = ui.ctx.measure(&ideas[j], 12.5, Weight::Medium).x + 30.0;
+                                let extra = if widths.is_empty() { tw } else { tw + 8.0 };
+                                if !widths.is_empty() && total + extra > full_w {
+                                    break;
+                                }
+                                total += extra;
+                                widths.push(tw.min(full_w));
+                                j += 1;
+                            }
+                            let row = ui.allocate_response(vec2(full_w, 40.0), Sense::Hover).rect;
+                            let mut x = row.left();
+                            for (k, ww) in widths.iter().enumerate() {
+                                let idx = i + k;
+                                let rr = rect(x, row.top(), *ww, 38.0);
+                                let on = idx == 0;
+                                let resp = ui.interact(ui.make_id(("dj-idea", idx)), rr, Sense::Click);
+                                if on {
+                                    grad(ui, rr, Corner::Capsule, Color::hex(0x2BE477), Color::hex(0x12B24A), vec2(0., 1.));
+                                    stroke(ui, rr.shrink(0.7), Corner::Capsule, 1.3, Color::white(0.7));
+                                } else {
+                                    let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.18)), 0.85);
+                                    glass_at(ui, ui.make_id(("dj-idea-g", idx)), rr, Corner::Capsule, mat, 0.9);
+                                    stroke(ui, rr.shrink(0.7), Corner::Capsule, 1.2, Color::white(0.34));
+                                }
+                                text_c(ui, rr, &fit(&ideas[idx], 34), 12.5, if on { Weight::Bold } else { Weight::Medium }, if on { Color::black(0.9) } else { Color::WHITE });
+                                if resp.clicked() {
+                                    picked = if idx == 0 { Some(String::new()) } else { Some(ideas[idx].clone()) };
+                                }
+                                x += *ww + 8.0;
+                            }
+                            ui.space(4.0);
+                            i = j;
+                        }
+                        if let Some(p) = picked {
+                            d.dj_phone_ask(ui.ctx, if p.is_empty() { None } else { Some(p) });
+                        }
+                        ui.space(10.0);
+                    });
+                });
+                // Ask box, fixed at the bottom of the sheet.
+                ui.in_rect("dj-ask", rect(body.left(), body.bottom() - ask_h + 4.0, body.width(), 44.0), |ui| {
+                    let full_w = ui.available_width();
+                    let row = ui.allocate_response(vec2(full_w, 44.0), Sense::Hover).rect;
+                    let field_r = rect(row.left(), row.top(), (full_w - 82.0).max(80.0), 44.0);
+                    let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.2)), 0.88);
+                    glass_at(ui, ui.make_id("dj-field"), field_r, Corner::Capsule, mat, 0.9);
+                    stroke(ui, field_r.shrink(0.75), Corner::Capsule, 1.3, Color::white(0.38));
+                    let resp = ui.in_rect(
+                        "dj-edit",
+                        rect(field_r.left() + 14.0, field_r.top() + 6.0, field_r.width() - 28.0, field_r.height() - 12.0),
+                        |ui| ui.add(TextEdit::new(&mut m.dj_draft).bare().hint("Ask DJ for something…").width(field_r.width() - 30.0)),
+                    );
+                    let entered = resp.focused && ui.ctx.input.take_key(Key::Enter);
+                    let send = pill_button(ui, ui.make_id("dj-send"), rect(row.right() - 74.0, row.top(), 74.0, 44.0), "Send", None, PillKind::Accent, Some(song), look);
+                    let text = m.dj_draft.trim().to_owned();
+                    if (send || entered) && !text.is_empty() {
+                        d.dj_phone_ask(ui.ctx, Some(text));
+                        m.dj_draft.clear();
+                        ui.ctx.set_focus(None);
+                    }
+                });
+            });
         }
         SheetTab::Timer => {
             ui.in_rect("sheet-timer", body, |ui| {
@@ -1844,7 +2247,6 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
             stroke(ui, panel.shrink(0.8), Corner::Radius(27.5), 1.2, Color::white(0.34));
             text_l(ui, panel.left() + 18.0, panel.top() + 28.0, "Proxy settings", 20.0, Weight::Bold, Color::WHITE);
             form.mode(ui, rect(panel.left() + 18.0, panel.top() + 52.0, panel.width() - 36.0, 38.0));
-            let typing = form.typing;
             ui.in_rect(
                 "proxy-fields",
                 rect(panel.left() + 18.0, panel.top() + 102.0, panel.width() - 36.0, 140.0),
@@ -1856,7 +2258,7 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
                 pill_button(ui, ui.make_id("proxy-apply"), apply_r, "Apply and reconnect", None, PillKind::Accent, None, look)
             }) && form.apply(ui.ctx);
             let cancel_r = rect(panel.left() + 18.0, panel.top() + 310.0, panel.width() - 36.0, 42.0);
-            if applied || pill_button(ui, ui.make_id("proxy-cancel"), cancel_r, "Cancel", None, PillKind::Quiet, None, look) || (!typing && ui.ctx.input.take_key(Key::Escape)) {
+            if applied || pill_button(ui, ui.make_id("proxy-cancel"), cancel_r, "Cancel", None, PillKind::Quiet, None, look) {
                 *proxy = None;
             }
             if applied {
@@ -1890,6 +2292,30 @@ mod tests {
         let mut high = e.clone();
         high.bar_opacity = 255;
         assert!((high.bar_alpha() - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn player_sheets_cover_lyrics_queue_dj_and_timer() {
+        assert_eq!(SheetTab::ALL.len(), 4);
+        assert!(SheetTab::ALL.contains(&SheetTab::Lyrics));
+        assert!(SheetTab::ALL.contains(&SheetTab::Queue));
+        assert!(SheetTab::ALL.contains(&SheetTab::Dj));
+        assert!(SheetTab::ALL.contains(&SheetTab::Timer));
+        assert_eq!(SheetTab::Dj.label(), "DJ");
+    }
+
+    #[test]
+    fn launcher_icon_is_a_green_circle_with_black_waves_on_a_clear_background() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let colors = std::fs::read_to_string(format!("{root}/android/res/values/colors.xml")).unwrap();
+        assert!(colors.contains(r#"<color name="ic_launcher_background">#00000000</color>"#), "adaptive background must be transparent, not a green square");
+        let fg = std::fs::read_to_string(format!("{root}/android/res/drawable/ic_launcher_foreground.xml")).unwrap();
+        assert_eq!(fg.matches(r##"android:fillColor="#1ED760""##).count(), 1, "one green disc");
+        assert_eq!(fg.matches(r##"android:fillColor="#000000""##).count(), 3, "three black waves");
+        let mono = std::fs::read_to_string(format!("{root}/android/res/drawable/ic_launcher_monochrome.xml")).unwrap();
+        assert!(mono.contains("evenOdd") && mono.contains("#FFFFFF"));
+        let script = std::fs::read_to_string(format!("{root}/scripts/android-assets.py")).unwrap();
+        assert!(script.contains("raster_logo(size, tile=False)"), "legacy launcher bitmaps are discs, not tiles");
     }
 
     #[test]
@@ -1942,13 +2368,6 @@ mod tests {
         assert_eq!(flat.outer_refraction, 0.0);
         assert_eq!(flat.dispersion, 0.0);
         assert_eq!(flat.light_spill, 0.0);
-    }
-
-    #[test]
-    fn detail_bands_match_the_six_stored_gains() {
-        assert_eq!(Desk::mobile_eq_detail_labels().len(), Extras::default().eq_detail.len());
-        assert_eq!(Desk::mobile_eq_labels().len(), Extras::default().eq_gains.len());
-        assert_eq!(Desk::mobile_eq_detail_labels(), ["30", "95", "250", "630", "4.8k", "8k"]);
     }
 
     #[test]

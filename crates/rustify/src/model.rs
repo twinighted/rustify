@@ -966,9 +966,6 @@ pub struct Extras {
     /// Mobile: show labels under the tab bar icons.
     #[serde(default = "mobile_yes")]
     pub tab_labels: bool,
-    /// Crossfade switch kept from the earlier port. Stored only; the player has no crossfade.
-    #[serde(default)]
-    pub crossfade: bool,
 }
 fn mobile_yes() -> bool {
     true
@@ -1126,7 +1123,6 @@ impl Default for Extras {
             gpu_splash: true,
             pinned_playlist: Default::default(),
             tab_labels: true,
-            crossfade: Default::default(),
         }
     }
 }

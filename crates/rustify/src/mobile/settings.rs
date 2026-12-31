@@ -1,5 +1,6 @@
 //! Phone settings: six groups of switches, sliders and choices that write to
-//! the same [`Extras`] and player as the desktop settings, plus the equalizer.
+//! the same [`Extras`] and player as the desktop settings, plus the phone's
+//! custom CSS editor.
 
 use super::screens::note;
 use super::*;
@@ -146,29 +147,13 @@ fn playback_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     if toggle_row(ui, look, "advance", "Auto-advance", "Songs of the same list play one after another.", d.audio.auto_advance) {
         d.player.set_auto_advance(!d.audio.auto_advance);
     }
-    if toggle_row(ui, look, "crossfade", "Crossfade", "Saved for a later update. Songs do not blend yet.", d.extra.crossfade) {
-        d.extra.crossfade ^= true;
-        d.save();
-    }
-
     section(ui, "LOOK");
-    if toggle_row(ui, look, "reduce", "Reduce animation", "Less motion in the interface.", d.extra.reduce) {
-        d.extra.reduce ^= true;
-        d.save();
-    }
     if toggle_row(ui, look, "amoled", "AMOLED black when paused", "The background turns pure black while nothing plays.", d.extra.amoled_idle) {
         d.extra.amoled_idle ^= true;
         d.save();
     }
-    if toggle_row(ui, look, "splash", "Splash animation", "Shows the liquid glass splash on a cold start.", d.extra.gpu_splash) {
-        d.extra.gpu_splash ^= true;
-        d.save();
-    }
 
     section(ui, "LIBRARY AND SOUND");
-    if action_row(ui, look, song_rgb(d), "eq", "Equalizer", Icon::Sliders) {
-        m.pending_dest = Some(Dest::Equalizer);
-    }
     if action_row(ui, look, song_rgb(d), "dl", "Downloads", Icon::Download) {
         m.pending_dest = Some(Dest::Downloads);
     }
@@ -188,6 +173,14 @@ fn playback_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
                 d.save();
             }
         }
+    }
+
+    section(ui, "CUSTOMIZE");
+    if action_row(ui, look, song_rgb(d), "css", "Custom CSS", Icon::Palette) {
+        m.pending_dest = Some(Dest::Css);
+    }
+    if action_row(ui, look, song_rgb(d), "proxy", "Proxy", Icon::Globe) {
+        m.proxy_open = true;
     }
 
     section(ui, "APP");
@@ -300,6 +293,7 @@ fn shortcut_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u
 
 fn performance_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     let _ = m;
+    section(ui, "MOTION");
     if toggle_row(ui, look, "p-reduce", "Reduce animation", "Less motion everywhere. The pulse holds still.", d.extra.reduce) {
         d.extra.reduce ^= true;
         d.save();
@@ -405,9 +399,6 @@ fn audio_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32)
     }
 
     section(ui, "TOOLS");
-    if action_row(ui, look, song_rgb(d), "a-eq", "Equalizer", Icon::Sliders) {
-        m.pending_dest = Some(Dest::Equalizer);
-    }
     if action_row(ui, look, song_rgb(d), "a-connect", "Spotify Connect", Icon::Devices) {
         m.pending_dest = Some(Dest::Connect);
     }
@@ -418,125 +409,77 @@ fn audio_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32)
     }
 }
 
-// ----- equalizer -----
+// ----- custom CSS -----
 
-pub(super) fn equalizer_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
-    let _ = m;
+/// The phone's editor for the same style sheet the desktop reads. Saving writes
+/// `custom.css` and asks for one reload: no watcher thread runs on the phone.
+pub(super) fn css_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     let w = ui.available_width();
     let song = song_rgb(d);
     ui.space(4.0);
     let r = ui.allocate_response(vec2(w, 38.0), Sense::Hover).rect;
-    text_l(ui, 4.0, r.center().y, "Equalizer", 27.0, Weight::Bold, Color::WHITE);
+    text_l(ui, 4.0, r.center().y, "Custom CSS", 27.0, Weight::Bold, Color::WHITE);
     ui.space(10.0);
 
-    if toggle_row(ui, look, "eq-on", "Equalizer", "Shape the sound of every song on this phone.", d.extra.eq_enabled) {
-        d.mobile_eq_enabled(!d.extra.eq_enabled);
+    let path = crate::css::default_css_path();
+    if !m.css_loaded {
+        m.css_loaded = true;
+        m.css_draft = std::fs::read_to_string(&path).unwrap_or_else(|_| crate::css::template().to_owned());
     }
 
-    section(ui, "PRESETS");
-    let names: Vec<&str> = EQ_PRESETS.iter().map(|(n, _)| *n).collect();
-    let sel = if d.extra.eq_preset >= EQ_PRESETS.len() { usize::MAX } else { d.extra.eq_preset };
-    if d.extra.eq_preset >= EQ_PRESETS.len() {
-        let l = ui.layout_text("Your own curve (Custom)", &TextStyle::new(12.5).weight(Weight::Semibold));
-        let r = ui.allocate_response(vec2(w, l.size.y + 6.0), Sense::Hover).rect;
-        ui.painter().text(vec2(r.left() + 6.0, r.top()), &l, Color::hex(GREEN));
-    }
-    if let Some(i) = chips_wrap(ui, look, song, "eq-preset", &names, sel) {
-        d.mobile_eq_preset(i);
+    if toggle_row(ui, look, "css-on", "Custom CSS", "Use your own colours and glass settings.", d.extra.custom_css) {
+        d.extra.custom_css ^= true;
+        d.save();
+        m.css_reload = true;
     }
 
-    let pro = d.extra.eq_pro;
-    if toggle_row(ui, look, "eq-pro", "Detailed bands", "Six wider bands for finer control.", pro) {
-        d.mobile_eq_pro(!pro);
+    section(ui, "STYLE SHEET");
+    if action_row(ui, look, song, "css-example", "Load the example", Icon::Refresh) {
+        m.css_draft = crate::css::template().to_owned();
     }
-    section(ui, if pro { "BANDS (DETAILED)" } else { "BANDS" });
-    if pro {
-        let labels = Desk::mobile_eq_detail_labels();
-        let mut gains = d.extra.eq_detail;
-        let mut change: Option<(usize, f32)> = None;
-        for (i, label) in labels.iter().enumerate() {
-            let mut v = gains.get(i).copied().unwrap_or(0.0);
-            let txt = db_text(v);
-            if slider_row(ui, eq_leak(i), &format!("{label} Hz"), &mut v, -18.0, 6.0, 0.5, &txt) {
-                gains[i] = v;
-                change = Some((i, v));
-            }
-        }
-        if let Some((i, v)) = change {
-            d.mobile_eq_detail(i, v);
-        }
-    } else {
-        let labels = Desk::mobile_eq_labels();
-        let mut change: Option<(usize, f32)> = None;
-        for (i, label) in labels.iter().enumerate() {
-            let mut v = d.extra.eq_gains.get(i).copied().unwrap_or(0.0);
-            let txt = db_text(v);
-            if slider_row(ui, eq_leak(i), &format!("{label} Hz"), &mut v, -18.0, 6.0, 0.5, &txt) {
-                change = Some((i, v));
-            }
-        }
-        if let Some((i, v)) = change {
-            d.mobile_eq_gain(i, v);
-        }
-    }
+    ui.space(6.0);
+    let chars = m.css_draft.chars().count();
+    note(ui, w - 8.0, &format!("{chars} characters. CSS variables such as --accent, --bg, --glass and --radius change the look."));
 
-    section(ui, "SOUND EFFECTS");
-    let effects = Desk::mobile_eq_effects();
-    let sel = d.mobile_eq_effect_index();
-    if let Some(i) = chips_wrap(ui, look, song, "eq-effect", &effects, sel) {
-        d.mobile_eq_effect(i as u8);
-    }
+    // The editor: a glass card with a multi-line text field inside a scroll view.
+    let editor_h = 260.0;
+    let card = ui.allocate_response(vec2(w, editor_h + 16.0), Sense::Hover).rect;
+    let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.16)), 0.9);
+    glass_at(ui, ui.make_id("css-card"), card, Corner::Radius(24.0), mat, 1.0);
+    stroke(ui, card.shrink(0.75), Corner::Radius(23.5), 1.2, Color::white(0.34));
+    let field = rect(card.left() + 10.0, card.top() + 8.0, card.width() - 20.0, card.height() - 16.0);
+    ui.in_rect("css-edit", field, |ui| {
+        ScrollArea::new().id("css-edit-scroll").show(ui, |ui| {
+            ui.add(
+                TextEdit::new(&mut m.css_draft)
+                    .bare()
+                    .rows(18)
+                    .hint(":root { --accent: #1ed760; }")
+                    .width(field.width() - 6.0),
+            );
+        });
+    });
     ui.space(10.0);
-    note(ui, w - 8.0, "Changes apply to the song that is playing and are saved right away.");
-}
 
-fn eq_leak(i: usize) -> &'static str {
-    // Six presets names plus a suffix keep slider ids stable and unique.
-    const IDS: [&str; 12] = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10", "b11"];
-    IDS[i % 12]
-}
-
-fn db_text(v: f32) -> String {
-    if v.abs() < 0.05 {
-        "0 dB".to_owned()
-    } else {
-        format!("{:+} dB", (v * 10.0).round() / 10.0).replace('-', "−")
-    }
-}
-
-/// Choice chips in rows of three that also serve long lists like presets.
-fn chips_wrap(ui: &mut Ui, look: Look, song: u32, key: &'static str, labels: &[&str], selected: usize) -> Option<usize> {
-    let w = ui.available_width();
-    let gap = 8.0;
-    let cw = (w - gap * 2.0) / 3.0;
-    let mut out = None;
-    let mut idx = 0usize;
-    while idx < labels.len() {
-        let row = ui.allocate_response(vec2(w, 42.0), Sense::Hover).rect;
-        for k in 0..3 {
-            let i = idx + k;
-            if i >= labels.len() {
-                break;
-            }
-            let rr = rect(row.left() + (cw + gap) * k as f32, row.top(), cw, 40.0);
-            let on = i == selected;
-            let resp = ui.interact(ui.make_id((key, i)), rr, Sense::Click);
-            if on {
-                grad(ui, rr, Corner::Capsule, Color::white(0.32), Color::hex(song).alpha(0.45), vec2(0., 1.));
-                stroke(ui, rr.shrink(0.6), Corner::Capsule, 1.3, Color::white(0.62));
-                text_c(ui, rr, &fit(labels[i], 16), 12.5, Weight::Bold, Color::WHITE);
-            } else {
-                let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.12)), 0.8);
-                glass_at(ui, ui.make_id(("cw", key, i)), rr, Corner::Capsule, mat, 1.0);
-                stroke(ui, rr.shrink(0.65), Corner::Capsule, 1.1, Color::white(0.3));
-                text_c(ui, rr, &fit(labels[i], 16), 12.5, Weight::Medium, Color::white(0.8));
-            }
-            if resp.clicked() && !on {
-                out = Some(i);
-            }
-        }
-        idx += 3;
+    let (_, unknown) = crate::css::parse_css_with_stats(&m.css_draft);
+    if unknown > 0 {
+        note(ui, w - 8.0, &format!("{unknown} line(s) use names this version does not know. They are kept but not applied."));
         ui.space(4.0);
     }
-    out
+
+    if action_row(ui, look, song, "css-save", "Save and apply", Icon::Check) {
+        let saved = path
+            .parent()
+            .map_or(true, |p| std::fs::create_dir_all(p).is_ok())
+            && std::fs::write(&path, &m.css_draft).is_ok();
+        if saved {
+            d.extra.custom_css = true;
+            d.save();
+            m.css_reload = true;
+            let _ = ui.ctx.toast(Some(Icon::Check), "Custom CSS saved and applied.");
+        } else {
+            let _ = ui.ctx.toast(Some(Icon::Warning), "Couldn't save the style sheet. Check disk space.");
+        }
+    }
+    note(ui, w - 8.0, "The same file works in Rustify on a computer: custom.css in the app's config folder.");
 }

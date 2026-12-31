@@ -14,7 +14,7 @@ pub(super) fn page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         },
         Some(Dest::Route(r)) => format!("route:{r:?}"),
         Some(Dest::Downloads) => "downloads".to_owned(),
-        Some(Dest::Equalizer) => "equalizer".to_owned(),
+        Some(Dest::Css) => "css".to_owned(),
         Some(Dest::Connect) => "connect".to_owned(),
         Some(Dest::PickPinned) => "pinned".to_owned(),
     };
@@ -25,7 +25,7 @@ pub(super) fn page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
             Tab::Library => "scroll-library",
         },
         Some(Dest::Downloads) => "scroll-downloads",
-        Some(Dest::Equalizer) => "scroll-eq",
+        Some(Dest::Css) => "scroll-css",
         Some(Dest::Connect) => "scroll-connect",
         Some(Dest::PickPinned) => "scroll-pin",
         Some(Dest::Route(_)) => "scroll-route",
@@ -43,12 +43,15 @@ pub(super) fn page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
             },
             Some(Dest::Route(r)) => route_page(ui, m, d, look, r.clone()),
             Some(Dest::Downloads) => downloads_page(ui, m, d, look),
-            Some(Dest::Equalizer) => settings::equalizer_page(ui, m, d, look),
+            Some(Dest::Css) => settings::css_page(ui, m, d, look),
             Some(Dest::Connect) => connect_page(ui, m, d, look),
             Some(Dest::PickPinned) => pick_pinned(ui, m, d, look),
         }
         ui.space(26.0);
     });
+    if m.scroll_key != "css" {
+        m.css_loaded = false;
+    }
 }
 
 // ----- shared pieces -----
@@ -1218,8 +1221,6 @@ fn track_view(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, t: &Track) 
     if pill_button(ui, ui.make_id("trk-play"), rect(row.left(), row.top(), w, 46.0), "Play", Some(Icon::Play), PillKind::Accent, None, look) {
         d.single(t);
     }
-    ui.space(8.0);
-    shelf(ui, m, d, &format!("More by {}", sub), &[], "trk-more");
     let _ = m;
 }
 

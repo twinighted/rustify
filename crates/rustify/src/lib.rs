@@ -542,13 +542,18 @@ fn chosen_limit(d: &Desk) -> Option<Duration> {
 }
 impl App for Rustify {
     fn splash(&self) -> bool {
-        self.mobile_splash_enabled()
+        cfg!(target_os = "android") && self.mobile_splash_enabled()
     }
     fn splash_ready(&self) -> bool {
+        if !cfg!(target_os = "android") {
+            return true;
+        }
         self.mobile_splash_ready()
     }
     fn splash_done(&mut self) {
-        self.mobile_splash_done()
+        if cfg!(target_os = "android") {
+            self.mobile_splash_done()
+        }
     }
     fn zoom(&self) -> f32 {
         if cfg!(target_os = "android") {
@@ -1229,6 +1234,8 @@ struct Desk {
     pending: Option<changes::Undo>,
     art: Art,
     movie: playback::Movie,
+    /// Phone: the full player is on screen with no sheet over it, so Canvas may run.
+    mobile_canvas: bool,
     mixer: mixer::Mixer,
     friends: friends::FriendsState,
     themes: themes::Themes,
