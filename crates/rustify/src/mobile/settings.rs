@@ -332,7 +332,6 @@ fn tab_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32) {
         d.extra.pulse_auto = true;
         d.extra.pulse_speed = 100;
         d.extra.pulse_bright = 100;
-        d.extra.freeze_paused = false;
         d.extra.tab_labels = true;
         d.save();
     }

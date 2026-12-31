@@ -43,6 +43,7 @@ class RustifyActivity : NativeActivity() {
 
     @Volatile
     private var hangShown = false
+    private var imeShown = false
     private var lastHangAt = 0L
     private var watchdog: Thread? = null
     private val watchdogLock = java.lang.Object()
@@ -113,6 +114,20 @@ class RustifyActivity : NativeActivity() {
                 Native.insets(left, top, right, bottom)
             } catch (t: Throwable) {
                 Log.w(TAG, "insets", t)
+            }
+            try {
+                val up = if (Build.VERSION.SDK_INT >= 30) {
+                    insets.isVisible(WindowInsets.Type.ime())
+                } else {
+                    @Suppress("DEPRECATION")
+                    insets.systemWindowInsetBottom > 120
+                }
+                if (up != imeShown) {
+                    imeShown = up
+                    Native.imeVisible(up)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "ime visible", t)
             }
             insets
         }

@@ -129,6 +129,8 @@ pub struct Response {
     pub focused: bool,
     /// The value the widget edits changed this frame.
     pub changed: bool,
+    /// Enter was pressed in the focused text field this frame.
+    pub submitted: bool,
     /// How far the pointer moved while held.
     pub delta: Vec2,
     /// Pointer position, if the pointer is in the window.
@@ -150,6 +152,7 @@ impl Response {
             secondary_clicked: false,
             focused: false,
             changed: false,
+            submitted: false,
             delta: Vec2::ZERO,
             pointer,
         }
@@ -958,6 +961,7 @@ impl Context {
             secondary_clicked: hovered && self.input.secondary_clicked,
             focused,
             changed: false,
+            submitted: false,
             delta: if held { self.input.delta } else { Vec2::ZERO },
             pointer: self.input.pointer,
         }

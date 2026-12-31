@@ -411,6 +411,10 @@ struct Live {
     ime: Option<Rect>,
     /// Whether the focused field accepted line breaks when the keyboard was shown.
     ime_multi: bool,
+    /// The focused field the keyboard was shown for.
+    ime_focus: Option<crate::context::Id>,
+    /// The keyboard was seen on screen since it was last asked to show.
+    ime_seen: bool,
     /// macOS split-layer surfaces: transparent sidebar over `NSVisualEffectView`
     /// plus an opaque main `CAMetalLayer`.
     #[cfg(target_os = "macos")]
@@ -843,7 +847,7 @@ impl<A: App> Host<A> {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
         let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.first_graphics(&window)?;
-        Ok(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, ime_multi: false, #[cfg(target_os = "macos")] split })
+        Ok(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, ime_multi: false, ime_focus: None, ime_seen: false, #[cfg(target_os = "macos")] split })
     }
 
     fn first_graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
@@ -1001,7 +1005,7 @@ impl<A: App> Host<A> {
         }
         match made {
             Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split }) => {
-                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor, access, ime, ime_multi: false, #[cfg(target_os = "macos")] split });
+                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor, access, ime, ime_multi: false, ime_focus: None, ime_seen: false, #[cfg(target_os = "macos")] split });
                 self.ctx.forget_drawing();
                 self.app.sleep(&mut self.ctx);
                 self.app.awake(&mut self.ctx);
@@ -1127,7 +1131,7 @@ impl<A: App> Host<A> {
                 p.config.width = 0;
                 self.app.host_window(window.clone());
                 let Parked { gpu, config, renderer, .. } = p;
-                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, ime_multi: false, #[cfg(target_os = "macos")] split: None });
+                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, ime_multi: false, ime_focus: None, ime_seen: false, #[cfg(target_os = "macos")] split: None });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -1222,6 +1226,19 @@ impl<A: App> Host<A> {
                 bottom: bottom as f32 / ppp,
             };
         }
+        #[cfg(target_os = "android")]
+        {
+            // Back closes the keyboard before it reaches the app. The insets
+            // tell us it is gone; drop the focus so the next tap opens it
+            // again instead of leaving the field focused with no keyboard.
+            if android::ime_visible() {
+                live.ime_seen = true;
+            } else if live.ime_seen && self.ctx.ime_area.is_some() {
+                live.ime_seen = false;
+                self.ctx.set_focus(None);
+                self.ctx.request_repaint();
+            }
+        }
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
@@ -1230,11 +1247,19 @@ impl<A: App> Host<A> {
         #[cfg(target_os = "android")]
         {
             // The soft keyboard is a hidden native input view: show it when a
-            // field gains focus and hide it when the focus goes away.
+            // field gains focus, restart it when the field changes, and hide
+            // it when the focus goes away.
             let want = self.ctx.ime_area.is_some();
-            if want != live.ime.is_some() || (want && live.ime_multi != self.ctx.ime_multi) {
+            let focus = if want { self.ctx.focus } else { None };
+            let changed = want != live.ime.is_some()
+                || (want && (live.ime_multi != self.ctx.ime_multi || live.ime_focus != focus));
+            if changed {
                 android::android_ime(want, self.ctx.ime_multi);
                 live.ime_multi = self.ctx.ime_multi;
+                live.ime_focus = focus;
+                if !want {
+                    live.ime_seen = false;
+                }
             }
             live.ime = self.ctx.ime_area;
         }
@@ -1689,6 +1714,8 @@ impl<A: App> Host<A> {
         {
             android::android_ime(false, false);
             live.ime_multi = false;
+            live.ime_focus = None;
+            live.ime_seen = false;
         }
         self.asleep = true;
         self.ctx.forget_drawing();

@@ -50,6 +50,7 @@ internal object Shell {
     private const val TAG = "Rustify"
     private const val LOG_CAP = 512 * 1024
     private val MAIN = Handler(Looper.getMainLooper())
+    private val BREAK = Regex("[\\r\\n]+")
 
     @Volatile
     private var activity: RustifyActivity? = null
@@ -123,7 +124,7 @@ internal object Shell {
                     }
                     if (text.isEmpty()) return
                     if (!multi && (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0)) {
-                        val parts = text.split(Regex("[\\r\\n]+"))
+                        val parts = text.split(BREAK)
                         for ((i, part) in parts.withIndex()) {
                             if (i > 0) Native.imeEnter()
                             if (part.isNotEmpty()) Native.imeText(part)
@@ -165,8 +166,23 @@ internal object Shell {
                 }
 
                 override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                    if (composing > 0) composing = 0
-                    if (beforeLength > 0) Native.imeDelete(beforeLength)
+                    val before = beforeLength.coerceAtLeast(0)
+                    if (before > 0) {
+                        composing = (composing - before).coerceAtLeast(0)
+                        Native.imeDelete(before)
+                    }
+                    return true
+                }
+
+                override fun deleteSurroundingTextInCodePoints(
+                    beforeLength: Int,
+                    afterLength: Int
+                ): Boolean {
+                    val before = beforeLength.coerceAtLeast(0)
+                    if (before > 0) {
+                        composing = (composing - before).coerceAtLeast(0)
+                        Native.imeDelete(before)
+                    }
                     return true
                 }
 
@@ -224,14 +240,13 @@ internal object Shell {
         MAIN.post {
             try {
                 val v = ensureImeView(a)
-                if (imeMulti != multi || v !is ImeView) {
-                    imeMulti = multi
-                    (v as? ImeView)?.multi = multi
-                    val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.restartInput(v)
-                }
-                v.requestFocus()
+                imeMulti = multi
+                (v as? ImeView)?.multi = multi
                 val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                // A fresh connection starts with no composing text, so a word
+                // left half composed in one field never touches the next one.
+                imm?.restartInput(v)
+                v.requestFocus()
                 imm?.showSoftInput(v, 0)
             } catch (t: Throwable) {
                 Log.w(TAG, "showIme", t)

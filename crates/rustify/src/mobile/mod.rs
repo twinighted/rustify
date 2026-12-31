@@ -2,7 +2,7 @@
 //!
 //! This file holds the state, the frame loop, the bottom glass bar, the mini
 //! player, the full player and the sign-in screen. `screens` draws the
-//! browsable pages, `settings` draws the settings groups and the equalizer.
+//! browsable pages and `settings` draws the settings groups.
 //! All of them work on the same [`Desk`] as the desktop window, so every
 //! feature shares one implementation.
 
@@ -457,8 +457,9 @@ impl Rustify {
         }
     }
 
-    /// Runs in the background once a second while a song plays. No drawing,
-    /// no animation: only the queue, the sleep timer and the notification.
+    /// Runs in the background only while a sleep timer is armed. No drawing,
+    /// no animation: only the sleep timer and the media notification. Without
+    /// one, playback changes are handled on wake and no timer runs at all.
     pub(crate) fn mobile_minimized(&mut self) {
         #[cfg(target_os = "android")]
         if self.desk.is_some() {
@@ -2114,7 +2115,10 @@ fn draw_sheet(
                         rect(field_r.left() + 14.0, field_r.top() + 6.0, field_r.width() - 28.0, field_r.height() - 12.0),
                         |ui| ui.add(TextEdit::new(&mut m.dj_draft).bare().hint("Ask DJ for something…").width(field_r.width() - 30.0)),
                     );
-                    let entered = resp.focused && ui.ctx.input.take_key(Key::Enter);
+                    let entered = resp.submitted;
+                    if entered {
+                        ui.ctx.input.take_key(Key::Enter);
+                    }
                     let send = pill_button(ui, ui.make_id("dj-send"), rect(row.right() - 74.0, row.top(), 74.0, 44.0), "Send", None, PillKind::Accent, Some(song), look);
                     let text = m.dj_draft.trim().to_owned();
                     if (send || entered) && !text.is_empty() {
@@ -2185,7 +2189,7 @@ fn draw_sheet(
 }
 
 /// What the proxy panel did this frame.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum ProxyPanel {
     None,
     Applied,

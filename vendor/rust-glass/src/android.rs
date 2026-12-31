@@ -41,6 +41,8 @@ pub(crate) enum ImeEvent {
     Enter,
 }
 static IME_EVENTS: Mutex<Vec<ImeEvent>> = Mutex::new(Vec::new());
+/// Whether the soft keyboard is on screen, as the window insets report it.
+static IME_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Milliseconds since `START` at the last pass through the event loop, or
 /// `u64::MAX` before the loop runs / after a resume.
 static LAST_BEAT: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -431,6 +433,22 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_hostAgeMs<
             Ok(now.saturating_sub(beat).min(i64::MAX as u64) as i64)
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_imeVisible<'caller>(
+    _unowned_env: jni::EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    visible: bool,
+) {
+    if IME_VISIBLE.swap(visible, Ordering::AcqRel) != visible {
+        wake_host();
+    }
+}
+
+/// Whether the soft keyboard is on screen.
+pub(crate) fn ime_visible() -> bool {
+    IME_VISIBLE.load(Ordering::Relaxed)
 }
 
 #[unsafe(no_mangle)]

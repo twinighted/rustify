@@ -531,7 +531,10 @@ fn search(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     let q = m.query.trim().to_owned();
     let changed = resp.changed() || m.query != m.query_draft;
     m.query_draft = m.query.clone();
-    let enter = resp.focused && ui.ctx.input.take_key(Key::Enter);
+    let enter = resp.submitted;
+    if enter {
+        ui.ctx.input.take_key(Key::Enter);
+    }
     let want_search = enter || (changed && m.search_active.is_some() && !q.is_empty());
     if (enter || resp.changed()) && q.is_empty() && m.search_active.is_some() && !enter {
         // Clearing the field returns to Last played.

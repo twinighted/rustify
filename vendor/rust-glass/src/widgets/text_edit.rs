@@ -358,6 +358,9 @@ impl Widget for TextEdit<'_> {
                         e.replace(self.text, "\n");
                     }
                     Key::Escape | Key::Enter => {
+                        if k == Key::Enter {
+                            r.submitted = true;
+                        }
                         ui.ctx.set_focus(None);
                         r.focused = false;
                         break;
@@ -678,6 +681,29 @@ mod tests {
         // An input method that goes straight on with the next syllable.
         let next = Event::Preedit("\u{3131}".into(), None);
         assert_eq!(at_once("", &[Event::Preedit(String::new(), None), text("\u{d55c}"), next]), "\u{d55c}");
+    }
+
+    #[test]
+    fn enter_on_a_single_line_field_submits_and_drops_focus() {
+        let (mut ctx, mut text) = typed(&[Event::Text("query".into())]);
+        ctx.begin_frame(vec2(400.0, 100.0), 1.0, ctx.time + 0.1, &[Event::Key(Key::Enter)]);
+        let mut got = None;
+        region(&mut ctx, "page", crate::geometry::rect(0.0, 0.0, 400.0, 100.0), |ui| {
+            got = Some(ui.add(TextEdit::new(&mut text)));
+        });
+        let r = got.expect("field response");
+        assert!(r.submitted, "Enter is reported even though the field drops focus");
+        assert!(!r.focused);
+        assert!(!ctx.has_focus(r.id));
+        assert_eq!(text, "query");
+        // A plain Escape closes the field without submitting.
+        let (mut ctx, mut text) = typed(&[Event::Text("query".into())]);
+        ctx.begin_frame(vec2(400.0, 100.0), 1.0, ctx.time + 0.1, &[Event::Key(Key::Escape)]);
+        let mut got = None;
+        region(&mut ctx, "page", crate::geometry::rect(0.0, 0.0, 400.0, 100.0), |ui| {
+            got = Some(ui.add(TextEdit::new(&mut text)));
+        });
+        assert!(!got.expect("field response").submitted);
     }
 
     #[test]
