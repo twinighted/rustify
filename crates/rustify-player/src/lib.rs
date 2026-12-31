@@ -3169,6 +3169,12 @@ impl Engine {
                 self.state.position_ms = duration_ms;
                 self.state.duration_ms = duration_ms;
                 self.state.finished_serial = self.state.finished_serial.wrapping_add(1);
+                if next.is_some() {
+                    // The next song loads straight away: keep the transport on
+                    // across the boundary so a sleep timer (and the phone's
+                    // pause checks) see no gap between the songs.
+                    self.state.audio_loading = true;
+                }
                 if want_autoplay {
                     self.state.audio_loading = true;
                     self.state.format_label = "Finding more music…".into();

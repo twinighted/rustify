@@ -1144,8 +1144,9 @@ fn after(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, delay: Option<u64>) {
         d.clear_sleep(None);
     }
     media_sync(m, d);
-    // Write the session when playback pauses, not on a timer while it plays.
-    if m.was_playing && !d.audio.is_playing() {
+    // Write the session when playback pauses or stops, not on a timer while
+    // it plays and not at a track boundary while the next song loads.
+    if m.was_playing && !d.audio.is_on() {
         d.save();
     }
     m.was_playing = d.audio.is_playing();

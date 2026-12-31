@@ -32,7 +32,17 @@ fn canvas_disk_load(info: &canvas::CanvasInfo) -> Option<Vec<u8>> {
     if data.is_empty() || data.len() > CANVAS_MAX {
         return None;
     }
+    // Touch the entry so the oldest-first prune keeps what is played often.
+    if let Ok(file) = std::fs::File::options().write(true).open(&path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
     Some(data)
+}
+
+fn canvas_disk_forget(info: &canvas::CanvasInfo) {
+    if let Some(path) = canvas_cache_file(info) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 fn canvas_disk_save(info: &canvas::CanvasInfo, bytes: &[u8]) {
@@ -871,6 +881,7 @@ impl Jobs {
                     let info = info.clone();
                     tokio::task::spawn_blocking(move || canvas_disk_load(&info)).await.ok().flatten()
                 };
+                let from_cache = cached.is_some();
                 let (bytes, fetch) = match cached {
                     Some(bytes) => (bytes, false),
                     None => (canvas::download_canvas(&j.api, &info).await.ok()?, true),
@@ -878,12 +889,21 @@ impl Jobs {
                 if bytes.len() > CANVAS_MAX {
                     return None;
                 }
-                let info = fetch.then(|| info.clone());
+                let save_info = fetch.then(|| info.clone());
+                let cache_info = from_cache.then(|| info.clone());
                 tokio::task::spawn_blocking(move || {
-                    if let Some(info) = &info {
+                    if let Some(info) = &save_info {
                         canvas_disk_save(info, &bytes);
                     }
-                    decode_canvas(bytes)
+                    let frames = decode_canvas(bytes);
+                    if frames.is_none() {
+                        if let Some(info) = &cache_info {
+                            // A corrupt cache entry is dropped so the next open
+                            // downloads it again.
+                            canvas_disk_forget(info);
+                        }
+                    }
+                    frames
                 })
                 .await
                 .ok()?
