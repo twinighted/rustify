@@ -930,6 +930,9 @@ pub struct Extras {
     /// Mobile: opacity of the liquid glass tab bar, in percent.
     #[serde(default = "mobile_bar")]
     pub bar_opacity: u8,
+    /// Mobile: opacity of the bright outline around the glass bar, in percent.
+    #[serde(default = "mobile_full")]
+    pub outline_opacity: u8,
     /// Mobile: the song colour outline pulse around the glass bar.
     #[serde(default = "mobile_yes")]
     pub pulse_on: bool,
@@ -1111,6 +1114,7 @@ impl Default for Extras {
             playlist_covers: Default::default(),
             download_dir: Default::default(),
             bar_opacity: 88,
+            outline_opacity: 100,
             pulse_on: true,
             pulse_auto: true,
             pulse_color: 0x1ED760,
@@ -1133,6 +1137,10 @@ impl Extras {
     /// Mobile: opacity of the glass tab bar, from 0.45 to 1.
     pub fn bar_alpha(&self) -> f32 {
         (self.bar_opacity as f32 / 100.).clamp(0.45, 1.)
+    }
+    /// Mobile: opacity of the glass bar outline, from 0.2 to 1.
+    pub fn outline_alpha(&self) -> f32 {
+        (self.outline_opacity as f32 / 100.).clamp(0.2, 1.)
     }
     /// Mobile: the colour of the outline pulse for a song colour.
     pub fn pulse_rgb(&self, song: Option<u32>) -> u32 {

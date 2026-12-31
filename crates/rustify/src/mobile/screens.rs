@@ -61,7 +61,7 @@ fn header(ui: &mut Ui, title: &str) {
     let w = ui.available_width();
     ui.space(4.0);
     let r = ui.allocate_response(vec2(w, 38.0), Sense::Hover).rect;
-    text_l(ui, 4.0, r.center().y, title, 27.0, Weight::Bold, Color::WHITE);
+    text_l(ui, 4.0, r.center().y, title, 27.0, Weight::Bold, ink());
     ui.space(10.0);
 }
 
@@ -132,7 +132,7 @@ fn item_row(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, art: &ImageSet, title: &s
     let tx = ar.right() + 12.0;
     let room = (r.right() - 30.0 - tx).max(40.0);
     let chars = ((room / 7.8) as usize).max(6);
-    text_l(ui, tx, r.center().y - 9.0, &fit(title, chars), 15.0, Weight::Semibold, Color::WHITE);
+    text_l(ui, tx, r.center().y - 9.0, &fit(title, chars), 15.0, Weight::Semibold, ink());
     if !sub.is_empty() {
         text_l(ui, tx, r.center().y + 9.0, &fit(sub, chars + 3), 12.0, Weight::Regular, Color::white(0.6));
     }
@@ -158,7 +158,7 @@ fn track_row(ui: &mut Ui, d: &mut Desk, t: &Track, number: Option<usize>, active
     match number {
         Some(n) => {
             if active {
-                ui.painter().icon(vec2(r.left() + 16.0, r.center().y), 15.0, Icon::Play, Color::hex(GREEN));
+                ui.painter().icon(vec2(r.left() + 16.0, r.center().y), 15.0, Icon::Play, accent());
             } else {
                 text_cx(ui, r.left() + 16.0, r.center().y, &n.to_string(), 13.0, Weight::Medium, Color::white(0.5));
             }
@@ -181,8 +181,8 @@ fn track_row(ui: &mut Ui, d: &mut Desk, t: &Track, number: Option<usize>, active
     } else {
         t.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
     };
-    let ink = if active { Color::hex(GREEN) } else { Color::WHITE };
-    text_l(ui, tx, r.center().y - 9.0, &fit(title, chars), 14.5, Weight::Semibold, ink);
+    let fg = if active { accent() } else { ink() };
+    text_l(ui, tx, r.center().y - 9.0, &fit(title, chars), 14.5, Weight::Semibold, fg);
     text_l(ui, tx, r.center().y + 9.0, &fit(&artist, chars + 3), 12.0, Weight::Regular, Color::white(0.6));
     let dur = if t.duration_ms > 0 { mmss(t.duration_ms) } else { String::new() };
     text_r(ui, r.right() - 46.0, r.center().y, &dur, 11.5, Weight::Regular, Color::white(0.5));
@@ -205,7 +205,7 @@ fn cover_header(ui: &mut Ui, d: &mut Desk, art: &ImageSet, round: bool, title: &
     ui.space(8.0);
     let l = ui.layout_text(&fit(title, 34), &TextStyle::new(24.0).weight(Weight::Bold));
     let r = ui.allocate_response(vec2(w, l.size.y + 4.0), Sense::Hover).rect;
-    ui.painter().text(vec2((r.center().x - l.size.x * 0.5).round(), r.top()), &l, Color::WHITE);
+    ui.painter().text(vec2((r.center().x - l.size.x * 0.5).round(), r.top()), &l, ink());
     if !sub.is_empty() {
         let l = ui.layout_text(&fit(sub, 60), &TextStyle::new(13.5).weight(Weight::Medium));
         let r = ui.allocate_response(vec2(w, l.size.y + 4.0), Sense::Hover).rect;
@@ -251,7 +251,7 @@ fn tile(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, card: &Card, w: f32) -> bool 
     if resp.held {
         fill(ui, ar, Corner::Radius(20.0), Color::white(0.12));
     }
-    text_l(ui, r.left() + 2.0, r.top() + w + 15.0, &fit(&card.title, ((w / 7.2) as usize).max(6)), 13.5, Weight::Semibold, Color::WHITE);
+    text_l(ui, r.left() + 2.0, r.top() + w + 15.0, &fit(&card.title, ((w / 7.2) as usize).max(6)), 13.5, Weight::Semibold, ink());
     let sub = strip_html(&card.subtitle);
     if !sub.is_empty() {
         text_l(ui, r.left() + 2.0, r.top() + w + 33.0, &fit(&sub, ((w / 6.2) as usize).max(8)), 11.5, Weight::Regular, Color::white(0.6));
@@ -287,7 +287,7 @@ fn shelf(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, title: &str, cards: &[Card],
     let w = ui.available_width();
     ui.space(10.0);
     let h = ui.allocate_response(vec2(w, 26.0), Sense::Hover).rect;
-    text_l(ui, 4.0, h.center().y, title, 18.0, Weight::Bold, Color::WHITE);
+    text_l(ui, 4.0, h.center().y, title, 18.0, Weight::Bold, ink());
     ui.space(6.0);
     let tw = 128.0;
     let mut open: Option<String> = None;
@@ -366,7 +366,7 @@ fn home(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         _ => "Welcome back".to_owned(),
     };
     let r = ui.allocate_response(vec2(w, 38.0), Sense::Hover).rect;
-    text_l(ui, 4.0, r.center().y, &fit(&greeting, 24), 26.0, Weight::Bold, Color::WHITE);
+    text_l(ui, 4.0, r.center().y, &fit(&greeting, 24), 26.0, Weight::Bold, ink());
     ui.space(8.0);
 
     // Search bar: a tap goes to the Search tab.
@@ -408,12 +408,12 @@ fn home(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
                 let tile_r = rect(rr.left() + 10.0, rr.center().y - 22.0, 44.0, 44.0);
                 grad(ui, tile_r, Corner::Radius(14.0), Color::hex(*color).alpha(0.95), Color::hex(*color).alpha(0.6), vec2(0., 1.));
                 stroke(ui, tile_r.shrink(0.6), Corner::Radius(13.5), 1.0, Color::white(0.35));
-                ui.painter().icon(tile_r.center(), 21.0, *icon, Color::WHITE);
+                ui.painter().icon(tile_r.center(), 21.0, *icon, ink());
                 let tx = tile_r.right() + 10.0;
                 let room = (rr.right() - 8.0 - tx).max(30.0);
                 let max_chars = ((room / 7.4) as usize).max(5);
                 let text = if *label == "Recently played" { "Recently played" } else { *label };
-                text_l(ui, tx, rr.center().y, &fit(text, max_chars), 13.5, Weight::Semibold, Color::WHITE);
+                text_l(ui, tx, rr.center().y, &fit(text, max_chars), 13.5, Weight::Semibold, ink());
                 if resp.clicked() {
                     go = Some(dest.clone());
                 }
@@ -452,9 +452,9 @@ fn home(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     d.cover(ui, art_r, &art, false, Icon::Music);
     stroke(ui, art_r.shrink(0.6), Corner::Radius(20.0), 1.1, Color::white(0.26));
     let tx = art_r.right() + 14.0;
-    text_l(ui, tx, art_r.top() + 14.0, "PINNED PLAYLIST", 10.5, Weight::Semibold, Color::hex(GREEN));
+    text_l(ui, tx, art_r.top() + 14.0, "PINNED PLAYLIST", 10.5, Weight::Semibold, accent());
     let name_room = ((pr.right() - 106.0 - tx) / 9.0) as usize;
-    text_l(ui, tx, art_r.top() + 40.0, &fit(&name, name_room.max(6)), 20.0, Weight::Bold, Color::WHITE);
+    text_l(ui, tx, art_r.top() + 40.0, &fit(&name, name_room.max(6)), 20.0, Weight::Bold, ink());
     let info = if tracks.is_empty() {
         if let Some(e) = err {
             friendly(e).to_owned()
@@ -497,12 +497,12 @@ fn home(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         } else {
             t.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
         };
-        text_l(ui, rtx, rr.center().y - 9.0, &fit(title, chars), 14.5, Weight::Semibold, Color::WHITE);
+        text_l(ui, rtx, rr.center().y - 9.0, &fit(title, chars), 14.5, Weight::Semibold, ink());
         text_l(ui, rtx, rr.center().y + 9.0, &fit(&artist, chars + 3), 12.0, Weight::Regular, Color::white(0.6));
         if t.duration_ms > 0 {
             text_r(ui, rr.right() - 14.0, rr.center().y, &mmss(t.duration_ms), 11.5, Weight::Regular, Color::white(0.52));
         }
-        ui.painter().icon(vec2(rr.right() - 26.0, rr.center().y), 0.0, Icon::Play, Color::WHITE);
+        ui.painter().icon(vec2(rr.right() - 26.0, rr.center().y), 0.0, Icon::Play, ink());
         if resp.clicked() {
             play_i = Some(i);
         }
@@ -580,7 +580,7 @@ fn search(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         // Last played only: no recommendations, no genres, no categories.
         ui.space(6.0);
         let hr = ui.allocate_response(vec2(w, 28.0), Sense::Hover).rect;
-        text_l(ui, 4.0, hr.center().y, "Last played", 18.0, Weight::Bold, Color::WHITE);
+        text_l(ui, 4.0, hr.center().y, "Last played", 18.0, Weight::Bold, ink());
         ui.space(8.0);
         let played: Vec<RecentItem> = d.extra.played.iter().take(30).cloned().collect();
         if played.is_empty() {
@@ -635,9 +635,9 @@ fn search_results(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, route: 
                 stroke(ui, r.shrink(0.7), Corner::Radius(23.5), 1.2, Color::white(0.36));
                 let ar = rect(r.left() + 12.0, r.center().y - 25.0, 50.0, 50.0);
                 d.cover(ui, ar, &t.art, true, Icon::Music);
-                text_l(ui, ar.right() + 12.0, r.center().y - 10.0, &fit(if t.title.is_empty() { "Unknown" } else { &t.title }, ((r.width() - 110.0) / 9.0) as usize), 17.5, Weight::Bold, Color::WHITE);
+                text_l(ui, ar.right() + 12.0, r.center().y - 10.0, &fit(if t.title.is_empty() { "Unknown" } else { &t.title }, ((r.width() - 110.0) / 9.0) as usize), 17.5, Weight::Bold, ink());
                 text_l(ui, ar.right() + 12.0, r.center().y + 11.0, &fit(&t.artist_names, ((r.width() - 110.0) / 7.0) as usize), 12.5, Weight::Medium, Color::white(0.66));
-                text_r(ui, r.right() - 14.0, r.center().y, "Play", 12.0, Weight::Semibold, Color::hex(GREEN));
+                text_r(ui, r.right() - 14.0, r.center().y, "Play", 12.0, Weight::Semibold, accent());
                 if resp.clicked() {
                     d.single(t);
                 }
@@ -650,7 +650,7 @@ fn search_results(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, route: 
                 stroke(ui, r.shrink(0.7), Corner::Radius(23.5), 1.2, Color::white(0.36));
                 let ar = rect(r.left() + 12.0, r.center().y - 25.0, 50.0, 50.0);
                 d.cover(ui, ar, &c.art, c.round, if c.round { Icon::User } else { Icon::Music });
-                text_l(ui, ar.right() + 12.0, r.center().y - 10.0, &fit(&c.title, ((r.width() - 110.0) / 9.0) as usize), 17.5, Weight::Bold, Color::WHITE);
+                text_l(ui, ar.right() + 12.0, r.center().y - 10.0, &fit(&c.title, ((r.width() - 110.0) / 9.0) as usize), 17.5, Weight::Bold, ink());
                 text_l(ui, ar.right() + 12.0, r.center().y + 11.0, &fit(&strip_html(&c.subtitle), ((r.width() - 110.0) / 7.0) as usize), 12.5, Weight::Medium, Color::white(0.66));
                 ui.painter().icon(vec2(r.right() - 24.0, r.center().y), 18.0, Icon::ChevronRight, Color::white(0.5));
                 if resp.clicked() {
@@ -663,7 +663,7 @@ fn search_results(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, route: 
 
     if !s.tracks.is_empty() {
         let hr = ui.allocate_response(vec2(w, 28.0), Sense::Hover).rect;
-        text_l(ui, 4.0, hr.center().y, "Songs", 18.0, Weight::Bold, Color::WHITE);
+        text_l(ui, 4.0, hr.center().y, "Songs", 18.0, Weight::Bold, ink());
         ui.space(6.0);
         let active = d.audio.now_playing.as_ref().map(|t| t.uri.clone());
         let mut play_i: Option<usize> = None;
@@ -720,7 +720,7 @@ fn card_group(
     let w = ui.available_width();
     ui.space(12.0);
     let h = ui.allocate_response(vec2(w, 28.0), Sense::Hover).rect;
-    text_l(ui, 4.0, h.center().y, title, 18.0, Weight::Bold, Color::WHITE);
+    text_l(ui, 4.0, h.center().y, title, 18.0, Weight::Bold, ink());
     ui.space(6.0);
     let tw = 126.0;
     let mut open: Option<String> = None;
@@ -784,7 +784,7 @@ fn library_rows(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, _look: Look, items: &
         let tx = ar.right() + 12.0;
         let room = (r.right() - 34.0 - tx).max(40.0);
         let chars = ((room / 8.0) as usize).max(6);
-        text_l(ui, tx, r.center().y - 9.0, &fit(&it.name, chars), 15.0, Weight::Semibold, Color::WHITE);
+        text_l(ui, tx, r.center().y - 9.0, &fit(&it.name, chars), 15.0, Weight::Semibold, ink());
         let sub = if it.subtitle.is_empty() {
             kind_label(it.kind).to_owned()
         } else {
@@ -895,7 +895,7 @@ fn route_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, route: Rout
                     let w = ui.available_width();
                     ui.space(10.0);
                     let h = ui.allocate_response(vec2(w, 26.0), Sense::Hover).rect;
-                    text_l(ui, 4.0, h.center().y, &fit(&title, 26), 18.0, Weight::Bold, Color::WHITE);
+                    text_l(ui, 4.0, h.center().y, &fit(&title, 26), 18.0, Weight::Bold, ink());
                     ui.space(6.0);
                     let gap = 10.0;
                     let cw = (w - gap) * 0.5;
@@ -910,7 +910,7 @@ fn route_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, route: Rout
                                 let mat = glass_mat(look, Material::REGULAR, Some(Color::hex(col).alpha(0.5)), 0.86);
                                 glass_at(ui, ui.make_id(("gtile", &t.uri)), rr, Corner::Radius(20.0), mat, 1.0);
                                 stroke(ui, rr.shrink(0.7), Corner::Radius(19.5), 1.2, Color::white(0.34));
-                                text_l(ui, rr.left() + 12.0, rr.center().y, &fit(&t.title, ((cw - 24.0) / 7.6) as usize), 13.5, Weight::Semibold, Color::WHITE);
+                                text_l(ui, rr.left() + 12.0, rr.center().y, &fit(&t.title, ((cw - 24.0) / 7.6) as usize), 13.5, Weight::Semibold, ink());
                                 if resp.clicked() {
                                     open = Some(t.uri.clone());
                                 }
@@ -970,7 +970,7 @@ fn profile_view(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, p: &actio
     ui.space(8.0);
     let l = ui.layout_text(&name, &TextStyle::new(24.0).weight(Weight::Bold));
     let r = ui.allocate_response(vec2(w, l.size.y + 4.0), Sense::Hover).rect;
-    ui.painter().text(vec2((r.center().x - l.size.x * 0.5).round(), r.top()), &l, Color::WHITE);
+    ui.painter().text(vec2((r.center().x - l.size.x * 0.5).round(), r.top()), &l, ink());
     let l = ui.layout_text(&sub, &TextStyle::new(13.5).weight(Weight::Medium));
     let r = ui.allocate_response(vec2(w, l.size.y + 4.0), Sense::Hover).rect;
     ui.painter().text(vec2((r.center().x - l.size.x * 0.5).round(), r.top()), &l, Color::white(0.62));
@@ -1148,7 +1148,7 @@ fn artist_view(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, a: &Artist
     }
     if !top.is_empty() {
         let hr = ui.allocate_response(vec2(w, 28.0), Sense::Hover).rect;
-        text_l(ui, 4.0, hr.center().y, "Popular", 18.0, Weight::Bold, Color::WHITE);
+        text_l(ui, 4.0, hr.center().y, "Popular", 18.0, Weight::Bold, ink());
         ui.space(6.0);
         tracks_list(ui, d, look, &name, &uri, &top, true);
     }
@@ -1313,7 +1313,7 @@ fn downloads_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         stroke(ui, ar.shrink(0.6), Corner::Radius(13.0), 1.0, Color::white(0.2));
         let tx = ar.right() + 12.0;
         let chars = ((r.right() - 60.0 - tx) / 8.0).max(6.0) as usize;
-        text_l(ui, tx, r.center().y - 9.0, &fit(&it.name, chars), 15.0, Weight::Semibold, Color::WHITE);
+        text_l(ui, tx, r.center().y - 9.0, &fit(&it.name, chars), 15.0, Weight::Semibold, ink());
         text_l(ui, tx, r.center().y + 9.0, &format!("{} · {}", kind_label(it.kind), if it.count.is_some() { format!("{} songs", it.count.unwrap_or(0)) } else { "Downloaded".into() }), 12.0, Weight::Regular, Color::white(0.6));
         if resp.clicked() {
             m.pending_dest = Some(Dest::Route(Route::item(&it.uri)));
@@ -1323,7 +1323,7 @@ fn downloads_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     if !singles.is_empty() {
         ui.space(10.0);
         let hr = ui.allocate_response(vec2(w, 28.0), Sense::Hover).rect;
-        text_l(ui, 4.0, hr.center().y, "Songs", 18.0, Weight::Bold, Color::WHITE);
+        text_l(ui, 4.0, hr.center().y, "Songs", 18.0, Weight::Bold, ink());
         ui.space(6.0);
         let active = d.audio.now_playing.as_ref().map(|t| t.uri.clone());
         let mut play_i: Option<usize> = None;
@@ -1337,7 +1337,7 @@ fn downloads_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
             let tx = ar.right() + 12.0;
             let chars = ((r.right() - 60.0 - tx) / 7.8) as usize;
             let on = active.as_deref() == Some(t.uri.as_str());
-            text_l(ui, tx, r.center().y - 9.0, &fit(if t.title.is_empty() { "Unknown" } else { &t.title }, chars.max(6)), 14.5, Weight::Semibold, if on { Color::hex(GREEN) } else { Color::WHITE });
+            text_l(ui, tx, r.center().y - 9.0, &fit(if t.title.is_empty() { "Unknown" } else { &t.title }, chars.max(6)), 14.5, Weight::Semibold, if on { accent() } else { ink() });
             text_l(ui, tx, r.center().y + 9.0, &fit(&t.artist_names, chars.max(6) + 3), 12.0, Weight::Regular, Color::white(0.6));
             let rm_r = rect(r.right() - 42.0, r.center().y - 18.0, 36.0, 36.0);
             if icon_button(ui, ui.make_id(("dl-rm", &t.uri)), rm_r, Icon::Trash, 17.0, false, Some(song), look) {
@@ -1377,7 +1377,7 @@ fn pick_pinned(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, _look: Look) {
         stroke(ui, ar.shrink(0.6), Corner::Radius(13.0), 1.0, Color::white(0.2));
         let tx = ar.right() + 12.0;
         let chars = ((r.right() - 52.0 - tx) / 8.0).max(6.0) as usize;
-        text_l(ui, tx, r.center().y - 9.0, &fit(&it.name, chars), 15.0, Weight::Semibold, Color::WHITE);
+        text_l(ui, tx, r.center().y - 9.0, &fit(&it.name, chars), 15.0, Weight::Semibold, ink());
         let sub = if it.subtitle.is_empty() { kind_label(it.kind).to_owned() } else { strip_html(&it.subtitle) };
         text_l(ui, tx, r.center().y + 9.0, &fit(&sub, chars + 4), 12.0, Weight::Regular, Color::white(0.6));
         let is_on = current.as_deref() == Some(it.uri.as_str());
@@ -1437,12 +1437,12 @@ fn connect_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         let icon = if dev.is_self { Icon::Smartphone } else { Icon::Speaker };
         let badge = rect(r.left() + 8.0, r.center().y - 22.0, 44.0, 44.0);
         let on_c = if is_active { 1.0 } else { 0.0 };
-        fill(ui, badge, Corner::Capsule, Color::white(0.10).lerp(Color::hex(GREEN), on_c * 0.9));
+        fill(ui, badge, Corner::Capsule, Color::white(0.10).lerp(accent(), on_c * 0.9));
         ui.painter().icon(badge.center(), 22.0, icon, if is_active { Color::black(0.9) } else { Color::white(0.85) });
         let tx = badge.right() + 12.0;
         let chars = ((r.right() - 100.0 - tx) / 8.0).max(6.0) as usize;
         let name = d.extra.device_name(dev).to_owned();
-        text_l(ui, tx, r.center().y - 9.0, &fit(&name, chars), 15.0, Weight::Semibold, if is_active { Color::hex(GREEN) } else { Color::WHITE });
+        text_l(ui, tx, r.center().y - 9.0, &fit(&name, chars), 15.0, Weight::Semibold, if is_active { accent() } else { ink() });
         let sub = if is_active { "Playing now".to_owned() } else if dev.is_offline { "Offline".to_owned() } else if dev.is_self { "This phone".to_owned() } else { "Tap to move playback here".to_owned() };
         text_l(ui, tx, r.center().y + 9.0, &fit(&sub, chars + 4), 12.0, Weight::Regular, Color::white(0.6));
         if !is_active {

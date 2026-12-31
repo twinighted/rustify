@@ -10,7 +10,7 @@ pub(super) fn settings_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Loo
     let song = song_rgb(d);
     ui.space(4.0);
     let r = ui.allocate_response(vec2(w, 38.0), Sense::Hover).rect;
-    text_l(ui, 4.0, r.center().y, "Settings", 27.0, Weight::Bold, Color::WHITE);
+    text_l(ui, 4.0, r.center().y, "Settings", 27.0, Weight::Bold, ink());
     ui.space(10.0);
 
     // Group chips in a horizontal strip.
@@ -62,13 +62,12 @@ fn section(ui: &mut Ui, label: &str) {
     let w = ui.available_width();
     ui.space(8.0);
     let r = ui.allocate_response(vec2(w, 26.0), Sense::Hover).rect;
-    text_l(ui, 6.0, r.center().y, label, 12.5, Weight::Bold, Color::hex(GREEN));
+    text_l(ui, 6.0, r.center().y, label, 12.5, Weight::Bold, accent());
     ui.space(2.0);
 }
 
 /// A switch row. Returns true when it was tapped this frame.
 pub(super) fn toggle_row(ui: &mut Ui, look: Look, key: &'static str, title: &str, desc: &str, on: bool) -> bool {
-    let _ = look;
     let w = ui.available_width();
     let resp = ui.allocate_response(vec2(w, if desc.is_empty() { 52.0 } else { 64.0 }), Sense::Click);
     let r = resp.rect;
@@ -78,18 +77,23 @@ pub(super) fn toggle_row(ui: &mut Ui, look: Look, key: &'static str, title: &str
     let cy = r.center().y;
     let tx = r.left() + 6.0;
     let room = (w - 80.0).max(60.0);
-    text_l(ui, tx, if desc.is_empty() { cy } else { cy - 10.0 }, &fit(title, ((room / 8.0) as usize).max(8)), 15.5, Weight::Semibold, Color::WHITE);
+    text_l(ui, tx, if desc.is_empty() { cy } else { cy - 10.0 }, &fit(title, ((room / 8.0) as usize).max(8)), 15.5, Weight::Semibold, ink());
     if !desc.is_empty() {
         text_l(ui, tx, cy + 11.0, &fit(desc, ((room / 6.2) as usize).max(14)), 12.0, Weight::Regular, Color::white(0.58));
     }
     let track = rect(r.right() - 60.0, cy - 15.0, 52.0, 30.0);
     let t = ui.ctx.animate_bool(ui.make_id(("sw", key)), on, Tuning::SMOOTH).clamp(0.0, 1.0);
-    fill(ui, track, Corner::Capsule, Color::white(0.16).lerp(Color::hex(GREEN), t));
+    let _ = look;
+    if t > 0.05 {
+        glow(ui, track, Corner::Capsule, 10.0, accent().alpha(0.32 * t));
+    }
+    fill(ui, track, Corner::Capsule, Color::black(0.28).lerp(accent(), t));
     stroke(ui, track.shrink(0.6), Corner::Capsule, 1.2, Color::white(0.3 + 0.25 * t));
     let knob_x = track.left() + 15.0 + (track.width() - 30.0) * t;
     let knob = Rect::from_center_size(vec2(knob_x, track.center().y), vec2(24.0, 24.0));
     glow(ui, knob, Corner::Capsule, 5.0, Color::black(0.35));
-    fill(ui, knob, Corner::Capsule, Color::white(0.96));
+    grad(ui, knob, Corner::Capsule, ink(), Color::white(0.82), vec2(0.0, 1.0));
+    stroke(ui, knob.shrink(0.7), Corner::Capsule, 1.0, Color::white(0.9));
     resp.clicked()
 }
 
@@ -98,15 +102,18 @@ pub(super) fn toggle_row(ui: &mut Ui, look: Look, key: &'static str, title: &str
 fn slider_row(ui: &mut Ui, key: &'static str, title: &str, value: &mut f32, min: f32, max: f32, step: f32, text: &str) -> bool {
     let w = ui.available_width();
     let r = ui.allocate_response(vec2(w, 60.0), Sense::Hover).rect;
-    text_l(ui, 6.0, r.top() + 16.0, &fit(title, 28), 15.0, Weight::Semibold, Color::WHITE);
-    text_r(ui, r.right() - 6.0, r.top() + 16.0, text, 13.5, Weight::Semibold, Color::hex(GREEN));
+    text_l(ui, 6.0, r.top() + 16.0, &fit(title, 28), 15.0, Weight::Semibold, ink());
+    text_r(ui, r.right() - 6.0, r.top() + 16.0, text, 13.5, Weight::Semibold, accent());
     let sr = rect(r.left() + 2.0, r.top() + 28.0, w - 6.0, 30.0);
+    let back = rect(sr.left(), sr.top() + 4.0, sr.width(), sr.height() - 8.0);
+    fill(ui, back, Corner::Capsule, Color::white(0.07));
+    stroke(ui, back.shrink(0.6), Corner::Capsule, 1.0, Color::white(0.2));
     let resp = ui.in_rect(ui.make_id(("sl", key)), sr, |ui| {
         ui.add(
             Slider::new(value, min..=max)
                 .step(step)
                 .width(sr.width())
-                .tint(Color::hex(GREEN))
+                .tint(accent())
                 .track_color(Color::white(0.18)),
         )
     });
@@ -218,6 +225,12 @@ fn glass_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32)
         d.extra.bar_opacity = opacity.round().clamp(45.0, 100.0) as u8;
         d.save();
     }
+    let mut outline = d.extra.outline_opacity as f32;
+    let otxt = percent(outline);
+    if slider_row(ui, "outline-opacity", "Outline opacity", &mut outline, 20.0, 100.0, 1.0, &otxt) {
+        d.extra.outline_opacity = outline.round().clamp(20.0, 100.0) as u8;
+        d.save();
+    }
     if toggle_row(ui, look, "pulse", "Outline pulse", "The glass bar rim glows in the song colour.", d.extra.pulse_on) {
         d.extra.pulse_on ^= true;
         d.save();
@@ -239,7 +252,7 @@ fn glass_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32)
                 let resp = ui.interact(ui.make_id(("swatch", c)), cc, Sense::Click);
                 fill(ui, cc, Corner::Capsule, Color::hex(c));
                 if d.extra.pulse_color & 0xFFFFFF == c {
-                    stroke(ui, cc.expand(3.0), Corner::Capsule, 2.4, Color::WHITE);
+                    stroke(ui, cc.expand(3.0), Corner::Capsule, 2.4, ink());
                     ui.painter().icon(cc.center(), 18.0, Icon::Check, if c == 0xFFFFFF { Color::black(0.85) } else { Color::black(0.8) });
                 } else {
                     stroke(ui, cc, Corner::Capsule, 1.2, Color::white(0.35));
@@ -274,8 +287,8 @@ fn shortcut_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u
     let mat = glass_mat(look, Material::REGULAR, Some(Color::hex(song_rgb(d)).alpha(0.3)), 0.9);
     glass_at(ui, ui.make_id("pin-preview"), card, Corner::Radius(24.0), mat, 1.0);
     stroke(ui, card.shrink(0.7), Corner::Radius(23.5), 1.2, Color::white(0.34));
-    text_l(ui, card.left() + 16.0, card.top() + 22.0, "SHOWN ON HOME", 10.5, Weight::Semibold, Color::hex(GREEN));
-    text_l(ui, card.left() + 16.0, card.top() + 46.0, &fit(&name, ((w - 40.0) / 10.0) as usize), 20.0, Weight::Bold, Color::WHITE);
+    text_l(ui, card.left() + 16.0, card.top() + 22.0, "SHOWN ON HOME", 10.5, Weight::Semibold, accent());
+    text_l(ui, card.left() + 16.0, card.top() + 46.0, &fit(&name, ((w - 40.0) / 10.0) as usize), 20.0, Weight::Bold, ink());
     text_l(ui, card.left() + 16.0, card.top() + 68.0, &fit(&uri, ((w - 40.0) / 6.4) as usize), 11.5, Weight::Medium, Color::white(0.55));
     ui.space(8.0);
     if action_row(ui, look, song_rgb(d), "pin-choose", "Change playlist", Icon::Pin) {
@@ -325,12 +338,19 @@ fn tab_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32) {
         d.extra.bar_opacity = opacity.round().clamp(45.0, 100.0) as u8;
         d.save();
     }
+    let mut outline = d.extra.outline_opacity as f32;
+    let otxt = percent(outline);
+    if slider_row(ui, "tab-outline", "Outline opacity", &mut outline, 20.0, 100.0, 1.0, &otxt) {
+        d.extra.outline_opacity = outline.round().clamp(20.0, 100.0) as u8;
+        d.save();
+    }
     if toggle_row(ui, look, "tab-pulse", "Outline pulse", "The glass bar rim glows in the song colour.", d.extra.pulse_on) {
         d.extra.pulse_on ^= true;
         d.save();
     }
     if action_row(ui, look, song_rgb(d), "tab-reset", "Reset the glass bar", Icon::Refresh) {
         d.extra.bar_opacity = 88;
+        d.extra.outline_opacity = 100;
         d.extra.pulse_on = true;
         d.extra.pulse_auto = true;
         d.extra.pulse_speed = 100;
@@ -419,7 +439,7 @@ pub(super) fn css_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     let song = song_rgb(d);
     ui.space(4.0);
     let r = ui.allocate_response(vec2(w, 38.0), Sense::Hover).rect;
-    text_l(ui, 4.0, r.center().y, "Custom CSS", 27.0, Weight::Bold, Color::WHITE);
+    text_l(ui, 4.0, r.center().y, "Custom CSS", 27.0, Weight::Bold, ink());
     ui.space(10.0);
 
     let path = crate::css::default_css_path();
@@ -434,13 +454,35 @@ pub(super) fn css_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         m.css_reload = true;
     }
 
+    section(ui, "PRESETS");
+    let presets: [(&str, &str, &str); 4] = [
+        ("css-preset-default", "Default", crate::css::template()),
+        ("css-preset-black", "True Black", include_str!("../../../../themes/true-black.css")),
+        ("css-preset-dracula", "Dracula", include_str!("../../../../themes/dracula.css")),
+        ("css-preset-nord", "Nord", include_str!("../../../../themes/nord.css")),
+    ];
+    for (id, name, css) in presets {
+        if action_row(ui, look, song, id, name, Icon::Palette) {
+            m.css_draft = css.to_owned();
+            let saved = path.parent().map_or(true, |p| std::fs::create_dir_all(p).is_ok())
+                && std::fs::write(&path, &m.css_draft).is_ok();
+            if saved {
+                d.extra.custom_css = true;
+                d.save();
+                m.css_reload = true;
+                let _ = ui.ctx.toast(Some(Icon::Check), &format!("{name} applied."));
+            } else {
+                let _ = ui.ctx.toast(Some(Icon::Warning), "Couldn't save the style sheet. Check disk space.");
+            }
+        }
+    }
     section(ui, "STYLE SHEET");
     if action_row(ui, look, song, "css-example", "Load the example", Icon::Refresh) {
         m.css_draft = crate::css::template().to_owned();
     }
     ui.space(6.0);
     let chars = m.css_draft.chars().count();
-    note(ui, w - 8.0, &format!("{chars} characters. CSS variables such as --accent, --bg, --glass and --radius change the look."));
+    note(ui, w - 8.0, &format!("{chars} characters. CSS variables such as --accent, --bg-top, --bg-bottom, --text, --radius and --blur change the look."));
 
     // The editor: a glass card with a multi-line text field inside a scroll view.
     let editor_h = 260.0;

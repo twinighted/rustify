@@ -287,6 +287,11 @@ pub fn active() -> CustomTheme {
     ACTIVE_THEME.with(|cell| *cell.borrow())
 }
 
+/// What the listener's own CSS sets, with none of the colors of the version below it.
+pub fn own() -> CustomTheme {
+    OWN.get()
+}
+
 /// `own` colors over those of the version that is shown.
 pub fn resolve(own: CustomTheme) -> CustomTheme {
     resolve_in(own, SKIN.get())
