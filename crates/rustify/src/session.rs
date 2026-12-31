@@ -2803,8 +2803,10 @@ impl Desk {
             (cfg!(windows) || android) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
         let song_sheet = self.v.pane == Pane::Queue && self.song_first();
         let visible = if android {
-            // The phone shows Canvas only in the full song player, with no sheet over it.
-            self.mobile_canvas && self.extra.canvas && !uri.is_empty()
+            // The phone shows Canvas only in the full song player, with no sheet over it,
+            // and only while music plays. Paused or hidden, it frees the frames and the
+            // video download at once so nothing runs in the background.
+            self.mobile_canvas && self.extra.canvas && self.audio.is_playing() && !uri.is_empty()
         } else {
             (self.v.pane == Pane::Details || song_sheet || self.v.expanded && self.v.stage.mode == 0)
                 && !ctx.software_renderer()
@@ -2813,8 +2815,10 @@ impl Desk {
         // Look up Canvas metadata as soon as a track starts, so opening Now Playing does not
         // depend on the first request completing. Failures are retried instead of cached as
         // "unavailable", which used to last until the next track change.
+        let want_meta = cfg!(windows) || (self.mobile_canvas && self.audio.is_playing());
         if can_canvas
             && self.extra.canvas
+            && want_meta
             && self.movie.available.is_none()
             && self.movie.meta_task.is_none()
             && self.movie.meta_due(ctx.time)
@@ -2824,8 +2828,14 @@ impl Desk {
         }
         if !visible || !self.extra.canvas {
             // Let the closing animation finish and avoid decoding again on a quick reopen.
-            // The phone frees the frames at once when the player closes or the app hides.
-            if android || !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
+            // The phone frees the frames and stops the Canvas lookup at once when the
+            // player closes, music pauses or the app hides.
+            if android {
+                if let Some(t) = self.movie.meta_task.take() {
+                    t.abort();
+                }
+                self.movie.release_video(ctx);
+            } else if !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
                 self.movie.release_video(ctx);
             }
             return;
