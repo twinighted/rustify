@@ -37,6 +37,11 @@ fn extras_path() -> PathBuf {
     user_data::data_dir().join("interface.json")
 }
 
+/// The interface settings saved on disk, for the sign-in screen before the desk loads.
+pub(crate) fn read_saved_extras() -> Extras {
+    user_data::read_json_settings(&extras_path()).unwrap_or_default()
+}
+
 /// How long after a change of the Discord settings another one belongs to the same row of them.
 const DISCORD_SETTLES: Duration = Duration::from_secs(2);
 

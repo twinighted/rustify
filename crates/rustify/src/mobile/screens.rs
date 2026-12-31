@@ -529,13 +529,14 @@ fn search(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         ui.add(TextEdit::new(&mut m.query).search().bare().hint("Songs, albums, artists…").width(inner.width()))
     });
     let q = m.query.trim().to_owned();
-    let changed = resp.changed() || m.query != m.query_draft;
     m.query_draft = m.query.clone();
     let enter = resp.submitted;
     if enter {
         ui.ctx.input.take_key(Key::Enter);
     }
-    let want_search = enter || (changed && m.search_active.is_some() && !q.is_empty());
+    // Search once on Enter (or the keyboard's search key), like the desktop,
+    // so typing a word does not fire a request and fill history per letter.
+    let want_search = enter;
     if (enter || resp.changed()) && q.is_empty() && m.search_active.is_some() && !enter {
         // Clearing the field returns to Last played.
         m.search_active = None;

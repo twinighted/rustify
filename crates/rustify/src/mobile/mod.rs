@@ -265,7 +265,7 @@ pub(crate) struct Mobile {
     pub(super) css_reload: bool,
     pub(super) proxy_open: bool,
     // Service sync.
-    media_key: Option<(String, bool)>,
+    media_key: Option<(String, bool, u64, u64, u64)>,
     asked_notifications: bool,
     desk_ready: bool,
     was_playing: bool,
@@ -631,42 +631,57 @@ impl Rustify {
         };
         for action in actions {
             use crate::android::MediaAction as A;
+            // The notification belongs to the phone's own player, so every
+            // button on it drives the local player, never a Connect device.
+            let a = d.player.snapshot();
             match action {
                 A::Play => {
-                    if !d.audio.is_playing() {
-                        d.toggle()
+                    if !a.is_on() {
+                        d.player.send(PlayerCommand::SetPaused(false));
                     }
                 }
                 A::Pause => {
-                    if d.audio.is_playing() {
-                        d.toggle()
+                    if a.is_on() {
+                        d.player.send(PlayerCommand::SetPaused(true));
                     }
                 }
-                A::Toggle => d.toggle(),
+                A::Toggle => d.player.toggle_pause(),
                 A::Next => d.player.send(PlayerCommand::Next),
                 A::Previous => d.player.send(PlayerCommand::Previous),
                 A::Stop => d.player.stop(),
-                A::Seek(ms) => d.seek_active(ms.max(0) as u64),
+                A::Seek(ms) => d.player.seek_ms(ms.max(0) as u64),
             }
         }
-        let a = d.player.snapshot();
-        d.local = a.clone();
-        d.audio = a;
+        d.local = d.player.snapshot();
     }
 }
 
 // ----- service sync -----
 
+/// What the phone's media notification depends on: track, on state, track
+/// start, seek serial and duration. `is_on` stays true while the next song
+/// loads at a track boundary, so the service and wake lock hold across it.
+fn media_key(a: &PlayerState) -> Option<(String, bool, u64, u64, u64)> {
+    let on = a.is_on();
+    let t = a.now_playing.as_ref().filter(|_| on)?;
+    let dur = if a.duration_ms > 0 { a.duration_ms } else { t.duration_ms };
+    Some((t.uri.clone(), on, a.playback_generation, a.seek_serial, dur))
+}
+
 fn media_sync(m: &mut Mobile, d: &mut Desk) {
-    let a = d.audio.clone();
-    let Some(t) = a.now_playing.as_ref().filter(|_| a.is_on()) else {
+    // The notification and foreground service belong to the phone's own
+    // player only. Music playing on another Connect device needs neither a
+    // wake lock nor audio focus here.
+    let a = d.local.clone();
+    let Some(key) = media_key(&a) else {
         if m.media_key.take().is_some() {
             platform_media_stop();
         }
         return;
     };
-    let playing = a.is_playing();
-    let key = (t.uri.clone(), playing);
+    let on = true;
+    let t = a.now_playing.as_ref().expect("media_key has a track");
+    let dur = key.4;
     if m.media_key.as_ref() == Some(&key) {
         return;
     }
@@ -678,14 +693,13 @@ fn media_sync(m: &mut Mobile, d: &mut Desk) {
         t.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
     };
     let art = t.art.pick(512).or_else(|| t.art.best_url()).unwrap_or_default();
-    let dur = if a.duration_ms > 0 { a.duration_ms } else { t.duration_ms };
-    if !platform_media_update(playing, &title, &artist, &art, dur, a.position_ms) {
+    if !platform_media_update(on, &title, &artist, &art, dur, a.position_ms) {
         // Android refused the service start (for example a background start
         // limit); forget the key so the next pass tries again.
         m.media_key = None;
         return;
     }
-    if playing && !m.asked_notifications {
+    if on && !m.asked_notifications {
         m.asked_notifications = true;
         platform_ask_notifications();
     }
@@ -1826,8 +1840,8 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
     let ctl_y = ty + 56.0;
     let playing = a.is_playing();
     let side_off = (w * 0.28).clamp(96.0, 112.0);
-    if round_glass_button(ui, ui.make_id("pl-shuffle"), vec2(pad + 24.0, ctl_y), 44.0, Icon::Shuffle, 19.0, PillKind::Glass, a.shuffle, song, look) {
-        d.set_shuffle_active(!a.shuffle);
+    if round_glass_button(ui, ui.make_id("pl-shuffle"), vec2(pad + 24.0, ctl_y), 44.0, d.shuffle_look(a.shuffle).0, 19.0, PillKind::Glass, a.shuffle, song, look) {
+        d.toggle_shuffle_active();
     }
     let repeat_icon = if a.repeat == RepeatMode::Track { Icon::RepeatOne } else { Icon::Repeat };
     if round_glass_button(ui, ui.make_id("pl-repeat"), vec2(screen.right() - pad - 24.0, ctl_y), 44.0, repeat_icon, 19.0, PillKind::Glass, a.repeat != RepeatMode::Off, song, look) {
@@ -1899,19 +1913,19 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
     let vhit = rect(vbar.left() - 8.0, vol_y - 18.0, vbar.width() + 16.0, 36.0);
     let vresp = ui.interact(ui.make_id("pl-vol"), vhit, Sense::Click);
     let mut shown = vol;
-    if vresp.held {
+    // On the release frame the pointer is still the last touch position, so
+    // the final value goes out from the finger and never snaps back to the
+    // older snapshot volume.
+    if vresp.held || vresp.released {
         if let Some(p) = vresp.pointer {
             let v = ((p.x - vbar.left()) / vbar.width()).clamp(0.0, 1.0);
             shown = v;
-            if (v - m.vol_last).abs() >= 0.03 {
+            let step = if vresp.released { 0.005 } else { 0.03 };
+            if (v - m.vol_last).abs() >= step {
                 m.vol_last = v;
                 action = Some(PlayerAction::Volume(v));
             }
         }
-    }
-    if vresp.released && (shown - m.vol_last).abs() >= 0.005 {
-        m.vol_last = shown;
-        action = Some(PlayerAction::Volume(shown));
     }
     fill(ui, vbar, Corner::Capsule, Color::white(0.2));
     if shown > 0.0 {
@@ -2038,8 +2052,8 @@ fn draw_sheet(
                 RepeatMode::Context => "Repeat: All",
                 RepeatMode::Track => "Repeat: One",
             };
-            if pill_button(ui, ui.make_id("q-shuffle"), rect(body.left(), pills_y, pw, 42.0), "Shuffle", Some(Icon::Shuffle), if shuffle_on { PillKind::Accent } else { PillKind::Glass }, Some(song), look) {
-                d.set_shuffle_active(!shuffle_on);
+            if pill_button(ui, ui.make_id("q-shuffle"), rect(body.left(), pills_y, pw, 42.0), "Shuffle", Some(d.shuffle_look(shuffle_on).0), if shuffle_on { PillKind::Accent } else { PillKind::Glass }, Some(song), look) {
+                d.toggle_shuffle_active();
             }
             if pill_button(ui, ui.make_id("q-repeat"), rect(body.left() + pw + 8.0, pills_y, pw, 42.0), rep_label, Some(Icon::Repeat), if a.repeat != RepeatMode::Off { PillKind::Accent } else { PillKind::Glass }, Some(song), look) {
                 d.cycle_repeat_active();
@@ -2328,6 +2342,13 @@ fn proxy_panel(ui: &mut Ui, form: &mut proxy::Form, panel: Rect, look: Look) -> 
 
 // ----- sign-in screen -----
 
+/// The saved interface switches (reduce motion, blur, blend) for the sign-in
+/// screen, read once before a desk exists.
+fn login_look() -> Look {
+    static SAVED: std::sync::OnceLock<Extras> = std::sync::OnceLock::new();
+    Look::of(SAVED.get_or_init(crate::session::read_saved_extras))
+}
+
 fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -> LoginAction {
     // Nothing animates on the sign-in screen when it is still, so a focused
     // caret does not blink there either.
@@ -2338,8 +2359,7 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
     let w = (screen.width() - 56.0).min(400.0);
     let x = (screen.width() - w) * 0.5;
     let cx = screen.center().x;
-    let ex = Extras::default();
-    let look = Look::of(&ex);
+    let look = login_look();
 
     region(ctx, "login", screen, |ui| {
         let css = css_theme();
@@ -2457,6 +2477,28 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_key_follows_local_state_boundaries_and_seeks() {
+        let mut a = PlayerState::default();
+        assert_eq!(media_key(&a), None);
+        a.now_playing = Some(Track { uri: "spotify:track:x".to_owned(), ..Track::default() });
+        a.playing = true;
+        let playing = media_key(&a).expect("playing track has a key");
+        assert!(playing.1);
+        // Paused stops the notification.
+        a.playing = false;
+        assert_eq!(media_key(&a), None);
+        // Loading the next song at a boundary keeps the key on.
+        a.audio_loading = true;
+        let loading = media_key(&a).expect("loading boundary keeps the key");
+        assert!(loading.1);
+        // A seek bumps the key so the notification position is pushed again.
+        a.audio_loading = false;
+        a.playing = true;
+        a.seek_serial = a.seek_serial.wrapping_add(1);
+        assert_ne!(media_key(&a), Some(playing));
+    }
 
     #[test]
     fn accent_and_ink_follow_custom_css_or_default() {

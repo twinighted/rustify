@@ -153,6 +153,7 @@ fn playback_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     }
     if toggle_row(ui, look, "advance", "Auto-advance", "Songs of the same list play one after another.", d.audio.auto_advance) {
         d.player.set_auto_advance(!d.audio.auto_advance);
+        d.save();
     }
     section(ui, "LOOK");
     if toggle_row(ui, look, "amoled", "AMOLED black when paused", "The background turns pure black while nothing plays.", d.extra.amoled_idle) {

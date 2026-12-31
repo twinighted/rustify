@@ -304,17 +304,32 @@ class PlaybackService : Service() {
     private fun fetchArt(address: String): Bitmap? {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL(address)
+            var url = URL(address)
             if (url.protocol != "https") return null
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 8000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Rustify-Mobile")
+            // Follow redirects by hand so every hop must stay on HTTPS.
+            var response = 0
+            for (hop in 0..5) {
+                val c = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "Rustify-Mobile")
+                }
+                conn = c
+                response = c.responseCode
+                if (response !in 300..399) break
+                val location = c.getHeaderField("Location")
+                c.disconnect()
+                conn = null
+                if (location.isNullOrEmpty() || hop == 5) return null
+                val next = URL(url, location)
+                if (next.protocol != "https") return null
+                url = next
             }
-            if (conn.responseCode != 200) return null
+            if (response != 200) return null
+            val active = conn ?: return null
             val data: ByteArray
-            conn.inputStream.use { input ->
+            active.inputStream.use { input ->
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(16384)
                 while (true) {

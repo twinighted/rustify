@@ -145,7 +145,10 @@ impl Movie {
         self.meta_failures = self.meta_failures.saturating_add(1);
         self.meta_retry_at = now + canvas_retry_delay(self.meta_failures);
     }
-    pub fn video_loaded(&mut self, now: f64, frames: Vec<Arc<Vec<u8>>>) {
+    pub fn video_loaded(&mut self, now: f64, mut frames: Vec<Arc<Vec<u8>>>) {
+        // A Canvas clip is at most 8 seconds at 20 fps; anything longer is cut
+        // so the in-memory frame buffer has a hard ceiling.
+        frames.truncate(160);
         self.frames = frames;
         self.available = Some(true);
         self.video_failures = 0;

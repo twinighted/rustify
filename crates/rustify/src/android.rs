@@ -190,6 +190,9 @@ fn push_action(action: MediaAction) {
     rust_glass::wake_android_host();
 }
 
+/// The release version of the Android app (matches versionName in the manifest).
+pub(crate) const MOBILE_VERSION: &str = "0.2.6";
+
 pub(crate) fn take_actions() -> Vec<MediaAction> {
     ACTIONS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
 }
@@ -267,7 +270,7 @@ pub extern "C" fn android_main(app: AndroidApp) {
     }
     rust_glass::set_splash_mask(include_bytes!("../../../assets/android/splash_waves.r8"), 512, 512);
     rust_glass::crumb("android_main entered; native library loaded");
-    log::info!("Rustify Mobile {} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("Rustify Mobile {} starting", MOBILE_VERSION);
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_android_app(app)));
     let error = match result {
@@ -278,7 +281,7 @@ pub extern "C" fn android_main(app: AndroidApp) {
     if let Some(reason) = error {
         let report = format!(
             "{reason}\n\nVersion {}\nA startup log is saved in files/last-crash.txt and in Android/data/io.github.twinighted.rustifymobile/files/last-crash.txt.",
-            env!("CARGO_PKG_VERSION")
+            MOBILE_VERSION
         );
         crash_note(&format!("startup failed: {reason}"));
         rust_glass::show_error(&report);
