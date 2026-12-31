@@ -17,12 +17,21 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.InputType
 import android.util.Log
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -67,6 +76,188 @@ internal object Shell {
 
     fun detach(a: RustifyActivity) {
         if (activity === a) activity = null
+        if (imeActivity === a) {
+            val v = imeView
+            imeView = null
+            imeActivity = null
+            imeMulti = false
+            try {
+                (v?.parent as? ViewGroup)?.removeView(v)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // ----- soft keyboard -----
+    //
+    // winit's Android backend never reports input-method text, so the keyboard
+    // talks to a small hidden native view instead. It has no text of its own:
+    // every commit, deletion and Enter goes straight to the Rust text fields.
+
+    private var imeView: View? = null
+    private var imeActivity: RustifyActivity? = null
+    private var imeMulti = false
+
+    private class ImeView(ctx: Context) : View(ctx) {
+        var multi = false
+
+        override fun onCheckIsTextEditor(): Boolean = true
+
+        override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                (if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+            outAttrs.imeOptions = if (multi) {
+                EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            } else {
+                EditorInfo.IME_ACTION_DONE
+            }
+            val base = BaseInputConnection(this, false)
+            return object : InputConnectionWrapper(base, true) {
+                private var composing = 0
+
+                private fun send(text: String) {
+                    if (composing > 0) {
+                        Native.imeDelete(composing)
+                        composing = 0
+                    }
+                    if (text.isEmpty()) return
+                    if (!multi && (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0)) {
+                        val parts = text.split(Regex("[\\r\\n]+"))
+                        for ((i, part) in parts.withIndex()) {
+                            if (i > 0) Native.imeEnter()
+                            if (part.isNotEmpty()) Native.imeText(part)
+                        }
+                    } else {
+                        Native.imeText(text)
+                    }
+                }
+
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (composing > 0) {
+                        Native.imeDelete(composing)
+                        composing = 0
+                    }
+                    val s = text?.toString().orEmpty()
+                    if (s.isNotEmpty()) send(s)
+                    return true
+                }
+
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (composing > 0) {
+                        Native.imeDelete(composing)
+                        composing = 0
+                    }
+                    val s = text?.toString().orEmpty()
+                    if (s.isEmpty()) return true
+                    if (!multi && (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0)) {
+                        send(s)
+                        return true
+                    }
+                    Native.imeText(s)
+                    composing = s.codePointCount(0, s.length)
+                    return true
+                }
+
+                override fun finishComposingText(): Boolean {
+                    composing = 0
+                    return true
+                }
+
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    if (composing > 0) composing = 0
+                    if (beforeLength > 0) Native.imeDelete(beforeLength)
+                    return true
+                }
+
+                override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                    if (event != null && event.action == KeyEvent.ACTION_DOWN) {
+                        when (event.keyCode) {
+                            KeyEvent.KEYCODE_DEL -> {
+                                composing = 0
+                                Native.imeDelete(1)
+                            }
+                            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                                composing = 0
+                                Native.imeEnter()
+                            }
+                            else -> return false
+                        }
+                        return true
+                    }
+                    return false
+                }
+
+                override fun performEditorAction(editorAction: Int): Boolean {
+                    composing = 0
+                    Native.imeEnter()
+                    return true
+                }
+            }
+        }
+    }
+
+    private fun ensureImeView(a: RustifyActivity): View {
+        val old = imeView
+        if (old != null && imeActivity === a && old.parent != null) return old
+        try {
+            (old?.parent as? ViewGroup)?.removeView(old)
+        } catch (_: Throwable) {
+        }
+        val v = ImeView(a)
+        v.isFocusable = true
+        v.isFocusableInTouchMode = true
+        v.setBackgroundColor(Color.TRANSPARENT)
+        val decor = a.window.decorView as? ViewGroup
+        if (decor != null) {
+            decor.addView(v, FrameLayout.LayoutParams(1, 1, Gravity.BOTTOM or Gravity.END))
+        }
+        imeView = v
+        imeActivity = a
+        return v
+    }
+
+    /** Shows the soft keyboard for the focused Rust text field. */
+    @JvmStatic
+    fun showIme(multi: Boolean) {
+        val a = activity ?: return
+        MAIN.post {
+            try {
+                val v = ensureImeView(a)
+                if (imeMulti != multi || v !is ImeView) {
+                    imeMulti = multi
+                    (v as? ImeView)?.multi = multi
+                    val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.restartInput(v)
+                }
+                v.requestFocus()
+                val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(v, 0)
+            } catch (t: Throwable) {
+                Log.w(TAG, "showIme", t)
+            }
+        }
+    }
+
+    /** Hides the soft keyboard when no Rust text field has focus. */
+    @JvmStatic
+    fun hideIme() {
+        val v = imeView
+        val a = activity
+        MAIN.post {
+            try {
+                try {
+                    v?.clearFocus()
+                } catch (_: Throwable) {
+                }
+                if (a != null && v != null) {
+                    val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.hideSoftInputFromWindow(v.windowToken, 0)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "hideIme", t)
+            }
+        }
     }
 
     /** `Android/data/io.github.twinighted.rustifymobile/files`, readable without root. */

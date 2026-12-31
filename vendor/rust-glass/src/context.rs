@@ -316,6 +316,12 @@ pub struct Context {
     /// Caret of the focused text field, where an input method shows its
     /// candidates. The field sets it every frame it has focus.
     pub ime_area: Option<Rect>,
+    /// True when the focused field accepts line breaks; Android picks a
+    /// multi-line keyboard for it.
+    pub ime_multi: bool,
+    /// Whether a focused caret blinks. The phone turns it off while music is
+    /// paused so a focused field asks for no timer.
+    pub blink_on: bool,
     next_image: u32,
     /// State by id: the value, and the frame and time it was last used.
     states: HashMap<(Id, TypeId), Stored>,
@@ -410,6 +416,8 @@ impl Context {
             uploads: Vec::new(),
             removed_images: Vec::new(),
             ime_area: None,
+            ime_multi: false,
+            blink_on: true,
             next_image: 1,
             states: HashMap::new(),
             retention: 300.0,
@@ -465,6 +473,7 @@ impl Context {
         self.repaint_at = None;
         self.hidden = 0;
         self.ime_area = None;
+        self.ime_multi = false;
         self.reveal_rect = None;
         self.input.begin(events, time);
         self.access.nodes.clear();

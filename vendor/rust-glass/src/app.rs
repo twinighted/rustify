@@ -20,7 +20,7 @@ use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::clipboard::Clipboard;
 use crate::color::Color;
-use crate::context::{Context, Cursor, HostCommand, Insets, Waker};
+use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, vec2};
 pub use crate::gpu::{FrameStats, Quality};
 use crate::gpu::{Gpu, Renderer, SplashScene};
@@ -409,6 +409,8 @@ struct Live {
     access: Access,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
+    /// Whether the focused field accepted line breaks when the keyboard was shown.
+    ime_multi: bool,
     /// macOS split-layer surfaces: transparent sidebar over `NSVisualEffectView`
     /// plus an opaque main `CAMetalLayer`.
     #[cfg(target_os = "macos")]
@@ -841,7 +843,7 @@ impl<A: App> Host<A> {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
         let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.first_graphics(&window)?;
-        Ok(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
+        Ok(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, ime_multi: false, #[cfg(target_os = "macos")] split })
     }
 
     fn first_graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
@@ -999,7 +1001,7 @@ impl<A: App> Host<A> {
         }
         match made {
             Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split }) => {
-                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor, access, ime, #[cfg(target_os = "macos")] split });
+                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster, corner, cursor, access, ime, ime_multi: false, #[cfg(target_os = "macos")] split });
                 self.ctx.forget_drawing();
                 self.app.sleep(&mut self.ctx);
                 self.app.awake(&mut self.ctx);
@@ -1125,7 +1127,7 @@ impl<A: App> Host<A> {
                 p.config.width = 0;
                 self.app.host_window(window.clone());
                 let Parked { gpu, config, renderer, .. } = p;
-                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split: None });
+                self.live = Some(Live { window, gpu, surface: Some(surface), config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, ime_multi: false, #[cfg(target_os = "macos")] split: None });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -1188,8 +1190,19 @@ impl<A: App> Host<A> {
         let size = vec2(width as f32, height as f32) / ppp;
         let mut events = std::mem::take(&mut self.events);
         #[cfg(target_os = "android")]
-        if let Some(back) = android::take_event() {
-            events.push(back);
+        {
+            if let Some(back) = android::take_event() {
+                events.push(back);
+            }
+            for ev in android::take_ime_events() {
+                match ev {
+                    android::ImeEvent::Text(t) => events.push(Event::Text(t)),
+                    android::ImeEvent::Backspace(n) => {
+                        events.extend((0..n).map(|_| Event::Key(Key::Backspace)))
+                    }
+                    android::ImeEvent::Enter => events.push(Event::Key(Key::Enter)),
+                }
+            }
         }
         // A new scale moves everything under a pointer that rests.
         let old = self.ctx.pixels_per_point;
@@ -1202,7 +1215,7 @@ impl<A: App> Host<A> {
         #[cfg(target_os = "android")]
         {
             let [left, top, right, bottom] = android::android_insets();
-            self.ctx.insets = Insets {
+            self.ctx.insets = crate::context::Insets {
                 left: left as f32 / ppp,
                 top: top as f32 / ppp,
                 right: right as f32 / ppp,
@@ -1214,6 +1227,18 @@ impl<A: App> Host<A> {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));
         }
+        #[cfg(target_os = "android")]
+        {
+            // The soft keyboard is a hidden native input view: show it when a
+            // field gains focus and hide it when the focus goes away.
+            let want = self.ctx.ime_area.is_some();
+            if want != live.ime.is_some() || (want && live.ime_multi != self.ctx.ime_multi) {
+                android::android_ime(want, self.ctx.ime_multi);
+                live.ime_multi = self.ctx.ime_multi;
+            }
+            live.ime = self.ctx.ime_area;
+        }
+        #[cfg(not(target_os = "android"))]
         if live.ime != self.ctx.ime_area {
             match self.ctx.ime_area {
                 Some(r) => {
@@ -1658,6 +1683,12 @@ impl<A: App> Host<A> {
             live.surface = None;
             live.config.width = 0;
             live.config.height = 0;
+        }
+        if let Some(live) = self.live.as_mut()
+            && live.ime.take().is_some()
+        {
+            android::android_ime(false, false);
+            live.ime_multi = false;
         }
         self.asleep = true;
         self.ctx.forget_drawing();

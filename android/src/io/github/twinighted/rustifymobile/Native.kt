@@ -24,6 +24,13 @@ internal object Native {
 
     external fun hostAgeMs(): Long
 
+    /** The soft keyboard committed text, deleted characters, or pressed Enter. */
+    external fun imeText(text: String)
+
+    external fun imeDelete(count: Int)
+
+    external fun imeEnter()
+
     /** The activity is being destroyed for good: end the event loop and close. */
     external fun destroyed()
 

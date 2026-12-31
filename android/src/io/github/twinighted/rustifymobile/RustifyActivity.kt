@@ -82,6 +82,7 @@ class RustifyActivity : NativeActivity() {
         }
         Shell.crumb("activity created")
 
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val decor = window.decorView
         decor.setOnApplyWindowInsetsListener { _, insets ->
             val left: Int

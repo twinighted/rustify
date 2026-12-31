@@ -489,12 +489,13 @@ impl Widget for TextEdit<'_> {
         }
         let off = if multi { vec2(0.0, e.scroll) } else { vec2(e.scroll, 0.0) };
         let origin = inner.min - off;
-        let caret_on = r.focused && (composing.is_some() || ((now - e.blink) % 1.06) < 0.56);
+        let blink = ui.ctx.blink_on;
+        let caret_on = r.focused && (composing.is_some() || !blink || ((now - e.blink) % 1.06) < 0.56);
         if r.focused {
             if r.held {
                 // Dragging past the edge scrolls a little every frame.
                 ui.ctx.request_repaint();
-            } else if composing.is_none() {
+            } else if composing.is_none() && blink {
                 // Wake up for the next blink only.
                 let phase = (now - e.blink) % 1.06;
                 let next = if phase < 0.56 { 0.56 - phase } else { 1.06 - phase };
@@ -502,6 +503,7 @@ impl Widget for TextEdit<'_> {
             }
             let c = origin + vec2(cx, cy);
             ui.ctx.ime_area = Some(Rect { min: c, max: c + vec2(1.0, ch) });
+            ui.ctx.ime_multi = multi;
         }
         let mut hint = ui.layout_text(self.hint, &st);
         if !multi && hint.size.x > inner.width() {

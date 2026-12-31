@@ -359,7 +359,11 @@ impl Rustify {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
             if back {
-                rust_glass::move_to_back();
+                if self.proxy.is_some() {
+                    self.proxy = None;
+                } else {
+                    rust_glass::move_to_back();
+                }
             }
         }
         if self.desk.as_ref().is_some_and(|d| d.v.logout) {
@@ -1147,6 +1151,9 @@ fn pulse_runs(d: &Desk) -> bool {
 }
 
 fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, proxy: &mut Option<proxy::Form>) -> Option<u64> {
+    // A focused caret blinks only while music plays; paused, it holds still
+    // and asks for no frame.
+    ctx.blink_on = d.audio.is_playing();
     let screen = ctx.screen;
     let ins = ctx.insets;
     let (top_t, bot_t) = bg_targets(d);
@@ -2216,6 +2223,9 @@ fn proxy_panel(ui: &mut Ui, form: &mut proxy::Form, panel: Rect, look: Look) -> 
 // ----- sign-in screen -----
 
 fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -> LoginAction {
+    // Nothing animates on the sign-in screen when it is still, so a focused
+    // caret does not blink there either.
+    ctx.blink_on = false;
     let screen = ctx.screen;
     let ins = ctx.insets;
     let mut action = LoginAction::None;

@@ -34,6 +34,13 @@ static INSETS: [AtomicI32; 4] = [
 static FOREGROUND: AtomicBool = AtomicBool::new(true);
 static BACK: AtomicBool = AtomicBool::new(false);
 static PENDING_URI: Mutex<Option<String>> = Mutex::new(None);
+/// Text the Android keyboard committed since the last frame.
+pub(crate) enum ImeEvent {
+    Text(String),
+    Backspace(usize),
+    Enter,
+}
+static IME_EVENTS: Mutex<Vec<ImeEvent>> = Mutex::new(Vec::new());
 /// Milliseconds since `START` at the last pass through the event loop, or
 /// `u64::MAX` before the loop runs / after a resume.
 static LAST_BEAT: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -253,6 +260,27 @@ pub fn android_toast(message: &str) {
     }
 }
 
+/// Shows or hides the Android soft keyboard, telling it whether the focused
+/// field accepts line breaks.
+pub fn android_ime(show: bool, multi: bool) {
+    let r = with_shell(|env, class| {
+        if show {
+            env.call_static_method(
+                class,
+                jni_str!("showIme"),
+                jni_sig!("(Z)V"),
+                &[JValue::Bool(multi)],
+            )?;
+        } else {
+            env.call_static_method(class, jni_str!("hideIme"), jni_sig!("()V"), &[])?;
+        }
+        Ok(())
+    });
+    if let Err(e) = r {
+        log::warn!("ime failed: {e}");
+    }
+}
+
 /// Opens a web link in the system browser.
 pub fn android_open_url(url: &str) {
     let r = shell_void(jni_str!("openUrl"), &jni_sig!("(Ljava/lang/String;)V"), Some(url));
@@ -403,6 +431,56 @@ pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_hostAgeMs<
             Ok(now.saturating_sub(beat).min(i64::MAX as u64) as i64)
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_imeText<'caller>(
+    mut unowned_env: jni::EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    text: JString<'caller>,
+) {
+    let _ = unowned_env.with_env(|env| -> jni::errors::Result<()> {
+        let chars = text.mutf8_chars(env)?;
+        let text: String = chars.to_str().into_owned();
+        if !text.is_empty()
+            && let Ok(mut queue) = IME_EVENTS.lock()
+        {
+            queue.push(ImeEvent::Text(text));
+            drop(queue);
+            wake_host();
+        }
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_imeDelete<'caller>(
+    _unowned_env: jni::EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    count: jni::sys::jint,
+) {
+    if count > 0 {
+        if let Ok(mut queue) = IME_EVENTS.lock() {
+            queue.push(ImeEvent::Backspace(count as usize));
+        }
+        wake_host();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_twinighted_rustifymobile_Native_imeEnter<'caller>(
+    _unowned_env: jni::EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    if let Ok(mut queue) = IME_EVENTS.lock() {
+        queue.push(ImeEvent::Enter);
+    }
+    wake_host();
+}
+
+/// Takes the keyboard events that arrived since the last frame.
+pub(crate) fn take_ime_events() -> Vec<ImeEvent> {
+    IME_EVENTS.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default()
 }
 
 /// Wakes the host loop when Kotlin asks for it (media buttons, for example).
