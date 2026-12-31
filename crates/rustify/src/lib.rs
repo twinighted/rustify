@@ -74,7 +74,7 @@ mod updater;
 mod worker;
 
 use motion::Move;
-use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
+use i18n::{format_count, format_duration_long, tf, tr};
 use model::*;
 #[cfg(not(target_os = "android"))]
 use rust_glass::run;

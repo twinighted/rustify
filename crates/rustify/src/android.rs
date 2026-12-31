@@ -30,17 +30,29 @@ pub(crate) enum MediaAction {
 
 static ACTIONS: Mutex<VecDeque<MediaAction>> = Mutex::new(VecDeque::new());
 
-fn crash_file() -> Option<PathBuf> {
-    Some(crate::user_data::data_dir().join("last-crash.txt"))
+fn crash_files() -> Vec<PathBuf> {
+    let mut files = vec![crate::user_data::data_dir().join("last-crash.txt")];
+    if let Ok(ext) = std::env::var("RUSTIFY_EXT_DIR") {
+        if !ext.is_empty() {
+            files.push(PathBuf::from(ext).join("last-crash.txt"));
+        }
+    }
+    files
 }
 
-/// Appends a line to `last-crash.txt`. Used for failures that happen outside
-/// the startup crumbs.
+/// Appends a line to `last-crash.txt` and to its mirrored copy in the app's
+/// shared `Android/data/io.github.twinighted.rustifymobile/files` folder. Used
+/// for failures that happen outside the startup crumbs.
 pub(crate) fn crash_note(text: &str) {
     use std::io::Write as _;
-    if let Some(path) = crash_file() {
+    const CAP: u64 = 512 * 1024;
+    let line = format!("[N] {text}\n");
+    for path in crash_files() {
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > CAP) {
+            continue;
+        }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, "[N] {text}");
+            let _ = f.write_all(line.as_bytes());
         }
     }
     log::error!("{text}");
@@ -259,6 +271,15 @@ pub extern "C" fn android_main(app: AndroidApp) {
         }
         rust_glass::set_android_data_dir(dir.clone());
     }
+    if let Some(ext) = app.external_data_path() {
+        // The crash log gets a copy here that the listener can open without root.
+        let _ = std::fs::create_dir_all(&ext);
+        // SAFETY: set before the native loop starts any worker that logs.
+        unsafe {
+            std::env::set_var("RUSTIFY_EXT_DIR", &ext);
+        }
+        rust_glass::set_android_external_dir(ext);
+    }
     rust_glass::mark_android_start();
     android_logger::init_once(
         android_logger::Config::default()
@@ -281,7 +302,7 @@ pub extern "C" fn android_main(app: AndroidApp) {
     };
     if let Some(reason) = error {
         let report = format!(
-            "{reason}\n\nVersion {}\nA startup log is saved in files/last-crash.txt.",
+            "{reason}\n\nVersion {}\nA startup log is saved in files/last-crash.txt and in Android/data/io.github.twinighted.rustifymobile/files/last-crash.txt.",
             env!("CARGO_PKG_VERSION")
         );
         crash_note(&format!("startup failed: {reason}"));

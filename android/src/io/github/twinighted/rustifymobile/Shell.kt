@@ -45,15 +45,45 @@ internal object Shell {
     @Volatile
     private var activity: RustifyActivity? = null
 
+    /** The application context outlives the activity, so the playback service
+     *  can still be stopped and the crash log still written after onDestroy. */
+    @Volatile
+    private var appContext: Context? = null
+
     @Volatile
     private var rotated = false
 
     fun attach(a: RustifyActivity) {
         activity = a
+        try {
+            appContext = a.applicationContext
+        } catch (_: Throwable) {
+        }
         if (!rotated) {
             rotated = true
+            rotateLogs(a)
+        }
+    }
+
+    fun detach(a: RustifyActivity) {
+        if (activity === a) activity = null
+    }
+
+    /** `Android/data/io.github.twinighted.rustifymobile/files`, readable without root. */
+    private fun externalDir(context: Context): File? = try {
+        context.getExternalFilesDir(null)
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** Keeps the previous launch's log as `last-crash.old.txt`, in both copies. */
+    private fun rotateLogs(context: Context) {
+        val dirs = listOfNotNull(
+            try { context.filesDir } catch (_: Throwable) { null },
+            externalDir(context)
+        )
+        for (dir in dirs) {
             try {
-                val dir = a.filesDir
                 val log = File(dir, "last-crash.txt")
                 if (log.exists()) {
                     val old = File(dir, "last-crash.old.txt")
@@ -65,18 +95,9 @@ internal object Shell {
         }
     }
 
-    fun detach(a: RustifyActivity) {
-        if (activity === a) activity = null
-    }
-
-    /** Java-side crumbs go to the same log as the native ones. */
-    @JvmStatic
-    fun crumb(text: String) {
+    private fun appendLog(f: File, line: String) {
         try {
-            val a = activity ?: return
-            val f = File(a.filesDir, "last-crash.txt")
             if (f.length() > LOG_CAP) return
-            val line = "[J ${SystemClock.elapsedRealtime()}] $text\n"
             FileOutputStream(f, true).use { out ->
                 out.write(line.toByteArray(StandardCharsets.UTF_8))
             }
@@ -84,17 +105,36 @@ internal object Shell {
         }
     }
 
-    private fun reportText(): String {
-        val a = activity ?: return "No report is available."
-        return try {
-            val f = File(a.filesDir, "last-crash.txt")
-            if (!f.exists()) return "No startup log was written yet."
-            val buf = f.readBytes()
-            val start = maxOf(0, buf.size - 48 * 1024)
-            String(buf, start, buf.size - start, StandardCharsets.UTF_8).trim()
-        } catch (t: Throwable) {
-            "The log could not be read: $t"
+    /** Java-side crumbs go to the same log as the native ones, and both get a
+     *  copy in the app's shared Android/data folder. */
+    @JvmStatic
+    fun crumb(text: String) {
+        try {
+            val ctx = appContext ?: return
+            val line = "[J ${SystemClock.elapsedRealtime()}] $text\n"
+            appendLog(File(ctx.filesDir, "last-crash.txt"), line)
+            externalDir(ctx)?.let { appendLog(File(it, "last-crash.txt"), line) }
+        } catch (_: Throwable) {
         }
+    }
+
+    private fun reportText(): String {
+        val ctx = appContext ?: return "No report is available."
+        val files = listOfNotNull(
+            try { File(ctx.filesDir, "last-crash.txt") } catch (_: Throwable) { null },
+            externalDir(ctx)?.let { File(it, "last-crash.txt") }
+        )
+        for (f in files) {
+            try {
+                if (!f.exists()) continue
+                val buf = f.readBytes()
+                if (buf.isEmpty()) continue
+                val start = maxOf(0, buf.size - 48 * 1024)
+                return String(buf, start, buf.size - start, StandardCharsets.UTF_8).trim()
+            } catch (_: Throwable) {
+            }
+        }
+        return "No startup log was written yet."
     }
 
     /**
@@ -393,10 +433,10 @@ internal object Shell {
         durationMs: Long,
         positionMs: Long
     ): Boolean {
-        val a = activity ?: return false
+        val ctx = appContext ?: activity?.applicationContext ?: return false
         return try {
             PlaybackService.update(
-                a.applicationContext, playing, title, artist, artUrl, durationMs, positionMs
+                ctx, playing, title, artist, artUrl, durationMs, positionMs
             )
         } catch (t: Throwable) {
             Log.w(TAG, "mediaUpdate", t)
@@ -406,9 +446,9 @@ internal object Shell {
 
     @JvmStatic
     fun mediaStop() {
-        val a = activity ?: return
+        val ctx = appContext ?: activity?.applicationContext ?: return
         try {
-            PlaybackService.stop(a.applicationContext)
+            PlaybackService.stop(ctx)
         } catch (t: Throwable) {
             Log.w(TAG, "mediaStop", t)
         }

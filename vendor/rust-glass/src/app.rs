@@ -673,6 +673,9 @@ struct Host<A: App> {
     /// Android took the native window away while the activity is in the background.
     #[cfg(target_os = "android")]
     android_suspended: bool,
+    /// Surface rebuilds that failed in a row (a window that went away again).
+    #[cfg(target_os = "android")]
+    android_resume_failures: u32,
     /// The first frame waits briefly for the activity's window insets.
     #[cfg(target_os = "android")]
     insets_wait: Option<Instant>,
@@ -755,6 +758,8 @@ fn run_host(
         splash: SplashState::Off,
         #[cfg(target_os = "android")]
         android_suspended: false,
+        #[cfg(target_os = "android")]
+        android_resume_failures: 0,
         #[cfg(target_os = "android")]
         insets_wait: None,
     };
@@ -1671,9 +1676,27 @@ impl<A: App> Host<A> {
         if live.surface.is_none()
             && let Err(e) = android_make_surface(live)
         {
-            self.error = Some(format!("graphics surface could not be rebuilt: {e}"));
+            // The activity can pause again before the new surface is made (a
+            // quick stop/start while the screen turns on or off). Keep the
+            // surface parked and wait for the next resume; only report an
+            // error if rebuilding keeps failing while the app is in front.
+            live.renderer = None;
+            live.raster = None;
+            live.surface = None;
+            self.android_suspended = true;
+            self.asleep = true;
+            self.redraw = false;
+            self.android_resume_failures = self.android_resume_failures.saturating_add(1);
+            android::android_crumb(&format!(
+                "surface rebuild failed ({}): {e}",
+                self.android_resume_failures
+            ));
+            if self.android_resume_failures >= 3 && android::android_foreground() {
+                self.error = Some(format!("graphics surface could not be rebuilt: {e}"));
+            }
             return;
         }
+        self.android_resume_failures = 0;
         if self.asleep {
             self.asleep = false;
             self.ctx.forget_drawing();
@@ -1773,6 +1796,8 @@ fn shortcut_letters_follow_non_latin_key_positions() {
 
 impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn user_event(&mut self, el: &ActiveEventLoop, ev: HostEvent) {
+        #[cfg(target_os = "android")]
+        android::beat();
         match ev {
             #[cfg(not(target_os = "android"))]
             HostEvent::Access(ev) => {
@@ -1811,8 +1836,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         // surface is rebuilt; the splash is not shown again.
         #[cfg(target_os = "android")]
         if self.android_suspended {
-            self.android_resume_surface();
-            return;
+            if self.live.is_some() {
+                self.android_resume_surface();
+                return;
+            }
+            // The activity paused before the window was ever made: start
+            // clean when it comes back.
+            self.android_suspended = false;
+            self.asleep = false;
         }
         if self.live.is_some() || self.parked.is_some() {
             return;
@@ -1851,6 +1882,15 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.run_commands(el);
             }
             Err(e) => {
+                #[cfg(target_os = "android")]
+                if !android::android_foreground() {
+                    // The activity paused before the window existed. Wait for
+                    // the next resume instead of treating it as fatal.
+                    android::android_crumb(&format!("window creation skipped while paused: {e}"));
+                    self.android_suspended = true;
+                    self.asleep = true;
+                    return;
+                }
                 self.error = Some(e);
                 el.exit();
             }
@@ -1869,6 +1909,8 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if el.exiting() || self.live.as_ref().is_none_or(|l| l.window.id() != id) {
             return;
         }
+        #[cfg(target_os = "android")]
+        android::beat();
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
         }
@@ -2011,8 +2053,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // Every pass counts as a heartbeat, including the pass that shows an
+        // error screen, so the watchdog never mistakes a failure for a hang.
+        #[cfg(target_os = "android")]
+        android::beat();
         self.run_commands(el);
         if self.error.is_some() {
+            #[cfg(target_os = "android")]
+            android::mark_failed();
             el.exit();
         }
         if el.exiting() {
@@ -2023,7 +2071,6 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         // app still receives Waker wake-ups for playback and its sleep timer.
         #[cfg(target_os = "android")]
         {
-            android::beat();
             // Waiting for the first insets: check again very soon. Bounded so a
             // missing insets callback can never block the UI.
             if let Some(since) = self.insets_wait {

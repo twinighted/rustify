@@ -244,7 +244,7 @@ pub fn playlist_cover_art(path: &str) -> ImageSet {
 }
 
 pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) {
-    let mut card = |c: &mut Card| {
+    let card = |c: &mut Card| {
         if let Some(path) = covers.get(&c.uri) {
             c.art = playlist_cover_art(path);
         }
@@ -1449,8 +1449,6 @@ pub struct View {
     pub history_searches: Vec<RecentItem>,
     pub history_loading: bool,
     pub history_at: f64,
-    /// Kind of results the search page is narrowed to.
-    pub search_kind: &'static str,
     pub search_filter: usize,
     /// The filter that was shown before, and when it was left.
     pub filter_swap: Option<(usize, f64)>,
@@ -1482,7 +1480,6 @@ pub struct View {
     pub stream_note: Option<(String, Option<&'static str>)>,
     pub stream_note_prev: Option<(String, Option<&'static str>)>,
     pub stream_note_at: f64,
-    pub player_more: Option<Rect>,
     pub connect: connect::ConnectState,
     pub remote_tracks: HashMap<String, Track>,
     pub connect_fetching: HashSet<String>,

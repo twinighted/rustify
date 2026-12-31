@@ -2299,7 +2299,7 @@ impl Desk {
         }
         let mut palette = self.extra.palette().copied().unwrap_or_default();
         let mut changed = false;
-        let mut draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
+        let draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
             macro_rules! row {
                 ($key:expr, $field:ident, $fallback:expr) => {
                     if all || settings_hit(query, tr($key)) {

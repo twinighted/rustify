@@ -194,6 +194,7 @@ fn a_suggestion_leaves_its_list_to_open_again() {
     assert_eq!(left_at(&a, &song("a")), ("a".into(), 0));
 }
 
+#[cfg(test)]
 fn same_folder(a: &str, b: &str) -> bool {
     if cfg!(any(windows, target_os = "macos")) { a.eq_ignore_ascii_case(b) } else { a == b }
 }

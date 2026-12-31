@@ -362,6 +362,28 @@ impl Rustify {
                 rust_glass::move_to_back();
             }
         }
+        if self.desk.as_ref().is_some_and(|d| d.v.logout) {
+            let mut signed_out = false;
+            if let Some(d) = self.desk.as_mut() {
+                if std::fs::write(super::signed_out(), b"").is_ok() && super::login::logout().is_ok() {
+                    self.stored_zoom = d.extra.zoom;
+                    self.stored_reduce = d.extra.reduce;
+                    self.stored_skin = d.extra.skin;
+                    d.extra.local_recent.clear();
+                    d.extra.hidden_recent.clear();
+                    d.shutdown(ctx);
+                    signed_out = true;
+                } else {
+                    d.v.logout = false;
+                    let _ = std::fs::remove_file(super::signed_out());
+                    ctx.toast(Some(Icon::Warning), tr("Couldn’t sign out. Try again."));
+                }
+            }
+            if signed_out {
+                self.desk = None;
+                self.auth = Auth::Start(tr("Sign in to listen on this device."));
+            }
+        }
         if self.desk.as_ref().is_some_and(|d| d.v.reconnect) {
             if let Some(d) = self.desk.as_mut() {
                 self.stored_zoom = d.extra.zoom;
@@ -370,6 +392,8 @@ impl Rustify {
                 d.shutdown(ctx);
             }
             self.desk = None;
+            self.proxy = None;
+            self.mobile.proxy_open = false;
             self.auth = Auth::Start(tr("Connecting to Spotify…"));
             self.connect(false);
         }
@@ -1319,6 +1343,7 @@ fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, proxy: &mut Option<prox
         if close {
             m.proxy_open = false;
             if applied {
+                *proxy = None;
                 d.v.reconnect = true;
             }
         }
@@ -1332,11 +1357,17 @@ fn apply_player_action(m: &mut Mobile, d: &mut Desk, a: PlayerAction) {
         PlayerAction::Open => {
             m.player_open = true;
             m.sheet = None;
+            m.pl_down = false;
+            m.pl_drag = false;
+            m.pl_dy = 0.0;
         }
         PlayerAction::CloseSheet => m.sheet = None,
         PlayerAction::ClosePlayer => {
             m.player_open = false;
             m.sheet = None;
+            m.pl_down = false;
+            m.pl_drag = false;
+            m.pl_dy = 0.0;
             let r = root_route(m);
             if !matches!(r, Route::Search(ref q) if q.is_empty()) {
                 d.go(r);
@@ -1424,8 +1455,10 @@ fn draw_mini(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, r: Rect) -> 
     let pp_r = rect(r.right() - 50.0, r.center().y - 21.0, 42.0, 42.0);
     let like_r = rect(r.right() - 88.0, r.center().y - 16.0, 32.0, 32.0);
     if icon_button(ui, ui.make_id("mini-like"), like_r, if liked { Icon::Heart } else { Icon::HeartOutline }, 19.0, liked, Some(song), look) {
-        let t = Track { uri: uri.clone(), title: title.clone(), ..Default::default() };
-        d.like(ui.ctx, &t);
+        let full = d.audio.now_playing.clone();
+        if let Some(t) = &full {
+            d.like(ui.ctx, t);
+        }
     }
     let pp = ui.interact(ui.make_id("mini-pp"), pp_r, Sense::Click);
     fill(ui, pp_r, Corner::Capsule, if pp.held { Color::white(0.82) } else { Color::WHITE });
@@ -1610,9 +1643,7 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
 
     if let Some(tab) = sheet {
         let sheet_r = rect(screen.left(), header_bottom, screen.width(), (bottom - header_bottom).max(140.0));
-        if let Some(a2) = draw_sheet(ui, m, d, look, sheet_r, tab, &a, song, time, ins) {
-            action = Some(a2);
-        }
+        draw_sheet(ui, m, d, look, sheet_r, tab, &a, song, time, ins);
         return action;
     }
 
@@ -1806,8 +1837,7 @@ fn draw_sheet(
     song: u32,
     time: f64,
     ins: Insets,
-) -> Option<PlayerAction> {
-    let action: Option<PlayerAction> = None;
+) {
     let mat = glass_mat(look, Material::THICK, Some(Color::hex(song).alpha(0.28)), 0.95);
     glass_at(ui, ui.make_id("sheet-glass"), r, Corner::Radius(32.0), mat, 0.95);
     stroke(ui, r.shrink(0.75), Corner::Radius(31.5), 1.3, Color::white(0.3));
@@ -2142,7 +2172,6 @@ fn draw_sheet(
             });
         }
     }
-    action
 }
 
 // ----- sign-in screen -----

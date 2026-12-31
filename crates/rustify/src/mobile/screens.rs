@@ -183,11 +183,7 @@ fn track_row(ui: &mut Ui, d: &mut Desk, t: &Track, number: Option<usize>, active
     };
     let ink = if active { Color::hex(GREEN) } else { Color::WHITE };
     text_l(ui, tx, r.center().y - 9.0, &fit(title, chars), 14.5, Weight::Semibold, ink);
-    if t.duration_ms > 0 {
-        text_l(ui, tx, r.center().y + 9.0, &fit(&artist, chars + 3), 12.0, Weight::Regular, Color::white(0.6));
-    } else {
-        text_l(ui, tx, r.center().y + 9.0, &fit(&artist, chars + 3), 12.0, Weight::Regular, Color::white(0.6));
-    }
+    text_l(ui, tx, r.center().y + 9.0, &fit(&artist, chars + 3), 12.0, Weight::Regular, Color::white(0.6));
     let dur = if t.duration_ms > 0 { mmss(t.duration_ms) } else { String::new() };
     text_r(ui, r.right() - 46.0, r.center().y, &dur, 11.5, Weight::Regular, Color::white(0.5));
     let liked = is_liked(d, &t.uri);

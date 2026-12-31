@@ -127,6 +127,13 @@ pub fn set_android_data_dir(dir: std::path::PathBuf) {
     android::android_set_data_dir(dir);
 }
 
+/// Tells the Android bridge where the shared `Android/data/<package>/files`
+/// folder is, so the crash log gets a copy the listener can open.
+#[cfg(target_os = "android")]
+pub fn set_android_external_dir(dir: std::path::PathBuf) {
+    android::android_set_external_dir(dir);
+}
+
 /// Starts the millisecond clock used in Android crumbs. Called once from
 /// `android_main` before the first crumb.
 #[cfg(target_os = "android")]

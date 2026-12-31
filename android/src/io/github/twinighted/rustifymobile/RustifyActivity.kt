@@ -43,6 +43,7 @@ class RustifyActivity : NativeActivity() {
 
     @Volatile
     private var hangShown = false
+    private var lastHangAt = 0L
     private var watchdog: Thread? = null
     private val watchdogLock = java.lang.Object()
     private var backCallback: OnBackInvokedCallback? = null
@@ -248,6 +249,8 @@ class RustifyActivity : NativeActivity() {
             Log.w(TAG, "pause", t)
         }
         super.onPause()
+        // Let the watchdog thread sleep until the next resume.
+        synchronized(watchdogLock) { watchdogLock.notifyAll() }
         Shell.crumb("activity paused")
     }
 
@@ -287,6 +290,7 @@ class RustifyActivity : NativeActivity() {
     /** Called by the shell when the hang dialog is dismissed. */
     internal fun clearHang() {
         hangShown = false
+        lastHangAt = SystemClock.uptimeMillis()
     }
 
     @Deprecated("Used on Android 12 and older; Android 13+ uses the back callback.")
@@ -310,8 +314,11 @@ class RustifyActivity : NativeActivity() {
             while (!Thread.currentThread().isInterrupted) {
                 try {
                     synchronized(watchdogLock) {
+                        // No timed wait while the app is not in front: the
+                        // thread sleeps until onResume wakes it, so a paused
+                        // app uses no timer and no battery.
                         if (!resumed) {
-                            watchdogLock.wait(30000)
+                            watchdogLock.wait()
                         } else {
                             watchdogLock.wait(1000)
                         }
@@ -331,8 +338,9 @@ class RustifyActivity : NativeActivity() {
                     age >= 0 -> age > HANG_AGE_MS
                     else -> now - resumedAt > START_GRACE_MS
                 }
-                if (hung) {
+                if (hung && now - lastHangAt >= 15000L) {
                     hangShown = true
+                    lastHangAt = now
                     val why = if (age < 0) {
                         "The engine did not start in time."
                     } else {
