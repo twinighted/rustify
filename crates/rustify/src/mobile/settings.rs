@@ -157,20 +157,23 @@ fn playback_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     if action_row(ui, look, song_rgb(d), "dl", "Downloads", Icon::Download) {
         m.pending_dest = Some(Dest::Downloads);
     }
-    if toggle_row(ui, look, "discord", "Discord status", "Shows the song you play on Discord.", d.extra.discord) {
-        d.extra.discord ^= true;
-        d.discord_changed();
-        d.save();
-    }
-    if d.extra.discord {
-        let labels = ["Rustify", "Spotify"];
-        let sel = if d.extra.discord_source == DiscordSource::Spotify { 1 } else { 0 };
-        if let Some(i) = chips(ui, look, song_rgb(d), "discord-src", &labels, sel) {
-            let next = if i == 1 { DiscordSource::Spotify } else { DiscordSource::Rustify };
-            if next != d.extra.discord_source {
-                d.extra.discord_source = next;
-                d.discord_changed();
-                d.save();
+    // Discord has no local socket on a phone, so the switch is desktop only.
+    if !cfg!(target_os = "android") {
+        if toggle_row(ui, look, "discord", "Discord status", "Shows the song you play on Discord.", d.extra.discord) {
+            d.extra.discord ^= true;
+            d.discord_changed();
+            d.save();
+        }
+        if d.extra.discord {
+            let labels = ["Rustify", "Spotify"];
+            let sel = if d.extra.discord_source == DiscordSource::Spotify { 1 } else { 0 };
+            if let Some(i) = chips(ui, look, song_rgb(d), "discord-src", &labels, sel) {
+                let next = if i == 1 { DiscordSource::Spotify } else { DiscordSource::Rustify };
+                if next != d.extra.discord_source {
+                    d.extra.discord_source = next;
+                    d.discord_changed();
+                    d.save();
+                }
             }
         }
     }

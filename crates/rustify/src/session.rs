@@ -1796,6 +1796,15 @@ impl Desk {
         self.save();
     }
     fn apply_discord(&mut self) {
+        // Discord talks over a local desktop socket; on the phone there is
+        // none, so presence stays off instead of polling for one forever.
+        if cfg!(target_os = "android") {
+            self.v.own_presence = false;
+            self.presence = None;
+            self.v.last_presence = None;
+            self.connect.set_private(self.extra.private_session());
+            return;
+        }
         self.v.own_presence = self.extra.own_presence();
         if !self.v.own_presence {
             // The connection stays, as Discord takes two of them a minute.
@@ -1808,6 +1817,9 @@ impl Desk {
         self.connect.set_private(self.extra.private_session());
     }
     pub fn sync_discord(&mut self) {
+        if cfg!(target_os = "android") {
+            return;
+        }
         if self.v.discord_due.is_some_and(|at| at <= Instant::now()) {
             self.v.discord_due = None;
             self.apply_discord();

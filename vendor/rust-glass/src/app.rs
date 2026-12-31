@@ -2212,9 +2212,9 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.redraw = false;
                 self.was_animating = false;
                 self.ctx.clear_pending();
-                // In the background nothing is drawn. While a song plays, the app
-                // wakes once a second to advance the queue, run the sleep timer
-                // and keep the media notification in step. Idle means no timer.
+                // In the background nothing is drawn. A sleep timer wakes the
+                // app once a second; otherwise the player wakes it only when a
+                // song starts, ends or pauses. Idle means no timer.
                 if let Some(dt) = self.app.minimized_interval() {
                     if now.duration_since(self.last) >= dt {
                         self.last = now;

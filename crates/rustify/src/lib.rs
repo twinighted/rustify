@@ -742,11 +742,13 @@ impl App for Rustify {
     }
 
     fn setup(&mut self, ctx: &mut Context) {
+        // The player wakes the host when a song starts, ends or pauses, on
+        // every platform.
+        tray::set_waker(ctx.waker());
         if cfg!(target_os = "android") {
             self.mobile_setup(ctx);
             return;
         }
-        tray::set_waker(ctx.waker());
         ctx.theme.dark = true;
         ctx.theme.accent = ACCENT;
         ctx.theme.body_size = 15.;

@@ -202,7 +202,7 @@ pub(crate) struct Mobile {
     media_key: Option<(String, bool)>,
     asked_notifications: bool,
     desk_ready: bool,
-    save_at: f64,
+    was_playing: bool,
     /// Key of the scroll view on screen, to reset its offset when it changes.
     pub(super) scroll_key: String,
 }
@@ -247,7 +247,7 @@ impl Default for Mobile {
             media_key: None,
             asked_notifications: false,
             desk_ready: false,
-            save_at: 0.0,
+            was_playing: false,
             scroll_key: String::new(),
         }
     }
@@ -278,15 +278,18 @@ fn platform_ask_notifications() {
 #[cfg(not(target_os = "android"))]
 fn platform_ask_notifications() {}
 
-pub(super) fn device_label() -> String {
-    #[cfg(target_os = "android")]
-    {
-        let name = crate::android::device_name();
-        if !name.is_empty() {
-            return name;
+pub(super) fn device_label() -> &'static str {
+    static LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LABEL.get_or_init(|| {
+        #[cfg(target_os = "android")]
+        {
+            let name = crate::android::device_name();
+            if !name.is_empty() {
+                return name;
+            }
         }
-    }
-    "This phone".to_owned()
+        "This phone".to_owned()
+    })
 }
 
 // ----- frame loop -----
@@ -441,6 +444,9 @@ impl Rustify {
         }
         let Rustify { desk, mobile, .. } = self;
         if let Some(d) = desk.as_mut() {
+            // Acknowledge before reading the snapshot, so a change racing with
+            // this pass wakes the host again.
+            d.player.acknowledge_playback_change();
             let a = d.player.snapshot();
             d.local = a.clone();
             d.audio = a;
@@ -470,6 +476,7 @@ impl Rustify {
         self.poll_auth();
         let Rustify { desk, mobile, .. } = self;
         if let Some(d) = desk.as_mut() {
+            d.player.acknowledge_playback_change();
             let a = d.player.snapshot();
             d.local = a.clone();
             d.mix_tick();
@@ -501,6 +508,8 @@ impl Rustify {
         if let Some(d) = self.desk.as_mut() {
             d.mobile_canvas = false;
             d.movie.release_video(ctx);
+            // Save the session once when the app goes away, never on a timer.
+            d.save();
         }
         // No finger is on the glass while the screen is away.
         self.mobile.bar_down = false;
@@ -1134,10 +1143,11 @@ fn after(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, delay: Option<u64>) {
         d.clear_sleep(None);
     }
     media_sync(m, d);
-    if d.audio.is_playing() && ctx.time - m.save_at > 10.0 {
-        m.save_at = ctx.time;
+    // Write the session when playback pauses, not on a timer while it plays.
+    if m.was_playing && !d.audio.is_playing() {
         d.save();
     }
+    m.was_playing = d.audio.is_playing();
     if let Some(ms) = delay {
         ctx.request_repaint_after(Duration::from_millis(ms));
     }
@@ -1830,7 +1840,7 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
     }
     let dev_w = w - q_w - 8.0;
     let dev = device_label();
-    if pill_button(ui, ui.make_id("pl-device"), rect(pad + q_w + 8.0, brow_y, dev_w, 44.0), &fit(&dev, ((dev_w - 40.0) / 7.6).max(6.0) as usize), Some(Icon::Devices), PillKind::Quiet, Some(song), look) {
+    if pill_button(ui, ui.make_id("pl-device"), rect(pad + q_w + 8.0, brow_y, dev_w, 44.0), &fit(dev, ((dev_w - 40.0) / 7.6).max(6.0) as usize), Some(Icon::Devices), PillKind::Quiet, Some(song), look) {
         action = Some(PlayerAction::Device);
     }
     action

@@ -1422,6 +1422,9 @@ struct Engine {
     clip: Option<preview::Clip>,
     /// The preview paused the main output and has not resumed it yet.
     preview_holds_main: bool,
+    /// When the loaded track entered its paused rest, to let the fade finish
+    /// before the audio device is stopped.
+    paused_since: Option<Instant>,
 }
 
 /// Changes that a system media client needs to hear even when the window gets no frames.
@@ -1490,6 +1493,7 @@ impl Engine {
             preview: None,
             clip: None,
             preview_holds_main: false,
+            paused_since: None,
         }
     }
 
@@ -2842,21 +2846,59 @@ impl Engine {
         self.start_output(output, track.duration_ms, format, audio.sample_rate);
     }
 
+    /// A loaded song is paused and nothing else is moving: the loop may stop
+    /// the audio device and sleep until the next command instead of polling.
+    fn paused_idle(&self) -> bool {
+        self.state.paused
+            && !self.state.audio_loading
+            && self.pending.is_none()
+            && self.pending_seek.is_none()
+            && self.coming.is_none()
+            && self.preview.is_none()
+            && self.clip.is_none()
+            && self.player.as_ref().is_some_and(|p| !p.is_mixing())
+    }
+
     fn run_active(&mut self, mut duration_ms: u64) {
         let mut warmed = false;
         let mut last_pos = 0u64;
         let mut moved_at = Instant::now();
         loop {
+            // Paused with a loaded song: let the fade reach silence, stop the
+            // audio device and block until the next command arrives. Nothing
+            // wakes the CPU while the music is paused.
+            let mut first = None;
+            if !self.state.paused {
+                self.paused_since = None;
+            } else if self.paused_idle() {
+                let since = *self.paused_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_millis(150) {
+                    if let Some(player) = self.player.as_ref() {
+                        player.suspend_output();
+                    }
+                    match self.rx.recv() {
+                        Ok(cmd) => first = Some(cmd),
+                        Err(_) => {
+                            self.stop_preview();
+                            self.fade_player();
+                            return;
+                        }
+                    }
+                }
+            }
             // Drain pending commands.
             loop {
-                let cmd = match self.rx.try_recv() {
-                    Ok(cmd) => cmd,
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        self.stop_preview();
-                        self.fade_player();
-                        return;
-                    }
+                let cmd = match first.take() {
+                    Some(cmd) => cmd,
+                    None => match self.rx.try_recv() {
+                        Ok(cmd) => cmd,
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            self.stop_preview();
+                            self.fade_player();
+                            return;
+                        }
+                    },
                 };
                 self.before_command(&cmd);
                 if self.follow_blend() {

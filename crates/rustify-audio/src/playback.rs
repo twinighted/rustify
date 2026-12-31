@@ -1021,9 +1021,25 @@ enum Stream {
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
     Device {
-        _stream: cpal::Stream,
+        stream: cpal::Stream,
         _device: cpal::Device,
     },
+}
+
+impl Stream {
+    /// Stops (or restarts) the sound device, so no audio callback runs while
+    /// music is paused and the phone can sleep.
+    fn set_paused(&self, paused: bool) {
+        match self {
+            #[cfg(any(test, feature = "lab"))]
+            Self::Silent { .. } => {}
+            #[cfg(target_os = "linux")]
+            Self::Server(_) => {}
+            Self::Device { stream, .. } => {
+                let _ = if paused { stream.pause() } else { stream.play() };
+            }
+        }
+    }
 }
 
 // Only a sound server resamples for us and wants to know what plays.
@@ -1149,7 +1165,7 @@ impl Output {
                 };
                 stream.play().map_err(|e| format!("play stream: {e}"))?;
                 Ok(Stream::Device {
-                    _stream: stream,
+                    stream,
                     _device: device,
                 })
             }
@@ -1795,6 +1811,9 @@ impl Player {
         match &self.inner {
             PlayerInner::Full(f) => {
                 let now = !f.playing.load(Ordering::Relaxed);
+                if now {
+                    f.stream.set_paused(false);
+                }
                 f.playing.store(now, Ordering::Relaxed);
                 now
             }
@@ -1813,10 +1832,22 @@ impl Player {
         }
     }
 
+    /// Restarts the sound device after [`Self::suspend_output`] stopped it.
     pub fn resume(&self) {
         match &self.inner {
-            PlayerInner::Full(f) => f.playing.store(true, Ordering::Relaxed),
+            PlayerInner::Full(f) => {
+                f.stream.set_paused(false);
+                f.playing.store(true, Ordering::Relaxed);
+            }
             PlayerInner::Stream(s) => s.shared.playing.store(true, Ordering::Relaxed),
+        }
+    }
+
+    /// Stops the sound device once the pause fade has reached silence. The
+    /// song stays where it is; [`Self::resume`] starts the device again.
+    pub fn suspend_output(&self) {
+        if let PlayerInner::Full(f) = &self.inner {
+            f.stream.set_paused(true);
         }
     }
 

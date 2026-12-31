@@ -629,6 +629,8 @@ pub struct CssWatcher {
     window: Arc<Mutex<Option<Arc<Window>>>>,
     stop: Arc<AtomicBool>,
     watch_enabled: Arc<AtomicBool>,
+    /// The enabled state last pushed into the active theme.
+    synced: bool,
 }
 
 impl CssWatcher {
@@ -645,6 +647,7 @@ impl CssWatcher {
             window: Arc::new(Mutex::new(None)),
             stop: Arc::new(AtomicBool::new(false)),
             watch_enabled: Arc::new(AtomicBool::new(false)),
+            synced: false,
         }
     }
 
@@ -740,27 +743,36 @@ impl CssWatcher {
                 self.theme = CustomTheme::default();
                 self.loaded = false;
             }
+            self.synced = enabled;
             self.sync_active();
         }
     }
 
     pub fn poll(&mut self) -> bool {
+        let mut dirty = self.enabled != self.synced;
         if self.enabled && !self.loaded {
             while self.rx.try_recv().is_ok() {}
             let sig = file_signature(&self.path);
             let theme = if sig.is_some() { Self::read_theme(&self.path) } else { Some(CustomTheme::default()) };
             self.loaded = theme.is_some();
             self.ensure_watcher(sig.filter(|_| self.loaded));
-            self.theme = theme.unwrap_or(self.theme);
+            if let Some(theme) = theme {
+                self.theme = theme;
+                dirty = true;
+            }
         }
         let mut changed = false;
         while let Ok(theme) = self.rx.try_recv() {
             if self.enabled {
                 self.theme = theme;
                 changed = true;
+                dirty = true;
             }
         }
-        self.sync_active();
+        if dirty {
+            self.synced = self.enabled;
+            self.sync_active();
+        }
         changed
     }
 
