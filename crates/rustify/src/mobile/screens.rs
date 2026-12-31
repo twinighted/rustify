@@ -408,7 +408,7 @@ fn home(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
                 let tile_r = rect(rr.left() + 10.0, rr.center().y - 22.0, 44.0, 44.0);
                 grad(ui, tile_r, Corner::Radius(14.0), Color::hex(*color).alpha(0.95), Color::hex(*color).alpha(0.6), vec2(0., 1.));
                 stroke(ui, tile_r.shrink(0.6), Corner::Radius(13.5), 1.0, Color::white(0.35));
-                ui.painter().icon(tile_r.center(), 21.0, *icon, ink());
+                ui.painter().icon(tile_r.center(), 21.0, *icon, Color::WHITE);
                 let tx = tile_r.right() + 10.0;
                 let room = (rr.right() - 8.0 - tx).max(30.0);
                 let max_chars = ((room / 7.4) as usize).max(5);
@@ -1438,7 +1438,7 @@ fn connect_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
         let badge = rect(r.left() + 8.0, r.center().y - 22.0, 44.0, 44.0);
         let on_c = if is_active { 1.0 } else { 0.0 };
         fill(ui, badge, Corner::Capsule, Color::white(0.10).lerp(accent(), on_c * 0.9));
-        ui.painter().icon(badge.center(), 22.0, icon, if is_active { Color::black(0.9) } else { Color::white(0.85) });
+        ui.painter().icon(badge.center(), 22.0, icon, if is_active { accent_ink() } else { Color::white(0.85) });
         let tx = badge.right() + 12.0;
         let chars = ((r.right() - 100.0 - tx) / 8.0).max(6.0) as usize;
         let name = d.extra.device_name(dev).to_owned();

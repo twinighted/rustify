@@ -23,7 +23,7 @@ fn css_theme() -> crate::css::CustomTheme {
 
 /// Accent colour from custom CSS, or the Spotify green.
 pub(super) fn accent() -> Color {
-    css_theme().accent.unwrap_or(accent())
+    css_theme().accent.unwrap_or(Color::hex(GREEN))
 }
 
 pub(super) fn accent_rgb() -> u32 {
@@ -38,24 +38,35 @@ pub(super) fn accent_ink() -> Color {
     if 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.45 {
         Color::black(0.92)
     } else {
-        ink()
+        Color::WHITE
+    }
+}
+
+/// Top and bottom of an accent button fill, a little lighter or darker than `accent()`.
+pub(super) fn accent_grad(held: bool) -> (Color, Color) {
+    let c = accent();
+    let (h, s, v) = c.to_hsv();
+    if held {
+        (Color::from_hsv(h, s, (v - 0.04).max(0.0)), Color::from_hsv(h, s, (v - 0.22).max(0.0)))
+    } else {
+        (Color::from_hsv(h, s, (v + 0.06).min(1.0)), Color::from_hsv(h, s, (v - 0.14).max(0.0)))
     }
 }
 
 /// Main text colour from custom CSS, or white.
 pub(super) fn ink() -> Color {
-    css_theme().text.unwrap_or(ink())
+    css_theme().text.unwrap_or(Color::WHITE)
 }
 
 /// Card and panel corner radius from custom CSS, or the given default.
 pub(super) fn card_radius(default: f32) -> f32 {
-    css_theme().radius.unwrap_or(default).clamp(4.0, 48.0)
+    css_theme().radius.unwrap_or(default).clamp(0.0, 48.0)
 }
 
 /// Album art corner radius from custom CSS, or the given default.
 pub(super) fn cover_radius(default: f32) -> f32 {
     let t = css_theme();
-    t.cover_radius.or(t.radius).unwrap_or(default).clamp(4.0, 64.0)
+    t.cover_radius.or(t.radius).unwrap_or(default).clamp(0.0, 64.0)
 }
 
 // ----- state -----
@@ -456,7 +467,7 @@ impl Rustify {
 
     pub(crate) fn mobile_setup(&mut self, ctx: &mut Context) {
         ctx.theme.dark = true;
-        ctx.theme.accent = accent();
+        ctx.theme.accent = Color::hex(GREEN);
         ctx.theme.body_size = 15.;
         ctx.theme.scroll_bars = false;
         ctx.theme.quiet_scroll_bars = true;
@@ -822,15 +833,9 @@ pub(super) fn pill_button(
     let held = resp.held || resp.pressed;
     match kind {
         PillKind::Accent => {
-            let acc = accent();
-            let (h, s, v) = acc.to_hsv();
-            let (a, b) = if held {
-                (Color::from_hsv(h, s, (v - 0.04).max(0.0)), Color::from_hsv(h, s, (v - 0.22).max(0.0)))
-            } else {
-                (Color::from_hsv(h, s, (v + 0.06).min(1.0)), Color::from_hsv(h, s, (v - 0.14).max(0.0)))
-            };
+            let (a, b) = accent_grad(held);
             if held {
-                glow(ui, r, Corner::Capsule, 22.0, acc.alpha(0.7));
+                glow(ui, r, Corner::Capsule, 22.0, accent().alpha(0.7));
             }
             grad(ui, r, Corner::Capsule, a, b, vec2(0., 1.));
             stroke(ui, r.shrink(0.6), Corner::Capsule, 1.4, Color::white(0.6));
@@ -892,14 +897,8 @@ pub(super) fn round_glass_button(
     let held = resp.held || resp.pressed;
     match kind {
         PillKind::Accent => {
-            let acc = accent();
-            let (h, s, v) = acc.to_hsv();
-            glow(ui, r.shrink(diameter * 0.06), Corner::Capsule, diameter * 0.3, acc.alpha(if held { 0.5 } else { 0.72 }));
-            let (a, b) = if held {
-                (Color::from_hsv(h, s, (v - 0.03).max(0.0)), Color::from_hsv(h, s, (v - 0.20).max(0.0)))
-            } else {
-                (Color::from_hsv(h, s, (v + 0.06).min(1.0)), Color::from_hsv(h, s, (v - 0.14).max(0.0)))
-            };
+            let (a, b) = accent_grad(held);
+            glow(ui, r.shrink(diameter * 0.06), Corner::Capsule, diameter * 0.3, accent().alpha(if held { 0.5 } else { 0.72 }));
             grad(ui, r, Corner::Capsule, a, b, vec2(0.0, 1.0));
             stroke(ui, r.shrink(1.0), Corner::Capsule, 2.0, Color::white(if held { 0.55 } else { 0.82 }));
             ui.painter().icon(center, icon_size, icon, accent_ink());
@@ -948,10 +947,11 @@ pub(super) fn small_pill(
     let held = resp.held || resp.pressed;
     match kind {
         PillKind::Accent => {
-            glow(ui, r, Corner::Capsule, 18.0, Color::hex(song).alpha(if held { 0.5 } else { 0.66 }));
-            grad(ui, r, Corner::Capsule, Color::hex(0x2BE477), Color::hex(0x12B24A), vec2(0.0, 1.0));
+            let (a, b) = accent_grad(held);
+            glow(ui, r, Corner::Capsule, 18.0, accent().alpha(if held { 0.5 } else { 0.66 }));
+            grad(ui, r, Corner::Capsule, a, b, vec2(0.0, 1.0));
             stroke(ui, r.shrink(0.7), Corner::Capsule, 1.4, Color::white(if held { 0.5 } else { 0.72 }));
-            draw_label(ui, r, label, icon, 13.0, Weight::Bold, Color::black(0.9));
+            draw_label(ui, r, label, icon, 13.0, Weight::Bold, accent_ink());
         }
         PillKind::Glass | PillKind::Quiet => {
             let quiet = matches!(kind, PillKind::Quiet);
@@ -1800,10 +1800,10 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
     fill(ui, bar, Corner::Capsule, Color::white(0.22));
     if frac > 0.0 {
         let fr = rect(bar.left(), bar.top(), (bar.width() * frac).max(5.0), bar.height());
-        grad(ui, fr, Corner::Capsule, ink(), Color::white(0.8), vec2(1.0, 0.0));
+        grad(ui, fr, Corner::Capsule, Color::WHITE, Color::white(0.8), vec2(1.0, 0.0));
         let knob = vec2(fr.right(), bar.center().y);
         ui.painter().shadow(Rect::from_center_size(knob, vec2(14.0, 14.0)), Corner::Capsule, 8.0, Color::white(0.55));
-        fill(ui, Rect::from_center_size(knob, vec2(11.0, 11.0)), Corner::Capsule, ink());
+        fill(ui, Rect::from_center_size(knob, vec2(11.0, 11.0)), Corner::Capsule, Color::WHITE);
     }
     let ty = bar_y + 22.0;
     text_l(ui, bar.left() + 2.0, ty, &mmss(pos), 12.5, Weight::Medium, Color::white(0.72));
@@ -1903,8 +1903,8 @@ fn draw_player(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, ins: Inset
     fill(ui, vbar, Corner::Capsule, Color::white(0.2));
     if shown > 0.0 {
         let vr = rect(vbar.left(), vbar.top(), (vbar.width() * shown).max(5.0), vbar.height());
-        fill(ui, vr, Corner::Capsule, ink());
-        fill(ui, Rect::from_center_size(vec2(vr.right(), vbar.center().y), vec2(11.0, 11.0)), Corner::Capsule, ink());
+        fill(ui, vr, Corner::Capsule, Color::WHITE);
+        fill(ui, Rect::from_center_size(vec2(vr.right(), vbar.center().y), vec2(11.0, 11.0)), Corner::Capsule, Color::WHITE);
     }
 
     // Queue and the device playing on, along the bottom.
@@ -2167,14 +2167,15 @@ fn draw_sheet(
                                 let on = idx == 0;
                                 let resp = ui.interact(ui.make_id(("dj-idea", idx)), rr, Sense::Click);
                                 if on {
-                                    grad(ui, rr, Corner::Capsule, Color::hex(0x2BE477), Color::hex(0x12B24A), vec2(0., 1.));
+                                    let (a, b) = accent_grad(false);
+                                    grad(ui, rr, Corner::Capsule, a, b, vec2(0., 1.));
                                     stroke(ui, rr.shrink(0.7), Corner::Capsule, 1.3, Color::white(0.7));
                                 } else {
                                     let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.18)), 0.85);
                                     glass_at(ui, ui.make_id(("dj-idea-g", idx)), rr, Corner::Capsule, mat, 0.9);
                                     stroke(ui, rr.shrink(0.7), Corner::Capsule, 1.2, Color::white(0.34));
                                 }
-                                text_c(ui, rr, &fit(&ideas[idx], 34), 12.5, if on { Weight::Bold } else { Weight::Medium }, if on { Color::black(0.9) } else { ink() });
+                                text_c(ui, rr, &fit(&ideas[idx], 34), 12.5, if on { Weight::Bold } else { Weight::Medium }, if on { accent_ink() } else { ink() });
                                 if resp.clicked() {
                                     picked = if idx == 0 { Some(String::new()) } else { Some(ideas[idx].clone()) };
                                 }
@@ -2330,7 +2331,7 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
     region(ctx, "login", screen, |ui| {
         let css = css_theme();
         grad(ui, screen, Corner::Radius(0.0), css.bg_top.unwrap_or(Color::hex(0x1b1338)), css.bg_bottom.unwrap_or(Color::hex(0x05040b)), vec2(0.0, 1.0));
-        glow(ui, rect(cx - 180.0, ins.top + 30.0, 360.0, 300.0), Corner::Capsule, 110.0, accent().alpha(0.16));
+        glow(ui, rect(cx - 180.0, ins.top + 30.0, 360.0, 300.0), Corner::Capsule, 110.0, Color::hex(GREEN).alpha(0.16));
         // Mark: green disc with three black waves.
         let cy0 = ins.top + 150.0;
         let disc = Rect::from_center_size(vec2(cx, cy0), vec2(96.0, 96.0));
@@ -2443,6 +2444,27 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accent_and_ink_follow_custom_css_or_default() {
+        crate::css::set_active(crate::css::CustomTheme::default());
+        assert_eq!(accent_rgb(), GREEN);
+        assert!((accent().r - Color::hex(GREEN).r).abs() < 0.001);
+        assert!((ink().r - 1.0).abs() < 0.001 && (ink().g - 1.0).abs() < 0.001);
+        assert!(accent_ink().r < 0.1 && accent_ink().g < 0.1);
+        let (top, bottom) = accent_grad(false);
+        assert!(top.r > accent().r && bottom.r < accent().r);
+        let (theme, _) =
+            crate::css::parse_css_with_stats(":root { --accent: #ff0000; --text: #00ff00; --radius: 0; }");
+        crate::css::set_active(theme);
+        assert_eq!(accent_rgb(), 0xff0000);
+        let t = ink();
+        assert!(t.g > 0.99 && t.r < 0.01 && t.b < 0.01);
+        assert!(accent_ink().r > 0.9 && accent_ink().g > 0.9, "red accent needs light ink");
+        assert!(card_radius(32.0) == 0.0);
+        crate::css::set_active(crate::css::CustomTheme::default());
+        assert_eq!(accent_rgb(), GREEN);
+    }
 
     #[test]
     fn mobile_extras_defaults_are_ready_for_the_phone() {

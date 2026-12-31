@@ -24,10 +24,12 @@ pub(super) fn settings_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Loo
                 let resp = ui.allocate_response(vec2(tw, 38.0), Sense::Click);
                 let rr = resp.rect;
                 if m.group == g {
-                    grad(ui, rr, Corner::Capsule, Color::hex(0x2BE477), Color::hex(0x12B24A), vec2(0., 1.));
+                    let (a, b) = accent_grad(false);
+                    grad(ui, rr, Corner::Capsule, a, b, vec2(0., 1.));
                     stroke(ui, rr.shrink(0.6), Corner::Capsule, 1.3, Color::white(0.6));
-                    ui.painter().icon(vec2(rr.left() + 18.0, rr.center().y), 14.0, g.icon(), Color::black(0.9));
-                    text_l(ui, rr.left() + 28.0, rr.center().y, label, 12.5, Weight::Bold, Color::black(0.9));
+                    let fg = accent_ink();
+                    ui.painter().icon(vec2(rr.left() + 18.0, rr.center().y), 14.0, g.icon(), fg);
+                    text_l(ui, rr.left() + 28.0, rr.center().y, label, 12.5, Weight::Bold, fg);
                 } else {
                     let mat = glass_mat(look, Material::CLEAR, Some(Color::hex(song).alpha(0.16)), 0.85);
                     glass_at(ui, ui.make_id(("set-g", g as u8)), rr, Corner::Capsule, mat, 1.0);
@@ -67,7 +69,7 @@ fn section(ui: &mut Ui, label: &str) {
 }
 
 /// A switch row. Returns true when it was tapped this frame.
-pub(super) fn toggle_row(ui: &mut Ui, look: Look, key: &'static str, title: &str, desc: &str, on: bool) -> bool {
+pub(super) fn toggle_row(ui: &mut Ui, _look: Look, key: &'static str, title: &str, desc: &str, on: bool) -> bool {
     let w = ui.available_width();
     let resp = ui.allocate_response(vec2(w, if desc.is_empty() { 52.0 } else { 64.0 }), Sense::Click);
     let r = resp.rect;
@@ -83,7 +85,6 @@ pub(super) fn toggle_row(ui: &mut Ui, look: Look, key: &'static str, title: &str
     }
     let track = rect(r.right() - 60.0, cy - 15.0, 52.0, 30.0);
     let t = ui.ctx.animate_bool(ui.make_id(("sw", key)), on, Tuning::SMOOTH).clamp(0.0, 1.0);
-    let _ = look;
     if t > 0.05 {
         glow(ui, track, Corner::Capsule, 10.0, accent().alpha(0.32 * t));
     }
@@ -92,7 +93,7 @@ pub(super) fn toggle_row(ui: &mut Ui, look: Look, key: &'static str, title: &str
     let knob_x = track.left() + 15.0 + (track.width() - 30.0) * t;
     let knob = Rect::from_center_size(vec2(knob_x, track.center().y), vec2(24.0, 24.0));
     glow(ui, knob, Corner::Capsule, 5.0, Color::black(0.35));
-    grad(ui, knob, Corner::Capsule, ink(), Color::white(0.82), vec2(0.0, 1.0));
+    grad(ui, knob, Corner::Capsule, Color::WHITE, Color::white(0.82), vec2(0.0, 1.0));
     stroke(ui, knob.shrink(0.7), Corner::Capsule, 1.0, Color::white(0.9));
     resp.clicked()
 }
@@ -106,8 +107,8 @@ fn slider_row(ui: &mut Ui, key: &'static str, title: &str, value: &mut f32, min:
     text_r(ui, r.right() - 6.0, r.top() + 16.0, text, 13.5, Weight::Semibold, accent());
     let sr = rect(r.left() + 2.0, r.top() + 28.0, w - 6.0, 30.0);
     let back = rect(sr.left(), sr.top() + 4.0, sr.width(), sr.height() - 8.0);
-    fill(ui, back, Corner::Capsule, Color::white(0.07));
-    stroke(ui, back.shrink(0.6), Corner::Capsule, 1.0, Color::white(0.2));
+    grad(ui, back, Corner::Capsule, Color::white(0.10), Color::white(0.04), vec2(0.0, 1.0));
+    stroke(ui, back.shrink(0.6), Corner::Capsule, 1.0, Color::white(0.22));
     let resp = ui.in_rect(ui.make_id(("sl", key)), sr, |ui| {
         ui.add(
             Slider::new(value, min..=max)
@@ -482,7 +483,7 @@ pub(super) fn css_page(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look) {
     }
     ui.space(6.0);
     let chars = m.css_draft.chars().count();
-    note(ui, w - 8.0, &format!("{chars} characters. CSS variables such as --accent, --bg-top, --bg-bottom, --text, --radius and --blur change the look."));
+    note(ui, w - 8.0, &format!("{chars} characters. CSS variables such as --accent, --bg-top, --bg-bottom, --text, --radius and --blur change the look. Other desktop variables are ignored here."));
 
     // The editor: a glass card with a multi-line text field inside a scroll view.
     let editor_h = 260.0;
