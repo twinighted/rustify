@@ -605,12 +605,14 @@ impl App for Rustify {
     }
     fn minimized_interval(&self) -> Option<Duration> {
         if cfg!(target_os = "android") {
-            // In the background the phone only wakes for a playing song: once a
-            // second to advance the queue, the sleep timer and the notification.
+            // In the background the phone wakes for no timer at all unless a
+            // sleep timer is running. Songs advance inside the player thread,
+            // and every playback change wakes the host once to refresh the
+            // notification and the media session.
             return self
                 .desk
                 .as_ref()
-                .filter(|d| d.audio.is_playing() || d.player.snapshot().is_playing())
+                .filter(|d| d.v.sleep.is_some())
                 .map(|_| Duration::from_millis(1000));
         }
         Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))

@@ -90,11 +90,18 @@ class PlaybackService : Service() {
         }
 
         fun stop(context: Context) {
-            if (running) {
+            // Always send stopService, even when `running` is still false: a
+            // startForegroundService that has not reached onStartCommand yet
+            // must not come up after the music was stopped.
+            try {
                 context.stopService(Intent(context, PlaybackService::class.java))
-            } else {
+            } catch (t: Throwable) {
+                Log.w(TAG, "playback service stop", t)
+            }
+            try {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 nm?.cancel(NOTIF_ID)
+            } catch (_: Throwable) {
             }
         }
     }

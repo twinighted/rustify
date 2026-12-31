@@ -1704,6 +1704,54 @@ impl<A: App> Host<A> {
         }
         android::android_crumb("surface rebuilt");
     }
+
+    /// Builds the window and the first live state. A failure while the
+    /// activity is already pausing is not fatal: the window stays parked and
+    /// is tried again when the activity is back in front.
+    fn android_start_window(&mut self, el: &ActiveEventLoop) -> bool {
+        match self.create(el) {
+            Ok(l) => {
+                self.android_resume_failures = 0;
+                self.clipboard = Clipboard::new(el);
+                self.app.host_window(l.window.clone());
+                self.live = Some(l);
+                self.app.setup(&mut self.ctx);
+                let has_splash = self
+                    .live
+                    .as_ref()
+                    .and_then(|l| l.renderer.as_ref())
+                    .is_some_and(|r| r.has_splash());
+                if self.app.splash() && matches!(self.splash, SplashState::Off) && has_splash {
+                    self.splash = SplashState::Playing { started: Instant::now() };
+                }
+                // Hold the first frame until the activity reports its window
+                // insets (usually a few milliseconds), so nothing is laid out
+                // at zero insets and then jumps.
+                if !android::insets_ready() {
+                    self.insets_wait = Some(Instant::now());
+                } else {
+                    self.frame();
+                }
+                if let Some(l) = &self.live
+                    && self.options.visible
+                {
+                    l.window.set_visible(true);
+                }
+                self.redraw = true;
+                true
+            }
+            Err(e) => {
+                if !android::android_foreground() {
+                    android::android_crumb(&format!("window creation skipped while paused: {e}"));
+                    self.android_suspended = true;
+                    self.asleep = true;
+                    return false;
+                }
+                self.error = Some(e);
+                false
+            }
+        }
+    }
 }
 
 // Preserve logical Latin shortcuts (e.g. AZERTY). With a non-Latin layout
@@ -1814,6 +1862,25 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.redraw = true;
             }
             HostEvent::Wake => {
+                #[cfg(target_os = "android")]
+                if self.android_suspended
+                    && self.live.is_none()
+                    && self.parked.is_none()
+                    && self.error.is_none()
+                    && android::android_foreground()
+                {
+                    // A window skipped while the activity was pausing gets its
+                    // chance when the activity comes back, even if no new
+                    // Resumed event arrives.
+                    self.android_suspended = false;
+                    self.asleep = false;
+                    if self.android_start_window(el) {
+                        self.run_commands(el);
+                    } else if self.error.is_some() {
+                        el.exit();
+                    }
+                    return;
+                }
                 self.redraw = true;
                 self.app.woken(&mut self.ctx);
                 self.run_commands(el);
@@ -1835,64 +1902,58 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         // (including when the app returns from the background). Only the new
         // surface is rebuilt; the splash is not shown again.
         #[cfg(target_os = "android")]
-        if self.android_suspended {
-            if self.live.is_some() {
-                self.android_resume_surface();
-                return;
-            }
-            // The activity paused before the window was ever made: start
-            // clean when it comes back.
-            self.android_suspended = false;
-            self.asleep = false;
-        }
-        if self.live.is_some() || self.parked.is_some() {
-            return;
-        }
-        match self.create(el) {
-            Ok(l) => {
-                self.clipboard = Clipboard::new(el);
-                self.app.host_window(l.window.clone());
-                self.live = Some(l);
-                self.app.setup(&mut self.ctx);
-                let has_splash = self
-                    .live
-                    .as_ref()
-                    .and_then(|l| l.renderer.as_ref())
-                    .is_some_and(|r| r.has_splash());
-                if self.app.splash() && matches!(self.splash, SplashState::Off) && has_splash {
-                    self.splash = SplashState::Playing { started: Instant::now() };
-                }
-                // Android: hold the first frame until the activity reports its
-                // window insets (usually a few milliseconds), so nothing is
-                // laid out at zero insets and then jumps.
-                #[cfg(target_os = "android")]
-                if !android::insets_ready() {
-                    self.insets_wait = Some(Instant::now());
-                } else {
-                    self.frame();
-                }
-                #[cfg(not(target_os = "android"))]
-                self.frame();
-                if let Some(l) = &self.live
-                    && self.options.visible
-                {
-                    l.window.set_visible(true);
-                }
-                self.redraw = true;
-                self.run_commands(el);
-            }
-            Err(e) => {
-                #[cfg(target_os = "android")]
-                if !android::android_foreground() {
-                    // The activity paused before the window existed. Wait for
-                    // the next resume instead of treating it as fatal.
-                    android::android_crumb(&format!("window creation skipped while paused: {e}"));
-                    self.android_suspended = true;
-                    self.asleep = true;
+        {
+            if self.android_suspended {
+                if self.live.is_some() {
+                    self.android_resume_surface();
                     return;
                 }
-                self.error = Some(e);
+                // The activity paused before the window was ever made: start
+                // clean when it comes back.
+                self.android_suspended = false;
+                self.asleep = false;
+            }
+            if self.live.is_some() || self.parked.is_some() {
+                return;
+            }
+            if self.android_start_window(el) {
+                self.run_commands(el);
+            } else if self.error.is_some() {
                 el.exit();
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            if self.live.is_some() || self.parked.is_some() {
+                return;
+            }
+            match self.create(el) {
+                Ok(l) => {
+                    self.clipboard = Clipboard::new(el);
+                    self.app.host_window(l.window.clone());
+                    self.live = Some(l);
+                    self.app.setup(&mut self.ctx);
+                    let has_splash = self
+                        .live
+                        .as_ref()
+                        .and_then(|l| l.renderer.as_ref())
+                        .is_some_and(|r| r.has_splash());
+                    if self.app.splash() && matches!(self.splash, SplashState::Off) && has_splash {
+                        self.splash = SplashState::Playing { started: Instant::now() };
+                    }
+                    self.frame();
+                    if let Some(l) = &self.live
+                        && self.options.visible
+                    {
+                        l.window.set_visible(true);
+                    }
+                    self.redraw = true;
+                    self.run_commands(el);
+                }
+                Err(e) => {
+                    self.error = Some(e);
+                    el.exit();
+                }
             }
         }
     }

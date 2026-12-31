@@ -380,6 +380,8 @@ impl Rustify {
                 }
             }
             if signed_out {
+                platform_media_stop();
+                self.mobile.media_key = None;
                 self.desk = None;
                 self.auth = Auth::Start(tr("Sign in to listen on this device."));
             }
@@ -391,6 +393,8 @@ impl Rustify {
                 self.stored_skin = d.extra.skin;
                 d.shutdown(ctx);
             }
+            platform_media_stop();
+            self.mobile.media_key = None;
             self.desk = None;
             self.proxy = None;
             self.mobile.proxy_open = false;
@@ -429,11 +433,23 @@ impl Rustify {
         if self.desk.is_some() {
             self.mobile_media_actions();
         }
-        if let Some(d) = self.desk.as_mut() {
+        let Rustify { desk, mobile, .. } = self;
+        if let Some(d) = desk.as_mut() {
             let a = d.player.snapshot();
             d.local = a.clone();
             d.audio = a;
             d.mix_tick();
+            // The player wakes the host when a song starts, ends or pauses, so
+            // the notification, the sleep timer and the session stay right
+            // without a background timer.
+            d.sleep_poll(None);
+            if d.v.sleep.is_some() && !d.audio.is_playing() {
+                d.clear_sleep(None);
+            }
+            if d.audio.is_playing() && d.audio.now_playing.is_some() {
+                d.sync_discord();
+            }
+            media_sync(mobile, d);
         }
     }
 
@@ -1124,8 +1140,10 @@ fn after(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, delay: Option<u64>) {
     }
 }
 
+/// The pulse only moves while a song plays. Paused, the screen is static: no
+/// timer runs and no frame is drawn.
 fn pulse_runs(d: &Desk) -> bool {
-    d.extra.pulse_on && !d.extra.reduce && (!d.extra.freeze_paused || d.audio.is_playing())
+    d.extra.pulse_on && !d.extra.reduce && d.audio.is_playing()
 }
 
 fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, proxy: &mut Option<proxy::Form>) -> Option<u64> {
@@ -1315,29 +1333,14 @@ fn draw(ctx: &mut Context, m: &mut Mobile, d: &mut Desk, proxy: &mut Option<prox
             let pw = (screen.width() - 56.0).min(400.0);
             let x = (screen.width() - pw) * 0.5;
             let panel = rect(x, ins.top + 150.0, pw, 380.0);
-            let mat = glass_mat(look, Material::THICK, None, 0.96);
-            glass_at(ui, ui.make_id("mobile-proxy"), panel, Corner::Radius(28.0), mat, 1.0);
-            stroke(ui, panel.shrink(0.8), Corner::Radius(27.5), 1.2, Color::white(0.34));
-            text_l(ui, panel.left() + 18.0, panel.top() + 28.0, "Proxy settings", 20.0, Weight::Bold, Color::WHITE);
             let form = proxy.get_or_insert_with(proxy::Form::default);
-            form.mode(ui, rect(panel.left() + 18.0, panel.top() + 52.0, panel.width() - 36.0, 38.0));
-            ui.in_rect(
-                "mproxy-fields",
-                rect(panel.left() + 18.0, panel.top() + 102.0, panel.width() - 36.0, 140.0),
-                |ui| form.fields(ui),
-            );
-            let apply_r = rect(panel.left() + 18.0, panel.top() + 256.0, panel.width() - 36.0, 48.0);
-            let ready = form.ready();
-            let did = ui.add_enabled(ready, |ui| {
-                pill_button(ui, ui.make_id("mproxy-apply"), apply_r, "Apply and reconnect", None, PillKind::Accent, None, look)
-            }) && form.apply(ui.ctx);
-            if did {
-                applied = true;
-                close = true;
-            }
-            let cancel_r = rect(panel.left() + 18.0, panel.top() + 310.0, panel.width() - 36.0, 42.0);
-            if pill_button(ui, ui.make_id("mproxy-cancel"), cancel_r, "Cancel", None, PillKind::Quiet, None, look) {
-                close = true;
+            match proxy_panel(ui, form, panel, look) {
+                ProxyPanel::Applied => {
+                    applied = true;
+                    close = true;
+                }
+                ProxyPanel::Cancelled => close = true,
+                ProxyPanel::None => {}
             }
         });
         if close {
@@ -2174,6 +2177,42 @@ fn draw_sheet(
     }
 }
 
+/// What the proxy panel did this frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProxyPanel {
+    None,
+    Applied,
+    Cancelled,
+}
+
+/// One proxy form panel, shared by the sign-in screen and the panel over the
+/// app. Draws the glass card, the mode, the fields and the two pills.
+fn proxy_panel(ui: &mut Ui, form: &mut proxy::Form, panel: Rect, look: Look) -> ProxyPanel {
+    let mat = glass_mat(look, Material::THICK, None, 0.96);
+    glass_at(ui, ui.make_id("proxy-panel"), panel, Corner::Radius(28.0), mat, 1.0);
+    stroke(ui, panel.shrink(0.8), Corner::Radius(27.5), 1.2, Color::white(0.34));
+    text_l(ui, panel.left() + 18.0, panel.top() + 28.0, "Proxy settings", 20.0, Weight::Bold, Color::WHITE);
+    form.mode(ui, rect(panel.left() + 18.0, panel.top() + 52.0, panel.width() - 36.0, 38.0));
+    ui.in_rect(
+        "proxy-fields",
+        rect(panel.left() + 18.0, panel.top() + 102.0, panel.width() - 36.0, 140.0),
+        |ui| form.fields(ui),
+    );
+    let apply_r = rect(panel.left() + 18.0, panel.top() + panel.height() - 124.0, panel.width() - 36.0, 48.0);
+    let ready = form.ready();
+    let applied = ui.add_enabled(ready, |ui| {
+        pill_button(ui, ui.make_id("proxy-apply"), apply_r, "Apply and reconnect", None, PillKind::Accent, None, look)
+    }) && form.apply(ui.ctx);
+    if applied {
+        return ProxyPanel::Applied;
+    }
+    let cancel_r = rect(panel.left() + 18.0, panel.top() + panel.height() - 70.0, panel.width() - 36.0, 42.0);
+    if pill_button(ui, ui.make_id("proxy-cancel"), cancel_r, "Cancel", None, PillKind::Quiet, None, look) {
+        return ProxyPanel::Cancelled;
+    }
+    ProxyPanel::None
+}
+
 // ----- sign-in screen -----
 
 fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -> LoginAction {
@@ -2271,27 +2310,14 @@ fn draw_login(ctx: &mut Context, auth: &Auth, proxy: &mut Option<proxy::Form>) -
         if let Some(form) = proxy.as_mut() {
             fill(ui, screen, Corner::Radius(0.0), Color::black(0.72));
             let panel = rect(x, ins.top + 240.0, w, 366.0);
-            let mat = glass_mat(look, Material::THICK, None, 0.96);
-            glass_at(ui, ui.make_id("proxy-panel"), panel, Corner::Radius(28.0), mat, 1.0);
-            stroke(ui, panel.shrink(0.8), Corner::Radius(27.5), 1.2, Color::white(0.34));
-            text_l(ui, panel.left() + 18.0, panel.top() + 28.0, "Proxy settings", 20.0, Weight::Bold, Color::WHITE);
-            form.mode(ui, rect(panel.left() + 18.0, panel.top() + 52.0, panel.width() - 36.0, 38.0));
-            ui.in_rect(
-                "proxy-fields",
-                rect(panel.left() + 18.0, panel.top() + 102.0, panel.width() - 36.0, 140.0),
-                |ui| form.fields(ui),
-            );
-            let apply_r = rect(panel.left() + 18.0, panel.top() + 256.0, panel.width() - 36.0, 48.0);
-            let ready = form.ready();
-            let applied = ui.add_enabled(ready, |ui| {
-                pill_button(ui, ui.make_id("proxy-apply"), apply_r, "Apply and reconnect", None, PillKind::Accent, None, look)
-            }) && form.apply(ui.ctx);
-            let cancel_r = rect(panel.left() + 18.0, panel.top() + 310.0, panel.width() - 36.0, 42.0);
-            if applied || pill_button(ui, ui.make_id("proxy-cancel"), cancel_r, "Cancel", None, PillKind::Quiet, None, look) {
-                *proxy = None;
-            }
-            if applied {
-                action = LoginAction::ApplyProxy;
+            let result = proxy_panel(ui, form, panel, look);
+            match result {
+                ProxyPanel::Applied => {
+                    *proxy = None;
+                    action = LoginAction::ApplyProxy;
+                }
+                ProxyPanel::Cancelled => *proxy = None,
+                ProxyPanel::None => {}
             }
         }
         text_cx(ui, cx, screen.bottom() - ins.bottom - 18.0, "Version 0.2.6 · English", 11.5, Weight::Medium, Color::white(0.35));

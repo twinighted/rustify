@@ -261,10 +261,6 @@ fn glass_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32)
             d.save();
         }
     }
-    if toggle_row(ui, look, "freeze", "Freeze when paused", "The pulse holds still while music is paused.", d.extra.freeze_paused) {
-        d.extra.freeze_paused ^= true;
-        d.save();
-    }
 }
 
 fn shortcut_group(ui: &mut Ui, m: &mut Mobile, d: &mut Desk, look: Look, song: u32) {

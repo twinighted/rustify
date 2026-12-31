@@ -501,9 +501,13 @@ impl Desk {
     pub(crate) fn dj_phone_ask(&mut self, ctx: &mut Context, prompt: Option<String>) {
         if self.dj_access != Some(true) {
             if self.dj_access.is_none() {
+                // The first tap asks Spotify whether DJ is part of this account;
+                // only a checked "no" is refused.
                 self.jobs.dj_access();
+                let _ = ctx.toast(Some(Icon::Info), tr("Checking Spotify DJ…"));
+            } else {
+                ctx.toast(Some(Icon::Warning), tr(rustify_core::dj::UNAVAILABLE));
             }
-            ctx.toast(Some(Icon::Warning), tr(rustify_core::dj::UNAVAILABLE));
             return;
         }
         if self.dj.busy() {
